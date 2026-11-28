@@ -84,6 +84,14 @@ int main(int argc, char **argv) {
   uiTick(t + 55); save(dir, "s5b_long");
   // 6. connecting
   uiSetMode(UI_LINK); uiSetWords(""); uiSetHeard(""); uiTick(t + 60); save(dir, "s6_link");
+  // 6b. no Wi-Fi in range (the watch carries on without it), and looking for one
+  uiSetNet(UI_NET_NONE); uiTick(t + 62); uiAll = true; uiTick(t + 63); save(dir, "s6b_no_wifi");
+  uiSetNet(UI_NET_LOOKING); uiAll = true; uiTick(t + 64); save(dir, "s6c_looking");
+  uiSetNet(UI_NET_NONE); uiShowFact(t + 65, "No Wi-Fi", "Can't talk yet", "I need Wi-Fi to talk.", "Looking again now", 0); uiTick(t + 66); save(dir, "s6d_no_wifi_talk");
+  uiClearCard(); uiSetNet(UI_NET_OK);
+  uiRecInfo(t + 67, "Saved on the watch", "12 minutes", "Sends when there's Wi-Fi", -1, "OK"); uiTick(t + 68); save(dir, "s6e_rec_saved");
+  uiRecInfo(t + 69, "A recording is waiting", "12 minutes", "Sends when there's Wi-Fi", -1, "OK"); uiTick(t + 70); save(dir, "s6f_rec_waiting");
+  uiRecEnd(); uiTick(t + 71);
   // 7. motion: ready (big) at several moments, and small with words
   uiMotion = true; uiSetMode(UI_READY); uiNextBlink = 999999; uiNextGlance = 999999;
   uiTick(2000); 
@@ -197,7 +205,8 @@ int main(int argc, char **argv) {
   uiAccentIdx = 0;
   // Info, three pages
   strcpy(uiInfo.fw, "0.2.0"); strcpy(uiInfo.wifi, "Home Wi-Fi"); uiInfo.heapKb = 172; uiInfo.board = "1.75C round";
-  for (int pg = 0; pg < 3; pg++) { uiShellGo(UI_SHL_INFO, pg); uiTick(500500 + pg); char nm[40]; snprintf(nm, sizeof nm, "q%d_info", pg); save(dir, nm); }
+  snprintf(uiInfo.wifi, sizeof(uiInfo.wifi), "%s", "Mark's iPhone"); uiInfo.wifiSaved = 3;
+  for (int pg = 0; pg < UI_INFO_N; pg++) { uiShellGo(UI_SHL_INFO, pg); uiTick(500500 + pg); char nm[40]; snprintf(nm, sizeof nm, "q%d_info", pg); save(dir, nm); }
   for (int k = 1; k <= 2; k++) { uiDrawRestart(k * 0.5f); char nm[40]; snprintf(nm, sizeof nm, "q3_restart_hold_%d", k * 50); save(dir, nm); }
   uiClearCard(); uiRecAvailable = false; uiMotion = true;
   // 13. looking something up: Neddy reads his book, flames flicker (thinking, no words yet)
@@ -265,7 +274,7 @@ int main(int argc, char **argv) {
       uiTick(clk += 10);
     };
     struct Shot { const char *name; int kind; };
-    const Shot shots[] = { { "launcher", 0 }, { "settings", 1 }, { "record", 2 }, { "recording", 3 } };
+    const Shot shots[] = { { "launcher", 0 }, { "settings", 1 }, { "record", 2 }, { "recording", 3 }, { "info_wifi", 4 }, { "no_wifi", 5 } };
     for (const Shot &sh : shots) {
       for (int k = 0; k <= 3; k++) {
         uiTurn(k);
@@ -274,14 +283,42 @@ int main(int argc, char **argv) {
         if (sh.kind == 0) uiMenuOpen(clk);
         else if (sh.kind == 1) { uiMenuOpen(clk); uiShellGo(UI_SHL_SET, 0); }
         else if (sh.kind == 2) { uiMenuOpen(clk); uiShellGo(UI_SHL_REC, 2); }
-        else { uiRecAvailable = true; uiRecMode = 2; uiRecRun(clk += 10, 2530, 4680, 35); }
+        else if (sh.kind == 3) { uiRecAvailable = true; uiRecMode = 2; uiRecRun(clk += 10, 2530, 4680, 35); }
+        else if (sh.kind == 4) { uiMenuOpen(clk); uiShellGo(UI_SHL_INFO, UI_INFO_WIFI); }
+        else { uiSetNet(UI_NET_NONE); uiSetMode(UI_LINK); }
         uiAll = true; uiTick(clk += 10);
         char nm[48]; snprintf(nm, sizeof nm, "u%d_%s_turn%d", sh.kind, sh.name, k);
         save(dir, nm);
         hidden(nm);
       }
     }
-    uiRecEnd(); uiClearCard(); uiTurn(0); uiTick(clk += 10);
+    uiRecEnd(); uiClearCard(); uiSetNet(UI_NET_OK); uiSetMode(UI_READY); uiTurn(0); uiTick(clk += 10);
+    // Adding a Wi-Fi: the setup screens with only BACK at the big button; nothing of the QR code or the words may sit under it.
+    uiSetupAdding = true;
+    const int stages[2] = { UI_SETUP_JOIN, UI_SETUP_BLE };
+    const char *texts[2] = { "WIFI:T:WPA;S:Neddy-1A2B;P:k7m2q9xd;;", "https://neddy.neatoventures.com/watch-setup.html#n=5AFE&k=482913" };
+    for (int i = 0; i < 2; i++) {
+      uiSetupScreen(stages[i], "Neddy-1A2B", texts[i], "192.168.4.1");
+      char nm[40]; snprintf(nm, sizeof nm, "w%d_add_%s", 6 + i, i ? "bluetooth" : "join"); save(dir, nm);
+      frHideMarks = true;
+      uiSetupScreen(stages[i], "Neddy-1A2B", texts[i], "192.168.4.1");
+      frHideMarks = false;
+      long n = 0;
+      const FrLayer *ls[2] = { &frMarks[1].arc, &frMarks[1].text };
+      for (int j = 0; j < 2 && frMarks[1].on; j++) {
+        const FrLayer &l = *ls[j];
+        for (int y = 0; y < l.h; y++) for (int x = 0; x < l.w; x++) {
+          if (l.a[y * l.w + x] < 40) continue;
+          int gx, gy; frToGlass(frRot, l.x + x, l.y + y, &gx, &gy);
+          uint16_t c = fb[gy * UI_W + gx];
+          if (((c >> 11) & 31) + ((c >> 5) & 63) / 2 + (c & 31) > 6) n++;
+        }
+      }
+      if (!frMarks[1].on) printf("BACK MARK MISSING on %s\n", nm);
+      if (n) printf("UNDER A MARK: %s has %ld content pixels under a mark\n", nm, n);
+      under += n;
+    }
+    uiSetupAdding = false; uiMarksOff();
     printf("content under a mark: %ld\n", under);
   }
 #endif
@@ -350,6 +387,13 @@ int main(int argc, char **argv) {
   uiSetupScreen(UI_SETUP_TRYING, "Home Wi-Fi", "", ""); save(dir, "w3_setup_trying");
   uiSetupScreen(UI_SETUP_DONE, "Home Wi-Fi", "", ""); save(dir, "w4_setup_done");
   uiSetupScreen(UI_SETUP_FAIL, "Home Wi-Fi", "", ""); save(dir, "w5_setup_fail");
+  uiSetupScreen(UI_SETUP_SAVED, "Mark's iPhone", "", ""); save(dir, "w8_setup_saved");
+#if !NEDDY_ROUND
+  uiSetupAdding = true;                               // adding another Wi-Fi from the menu (the round watch's are drawn above, with the BACK mark checked)
+  uiSetupScreen(UI_SETUP_JOIN, "Neddy-1A2B", "WIFI:T:WPA;S:Neddy-1A2B;P:k7m2q9xd;;", "192.168.4.1"); save(dir, "w6_add_join");
+  uiSetupScreen(UI_SETUP_BLE, "Neddy-5AFE", "https://neddy.neatoventures.com/watch-setup.html#n=5AFE&k=482913", ""); save(dir, "w7_add_bluetooth");
+  uiSetupAdding = false;
+#endif
   printf("odd-aligned windows: %ld\n", oddWindows);
   return 0;
 }

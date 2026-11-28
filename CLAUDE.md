@@ -889,3 +889,15 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   there is none (the PC tests). A decoration must never cost words: the weather card drops its scene when the sky would be cut,
   and for storms or any warning (a melting Neddy beside a heat warning reads as a joke). One Neddy per screen. Anything that reads
   the microphone caps the decode rate (8 fps while recording). Check frames per second in ui_sim (`-DSIM_SCENES`), not by eye.
+
+- **A device must never wait on its connection (2026-11-28, owner: "use this when I am not at home"):** the watch sat on "Can't join
+  Wi-Fi" with every button dead whenever home Wi-Fi was out of range. Anything that doesn't need the network (menu, clock, Record) keeps
+  working, joining runs in the background (async scan, short tries, back-off with the radio off), the screen says plainly what's missing
+  ("No Wi-Fi / Talking needs Wi-Fi"), and work made offline is kept and sent by itself later. A message screen that waits for OK must
+  also close by itself, or it blocks whatever is queued behind it (the offline recording never sent). Save a network the setup can't
+  see yet (an iPhone turns its hotspot off while on the watch's Wi-Fi) instead of failing it, and give up on a Wi-Fi that joins but
+  never reaches the server (sign-in pages).
+- **Arduino checks the program's size against the menu, not partitions.csv (2026-11-28):** with a partitions.csv in the sketch folder
+  the table is ours, but the IDE still stops at the menu scheme's upload.maximum_size (Huge APP 3 MB). Use Partition Scheme > Custom
+  (16 MB); the sketch #errors on the too-small schemes (ARDUINO_PARTITION_<name> is defined from boards.txt's build.partitions).
+  On the 2.06's panel every drawn size must be even: a QR code at scale 7 made 565 odd windows (use 6 or 8).

@@ -71,6 +71,7 @@ function poll(){
   tries++;
   fetch('/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
     if(d.state==='ok'){clearInterval(timer);say('Done! Your watch is connected. You can close this page.','good');return}
+    if(d.state==='saved'){clearInterval(timer);say('Saved. Your watch can\'t see that Wi-Fi right now, so it will join it when it can, if the password is right. You can close this page.','good');return}
     if(d.state==='fail'){clearInterval(timer);$('go').disabled=false;say('The watch could not connect. Check the password and try again.','bad');return}
     say('Connecting... watch your watch. If this page stops responding, that is normal.');
   }).catch(function(){

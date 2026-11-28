@@ -264,7 +264,7 @@ test("raise to wake is off until asked, and by voice it goes on and off and reac
   // Auto-rotate: on until they ask, and "stop it turning" turns it off and reaches the watch.
   assert.equal((await idleInfo(deps, "o", third)).ar, 1, "auto-rotate is on for a new watch");
   const rotating = (await tool.execute({ do: "settings" })) as { message?: string };
-  assert.match(rotating.message ?? "", /auto-rotate is on \(the round watch's picture turns/);
+  assert.match(rotating.message ?? "", /auto-rotate is on \(the round watch's picture flips/);
   const still = (await tool.execute({ do: "settings", auto_rotate: false })) as {
     message?: string;
   };
@@ -727,6 +727,14 @@ test("by voice, the watch starts a recording or turns its screen off; a watch th
   await until(
     () => text.some((event) => event.type === "device.do" && event.do === "screen_off"),
     "the screen-off request",
+  );
+
+  const wifi = await run({ do: "add_wifi" });
+  assert.equal(wifi.asked, true);
+  assert.match(String(wifi.message), /hotspot/);
+  await until(
+    () => text.some((event) => event.type === "device.do" && event.do === "add_wifi"),
+    "the add-Wi-Fi request",
   );
   ws.close();
   bridge.stop();

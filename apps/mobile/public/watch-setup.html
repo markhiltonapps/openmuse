@@ -136,6 +136,7 @@ function poll(){
   statusChar.readValue().then(function(v){
     var s=text(v);
     if(s==='ok'){finished=true;clearInterval(polling);say('Done! Your watch is connected to '+$('ssid').value+'. You can close this page.','good');try{server.disconnect()}catch(e){}return}
+    if(s==='saved'){finished=true;clearInterval(polling);say('Saved. Your watch can\'t see '+$('ssid').value+' right now, so it will join it when it can, if the password is right. You can close this page.','good');try{server.disconnect()}catch(e){}return}
     if(s==='fail'){clearInterval(polling);$('go').disabled=false;say('The watch could not join that Wi-Fi. Check the password and try again.','bad');return}
     if(s==='badkey'){clearInterval(polling);$('go').disabled=false;say('The watch did not accept this. Scan the QR code on the watch again and start over.','bad');return}
     if(s==='trying')say('The watch is connecting to your Wi-Fi...');

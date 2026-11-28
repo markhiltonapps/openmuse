@@ -53,6 +53,17 @@ Paste this as the first message of a new session on **markhiltonapps/openmuse**,
 - If the watch already joined Wi-Fi through the QR or Bluetooth setup, the placeholder lines can stay as they are.
 - `settings.h` is left out of `docs/neddy_device.zip` on purpose. Tell him to keep a copy outside the sketch folder.
 
+## Since the hand-off was written (2026-11-28, committed locally; push when he says "push it")
+- The "away from home" build: up to five saved Wi-Fi networks, Add Wi-Fi on Info's new Wi-Fi page or by voice, and the
+  watch working without Wi-Fi (menu, clock, Record; offline recordings sent later).
+- A build-time #error that names Partition Scheme > Custom.
+- All of this is in docs/claude_working_session_20261128.txt.
+- On the real watch, check:
+  - Joining a second network.
+  - The No Wi-Fi screen and what the buttons do on it.
+  - An offline recording sending itself once Wi-Fi is back.
+  - Adding an iPhone hotspot ("Wi-Fi saved" if the iPhone drops it while on the watch).
+
 ## What to check on his first photo or video
 These have never run on the real chip. The Arduino core can't be downloaded in the sandbox, so his build is the first real
 compile.

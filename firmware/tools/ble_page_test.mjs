@@ -75,6 +75,16 @@ async function open(initScript, arg) {
   check(await page.isEnabled("#go"), "after a wrong password the button is usable again");
   await page.close();
 }
+// 2b. A Wi-Fi the watch can't see right now (out of range, or a hotspot not on yet): saved for later, and the page lets go.
+{
+  const { page } = await open(pretend, { outcome: "saved" });
+  await page.click("#find"); await page.waitForSelector(".net");
+  await page.fill("#ssid", "Office"); await page.fill("#pass", "officepass1");
+  await page.click("#go");
+  await page.waitForFunction(() => document.getElementById("msg").textContent.includes("Saved"), null, { timeout: 8000 });
+  check((await page.innerText("#msg")).includes("Office") && (await page.evaluate(() => window.__watch.disconnected)), "a Wi-Fi it can't see yet: saved, named, and the page lets go of the watch");
+  await page.close();
+}
 // 3. An old code.
 {
   const { page } = await open(pretend, { outcome: "badkey" });

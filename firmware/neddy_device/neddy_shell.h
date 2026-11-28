@@ -8,7 +8,8 @@
 //     in the Neddy app (written down word for word, a sorted list, a write-up, a dream journal entry).
 //   Settings: one setting a page, swiped sideways: brightness, volume, dim after, screen off after, colour, battery saver,
 //     raise to wake, animation and what a double press of PWR does. Every one can also be changed by asking Neddy.
-//   Info: swiped up and down: battery, firmware and recording room; Wi-Fi, memory and the board; a Restart button.
+//   Info: swiped up and down: battery, firmware and recording room; memory and the board; Wi-Fi (the one in use, how many are saved,
+//     and Add Wi-Fi, which opens the Wi-Fi setup to save another, such as a phone's hotspot); a Restart button.
 // PWR goes back a step (on the Record pages too: it never starts a recording). Nothing here is left on screen more than 20 s untouched.
 //
 // Included by neddy_ui.h (after the cards and the touch state it uses); drawn with neddy_draw.h, so it works on both screens.
@@ -16,15 +17,15 @@
 
 enum { UI_SET_ANIM = 1, UI_SET_FACE = 2, UI_SET_VOLUME = 3, UI_SET_BRIGHT = 4, UI_SET_DIM = 5, UI_SET_OFF = 6, UI_SET_ACCENT = 7,
        UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11 };
-enum { UI_ACT_RESTART = 1 };
+enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2 };
 enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO };
 static int uiShl = UI_SHL_HOME, uiShlPage = 0;
 
 static int uiDoublePress = 0;                    // a double press of PWR: 0 starts a recording (the mode used last), 1 talks hands-free, 2 nothing
 static bool uiRecAvailable = false;              // the sketch found the recording storage
 static char uiRecSub[28] = "Up to 1 h 40 min";       // how long it can record, or that one is waiting to be sent
-struct UiInfo { char fw[16]; char wifi[28]; int rssi; int heapKb; int psramKb; const char *board; };
-static UiInfo uiInfo = { "", "", 0, 0, 0, "" };
+struct UiInfo { char fw[16]; char wifi[28]; int rssi; int heapKb; int psramKb; const char *board; int wifiSaved; };
+static UiInfo uiInfo = { "", "", 0, 0, 0, "", 0 };
 static bool uiMenuOn() { return uiCard.on && uiCard.kind == UI_CARD_MENU; }
 static bool uiShellHome() { return uiMenuOn() && uiShl == UI_SHL_HOME; }
 
@@ -284,17 +285,30 @@ static void uiDrawRestart(float f) {
   uiShPaint(UI_CX - 154, UI_CY - 40, 308, 100);
   uiTrackedCentered(NFONT_MID, UI_CX, UI_CY + 10 - NFONT_MID.h / 2, "RESTART", UI_WHITE, 4, fill);
 }
-#define UI_INFO_N 3
-static void uiInfoRow(int y, const char *label, const char *value) {
+#define UI_INFO_N 4
+enum { UI_INFO_MAIN, UI_INFO_SYSTEM, UI_INFO_WIFI, UI_INFO_ACTIONS };
+// Add Wi-Fi: a plain tap (it only opens the setup, which the big button closes again). A little smaller than Restart (it sits lower on the
+// circle), 260x80, with a 300x112 place to tap, in the accent colour.
+#define UI_ADDWIFI_DY 132                        // its middle, below the centre (clear of the two rows above it)
+static void uiDrawAddWifi() {
+  const uint16_t fill = uiBlend(UI_BLACK, uiAcc(), 0.32f);
+  uiShClear();
+  uiShAdd(UI_SH_BOX, UI_CX, UI_CY + UI_ADDWIFI_DY, 130, 40, 40, 0, fill);
+  uiShAdd(UI_SH_BOXRING, UI_CX, UI_CY + UI_ADDWIFI_DY, 130, 40, 40, 3, uiAcc());
+  uiShPaint(UI_CX - 134, UI_CY + UI_ADDWIFI_DY - 44, 268, 88);
+  uiTrackedCentered(NFONT_MID, UI_CX, UI_CY + UI_ADDWIFI_DY - NFONT_MID.h / 2, "ADD WI-FI", UI_WHITE, 4, fill);
+}
+static bool uiOnAddWifi(int x, int y) { return uiShl == UI_SHL_INFO && uiShlPage == UI_INFO_WIFI && abs(x - UI_CX) < 150 && abs(y - (UI_CY + UI_ADDWIFI_DY)) < 56; }
+static void uiInfoRow(int y, const char *label, const char *value, bool plain = false) {   // plain: a value that isn't good news, in grey
   uiTrackedCentered(NFONT_MID, UI_CX, y, label, UI_LABEL, 4);
   char fit[32]; uiFit(fit, sizeof(fit), NFONT_TITLE, value, 2 * uiHalfAt(y + 60, 36));
-  uiTextCentered(NFONT_TITLE, y + 30, fit, uiAcc());
+  uiTextCentered(NFONT_TITLE, y + 30, fit, plain ? UI_GREY : uiAcc());
 }
 static int uiInfoTop() { return NEDDY_ROUND ? UI_CY - 132 : UI_CY - 136; }
 static void uiDrawInfo() {
   uiTopTitle("NEDDY", UI_LABEL);
   uiShClear(); uiPageDotsAdd(UI_INFO_N, uiShlPage, true); uiShPaintAll();
-  static const char *const heads[UI_INFO_N] = { "INFO", "SYSTEM", "ACTIONS" };
+  static const char *const heads[UI_INFO_N] = { "INFO", "SYSTEM", "WI-FI", "ACTIONS" };
   int y = uiInfoTop();
   uiTrackedCentered(NFONT_MID, UI_CX, y, heads[uiShlPage], UI_LABEL, 5);
   char a[32], b[32], c[32];
@@ -304,11 +318,15 @@ static void uiDrawInfo() {
     snprintf(b, sizeof(b), "%s", uiInfo.fw[0] ? uiInfo.fw : "-");
     snprintf(c, sizeof(c), "%s", !uiRecAvailable ? "Not available" : strncmp(uiRecSub, "Up to ", 6) == 0 ? uiRecSub + 6 : uiRecSub);   // "1 h 40 min" under RECORDING
     uiInfoRow(y + 54, "BATTERY", a); uiInfoRow(y + 140, "FIRMWARE", b); uiInfoRow(y + 226, "RECORDING", c);
-  } else if (uiShlPage == 1) {
-    if (uiInfo.wifi[0]) snprintf(a, sizeof(a), "%s", uiInfo.wifi); else snprintf(a, sizeof(a), "Off");
+  } else if (uiShlPage == UI_INFO_SYSTEM) {
     snprintf(b, sizeof(b), "%d KB free", uiInfo.heapKb);
     snprintf(c, sizeof(c), "%s", uiInfo.board && uiInfo.board[0] ? uiInfo.board : "-");
-    uiInfoRow(y + 54, "WI-FI", a); uiInfoRow(y + 140, "MEMORY", b); uiInfoRow(y + 226, "BOARD", c);
+    uiInfoRow(y + 54, "MEMORY", b); uiInfoRow(y + 140, "BOARD", c);
+  } else if (uiShlPage == UI_INFO_WIFI) {
+    if (uiInfo.wifi[0]) snprintf(a, sizeof(a), "%s", uiInfo.wifi); else snprintf(a, sizeof(a), uiNet == UI_NET_LOOKING ? "Looking..." : "Not connected");
+    if (uiInfo.wifiSaved == 1) snprintf(b, sizeof(b), "1 network"); else snprintf(b, sizeof(b), "%d networks", uiInfo.wifiSaved);
+    uiInfoRow(y + 54, "CONNECTED TO", a, !uiInfo.wifi[0]); uiInfoRow(y + 140, "SAVED", b);
+    uiDrawAddWifi();
   } else {
     uiDrawRestart(0);
     uiTextCentered(NFONT_MID, UI_CY + 84, "Hold to restart the watch", UI_LABEL);
@@ -474,7 +492,7 @@ static int64_t uiUtcNow(uint32_t ms);
 static void uiCivil(int64_t local, int *year, int *month, int *day, int *hour, int *minute, int *weekday);
 static void uiClockText(char *time, char *ampm, int hour, int minute);
 static void uiShowFaceNow(uint32_t ms) {
-  if (uiIdle.have && uiIdle.after > 0 && uiMode == UI_READY) { uiIdleOn = true; uiIdleSince = ms; uiDimmed = false; uiIdleMinute = -1; uiWords[0] = 0; uiHeard[0] = 0; }
+  if (uiIdle.have && uiIdle.after > 0 && uiCalm()) { uiIdleOn = true; uiIdleSince = ms; uiDimmed = false; uiIdleMinute = -1; uiWords[0] = 0; uiHeard[0] = 0; }
   uiAll = true;
 }
 // The next meeting, from the face's own facts (the calendar's next one, read by the server every few minutes).
@@ -555,7 +573,7 @@ static void uiDrawRecHold(float f) {
 // that starts on a slider moves it instead; a hold on Neddy in the launcher talks, as on his own screen.
 static struct { bool was, drag, hold, ignore, restart, recHold; int x0, y0, x, y, step; uint32_t at; } uiSt;
 #define UI_RESTART_HOLD_MS 1000
-static bool uiOnRestart(int x, int y) { return uiShl == UI_SHL_INFO && uiShlPage == 2 && abs(x - UI_CX) < 160 && abs(y - (UI_CY + 10)) < 60; }
+static bool uiOnRestart(int x, int y) { return uiShl == UI_SHL_INFO && uiShlPage == UI_INFO_ACTIONS && abs(x - UI_CX) < 160 && abs(y - (UI_CY + 10)) < 60; }
 static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
   if (uiRecHintUntil && ms >= uiRecHintUntil) { uiRecHintUntil = 0; if (uiShl == UI_SHL_REC) uiAll = true; }   // the lit "HOLD TO START" goes back
   if (down) { uiCard.since = ms; uiActivity(ms); }
@@ -603,6 +621,7 @@ static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
       } else if (adx < UI_SLOP && ady < UI_SLOP && ms - uiSt.at < UI_TAP_MS) {
         if (uiShl == UI_SHL_HOME) uiLauncherTap(ms, uiSt.x0, uiSt.y0);
         else if (uiShl == UI_SHL_SET) uiSettingsTap(uiSt.x0, uiSt.y0);
+        else if (uiOnAddWifi(uiSt.x0, uiSt.y0) && uiOut.action) { uiClearCard(); uiOut.action(UI_ACT_ADDWIFI); }
       }
     }
   }

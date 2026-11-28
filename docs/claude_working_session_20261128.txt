@@ -1,0 +1,109 @@
+# Claude working session — 2026-11-28
+
+(The morning's watch work, from the scenes to the round watch's rotation, is at the end of claude_working_session_20261127.txt.)
+
+## Hand-off note (pushed)
+- docs/claude_handoff.md lets a new session carry on: the repo and branch, Railway, what to read first, where things stand, open
+  items and the rules. Pushed at the owner's "push it" (eecc87d).
+
+## Owner's build: "Sketch too big" (4,385,615 bytes, 139% of 3,145,728)
+- Cause: the scenes (about 2 MB of JPEG frames) took the program past the 3 MB limit of Tools > Partition Scheme > Huge APP.
+  The partition table always comes from the sketch's partitions.csv (6 MB app). The IDE, however, checks the size against
+  the limit of the scheme picked in the menu.
+- Fix for the owner: Tools > Partition Scheme > **Custom** (16 MB limit in the menu), keeping Flash Size 32MB.
+- Code changes:
+  - neddy_device.ino stops the build with an #error naming the fix for every too-small scheme on esp32 core 3.3.11:
+    huge_app, default, default_ffat, default_8MB, minimal, no_fs, no_ota, noota_*, min_spiffs, ffat, app3M_fat9M_16MB,
+    esp_sr_16, rainmaker*, zigbee_*.
+  - The wrong comment ("Partition Scheme is then ignored") was corrected.
+- Out of date: the PDF guides (docs/Neddy-device-setup-part-1.pdf, part-2.pdf, part-2-detailed.pdf) still say Huge APP.
+  There's no source in the repo to rebuild them from.
+
+## Watch: away from home (owner: "How can I use this when I am not at home with Wi-Fi" → "Both, put it in the same build")
+### Several Wi-Fi networks (firmware/neddy_device/neddy_wifi.h, tools/wifi_test.cpp 19/19)
+- Up to 5 saved, each with a "last used" count. Adding a known name only changes its password; adding a sixth replaces
+  the one used longest ago.
+- Stored as w0s/w0p/w0u..., wn and wck. The old single wssid/wpass moves into the list once.
+- Order to try: the saved networks in range, strongest first, then the unseen ones, most recently used first.
+- Joining no longer blocks (wifiTurn):
+  - First, a quick 8 s try of the last-used network (no scan): this covers waking from sleep and a dropped link.
+  - Then an async scan, and 15 s tries of the saved networks in range.
+  - After a talk press, and on every third look, the unseen ones also get 8 s each (hidden networks, iPhone hotspots).
+- Back-off between looks that join nothing: 20 s, 40, 80, 160, then every 5 min, with the radio off in between and the
+  watch napping when its screen is dark.
+- Joined but Neddy not reached in 45 s (sign-in page, hotspot without data), with more than one network saved: that
+  network is skipped and the watch looks again, at most once every 10 min.
+- Add Wi-Fi:
+  - Where: Info's new third page "WI-FI" (CONNECTED TO, SAVED, ADD WI-FI as a tap), or by voice (manage_devices
+    do:add_wifi → device.do "add_wifi").
+  - The watch restarts with a flag ("addwifi") and runs the usual QR/Bluetooth setup, titled "Add a Wi-Fi".
+  - The big button goes back: a BACK rim mark on the round watch, "PWR goes back" on the 2.06.
+  - The setup gives up after 3 minutes when adding (15 minutes when setting up).
+- A network the watch can't see at setup time (WL_NO_SSID_AVAIL) is saved anyway: "Wi-Fi saved / Can't see it right
+  now / I'll try it when I can". Both phone pages show a "saved" state.
+  - Why: an iPhone may switch its hotspot off while it is on the watch's temporary Wi-Fi.
+### Working without Wi-Fi
+- After the first look of a start, the watch carries on without Wi-Fi.
+  - The screen shows Neddy with "No Wi-Fi / Record still works. Talking needs Wi-Fi." (or "Looking for Wi-Fi..." /
+    "Record still works.") and a MENU mark.
+  - The menu, idle face, dimming and Record all work (uiCalm).
+  - A talk press shows the card "No Wi-Fi / Can't talk yet / I need Wi-Fi to talk. / Looking again now" and starts a
+    look straight away.
+  - A Wi-Fi drop no longer closes an open menu.
+- Recording without Wi-Fi:
+  - No time is needed any more (started=0 means the server dates it on arrival).
+  - If the look after Stop finds no Wi-Fi: "Saved on the watch / Sends when there's Wi-Fi / OK".
+  - It sends by itself 5 s after the link is back (recAutoArmed).
+  - Message screens close after 20 s untouched (they used to block the automatic send and kept the screen bright).
+  - Limit: one recording waits at a time.
+- Time through a restart: settimeofday from the idle facts, and the zone offset saved in prefs ("tzoff"). Lost with a
+  flat battery.
+- Server and voice:
+  - manage_devices add_wifi (devices.ts), with a test in device-idle.test.ts.
+  - voice-brain DEVICE_SCREEN and apps/voice DEVICE_RULES now say adding a Wi-Fi is handed off.
+- Help:
+  - New picture topic "watch-wifi", made by firmware/tools/watch_help_shot.py <frames> wifi (2x2: Wi-Fi page, add code,
+    No Wi-Fi, Saved).
+  - watch-screens Info step updated, and its picture retaken (Info has four pages now).
+  - The devices wake sentence now says "Looking for Wi-Fi…".
+  - Website unchanged (the watch isn't on the site).
+- Fixed on the way: device-idle.test.ts still expected "picture turns" after the earlier "flips" wording change (it had
+  been failing since 94b0a72).
+### Tests
+- PC firmware tests:
+  - wifi 19/19, touch 168 (2.06) and 169 (round), frame 40/40, rec 19, raise 18, audio 17/17, scene 33/33.
+  - ui_sim: 0 odd windows and 0 pixels under a mark on both watches. New shots: s6b–s6f, q3 (four Info pages),
+    w6–w8, and u4/u5 at every turn.
+  - Arduino-names check 11/11.
+  - Stub syntax check clean for 175 and 206; the stubs gained isKey, putInt, getInt, putUInt, getUInt, putBool,
+    getBool and the wl_status_t values.
+- Setup pages in a real browser: setup_page_test 12/12, ble_page_test 18/18 (new "saved" cases).
+- Server: help, device-idle and voice-brain 30/30; typecheck clean; Biome clean on changed files. Biome's remaining
+  errors were already there, in apps/mobile/public site files.
+### Design review
+- Round 1, all three: BLOCKERS.
+  - Visual: the 2.06's way back was in tiny dim text, and the Help picture was too small.
+  - Copy: iPhone steps, button names, the voice dead end, the plug-in forget instruction.
+  - Usability: message screens never closed and blocked the send; iPhone hotspot; unseen networks never retried;
+    sign-in-page Wi-Fi trapped the watch.
+  - All fixed as above.
+- Round 2:
+  - Visual: SIGN OFF. The 2.06's code is drawn at scale 6, not 7 (7 is odd: 565 odd windows); the Help picture is now 2x2.
+  - Copy: one honesty fix. A network saved without being seen hasn't had its password checked, so the watch says "I'll
+    try it when I can" and the pages add "if the password is right". Then signed off.
+  - Usability: one fix. "Not found" is remembered at any moment of the try, not read once at the end (auto-reconnect can
+    hide it).
+  - Nit not built: a "Connecting…" card on a talk press while joined but Neddy isn't reached yet.
+### Firmware zip
+- docs/neddy_device.zip rebuilt: 25 files, now including neddy_wifi.h, still without settings.h.
+### Not checked on a real watch or phone (the owner's first build is the check)
+- The join timings.
+- WL_NO_SSID_AVAIL coming back for a missing network on core 3.3.11.
+- The time surviving ESP.restart.
+- Adding an iPhone hotspot end to end.
+- The PWR edge in the setup loops.
+- Napping while away.
+### Not built
+- Forgetting one saved Wi-Fi.
+- Recordings queued two at a time.
+- Adding a Wi-Fi from the app over the live link.

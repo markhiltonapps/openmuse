@@ -362,6 +362,9 @@ static void uiRenderStage(const UiPose &p, int sx0, int sy0, int sw, int sh) {
 enum { UI_READY, UI_LISTEN, UI_THINK, UI_SPEAK, UI_LINK };
 
 static int uiMode = UI_LINK;
+// While not linked (UI_LINK): what the Wi-Fi is doing, so the line under Neddy says why he can't talk yet.
+enum { UI_NET_OK, UI_NET_LOOKING, UI_NET_NONE };
+static int uiNet = UI_NET_OK;
 static char uiWords[300], uiHeard[120], uiName[24] = "Neddy", uiDiag1[72], uiDiag2[72], uiIdleDbg[72], uiImuDbg[48];
 static float uiLevel = 0;            // 0..1, how loud the person is (while listening)
 static bool uiShowDiag = false;      // the two small lines of numbers at the bottom
@@ -479,9 +482,12 @@ static void uiSetMode(int m) {
   if (m != uiMode) {
     uiActivity(uiNowMs);
     uiMode = m; uiAll = true;
-    if (m == UI_LISTEN || m == UI_LINK) uiCard.on = false;   // a new press or a lost link ends the card
+    if (m == UI_LISTEN || (m == UI_LINK && uiCard.kind != UI_CARD_MENU)) uiCard.on = false;   // a new press or a lost link ends the card (not the menu: it works without Wi-Fi)
   }
 }
+static void uiSetNet(int n) { if (n != uiNet) { uiNet = n; uiTextDirty = true; } }
+// Nothing going on: ready to talk, or without Wi-Fi (nothing to wait for). The idle face, dimming and the screen going dark follow this.
+static bool uiCalm() { return uiMode == UI_READY || (uiMode == UI_LINK && uiNet == UI_NET_NONE); }
 static void uiSetLevel(float l) {
   if (l < 0) l = 0;
   if (l > 1) l = 1;
@@ -519,7 +525,7 @@ static const char *uiModeLabel() {
     case UI_LISTEN: return "Listening...";
     case UI_THINK: return "Thinking...";
     case UI_SPEAK: return "Neddy";
-    case UI_LINK: return "Connecting to Neddy...";
+    case UI_LINK: return uiNet == UI_NET_NONE ? "No Wi-Fi" : uiNet == UI_NET_LOOKING ? "Looking for Wi-Fi..." : "Connecting to Neddy...";
     default: return NEDDY_ROUND ? "Hold to talk" : "Hold BOOT to talk";   // (round: the case has no labels; a TALK mark on the rim points at the small button)
   }
 }
@@ -1248,7 +1254,7 @@ static void uiRecDraw() {
 }
 // ---- Wi-Fi setup screens. The sketch decides the stage (nothing here touches the radio). The first shows a QR code that makes a phone join
 // the watch's own temporary Wi-Fi; the second shows a QR code for the page where the person picks their home Wi-Fi.
-enum { UI_SETUP_JOIN = 1, UI_SETUP_PAGE, UI_SETUP_TRYING, UI_SETUP_DONE, UI_SETUP_FAIL, UI_SETUP_BLE, UI_SETUP_BLE_PHONE };
+enum { UI_SETUP_JOIN = 1, UI_SETUP_PAGE, UI_SETUP_TRYING, UI_SETUP_DONE, UI_SETUP_FAIL, UI_SETUP_BLE, UI_SETUP_BLE_PHONE, UI_SETUP_SAVED };
 static QrCode uiQr;
 // A QR code on a white card (readers need the white border all round), `scale` screen dots to a code dot, centred, top edge at y.
 // Returns the bottom edge of the card.
@@ -1276,19 +1282,22 @@ static int uiQrScale(const char *text, int maxSide) {
   return s > 8 ? 8 : s < 4 ? 4 : s;
 }
 static void uiMarksOff();   // (below, with the button marks)
+static void uiMarksBackOnly();
+// Adding another Wi-Fi from the menu (not a first setup): the title says so, and the big button goes back (a BACK mark on the round watch).
+static bool uiSetupAdding = false;
 static void uiSetupScreen(int stage, const char *ssid, const char *qrText, const char *url) {
-  uiMarksOff();               // a set-up screen has no button marks
+  if (uiSetupAdding) uiMarksBackOnly(); else uiMarksOff();   // a set-up screen has no button marks (only BACK when adding one)
   uiOut.fill(0, 0, UI_W, UI_H, UI_BLACK);
   uiBg = UI_BLACK;
   char fit[48];
 #if NEDDY_ROUND
   // The circle: a short title at the top, the code in the middle, one or two short lines under it.
   if (stage == UI_SETUP_JOIN || stage == UI_SETUP_BLE || stage == UI_SETUP_PAGE) {
-    int sc = uiQrScale(qrText, 290), side = (uiQr.size + 8) * sc, top = (UI_CY - side / 2 - 8) & ~1;
-    uiTextCentered(NFONT_MID, top - 40, stage == UI_SETUP_PAGE ? "Finish on your phone" : "Set up Wi-Fi", UI_WHITE);
+    int sc = uiQrScale(qrText, 290), side = (uiQr.size + 8) * sc, top = (UI_CY - side / 2 - (uiSetupAdding ? 2 : 8)) & ~1;   // (adding: a little lower, clear of the BACK mark)
+    uiTextCentered(NFONT_MID, top - 40, stage == UI_SETUP_PAGE ? "Finish on your phone" : uiSetupAdding ? "Add a Wi-Fi" : "Set up Wi-Fi", UI_WHITE);
     int b = uiDrawQr(qrText, top, sc);
     if (stage == UI_SETUP_JOIN) {
-      uiTextCentered(NFONT_MID, b + 8, "Scan with your camera", uiAcc());
+      uiTextCentered(NFONT_MID, b + 8, "Scan with your phone", uiAcc());
       uiTextCentered(NFONT_MID, b + 40, "Tap for Bluetooth", UI_LABEL);
     } else if (stage == UI_SETUP_BLE) {
       uiTextCentered(NFONT_MID, b + 8, "Scan with your phone", uiAcc());
@@ -1304,17 +1313,31 @@ static void uiSetupScreen(int stage, const char *ssid, const char *qrText, const
 #endif
   uiFit(fit, sizeof(fit), NFONT_BODY, ssid ? ssid : "", 360);
   if (stage == UI_SETUP_JOIN) {
-    uiTextCentered(NFONT_TITLE, 16, "Set up Wi-Fi", UI_WHITE);
-    int b = uiDrawQr(qrText, 74, 8);
-    uiTextCentered(NFONT_BODY, b + 12, "Scan with your camera", uiAcc());
-    uiFit(fit, sizeof(fit), NFONT_SMALL, ssid ? ssid : "", 340);
-    uiTextCentered(NFONT_SMALL, b + 56, fit, UI_GREY);
-    uiTextCentered(NFONT_SMALL, b + 80, "Tap the screen to use Bluetooth", UI_DIM);
+    uiTextCentered(NFONT_TITLE, 16, uiSetupAdding ? "Add a Wi-Fi" : "Set up Wi-Fi", UI_WHITE);
+    if (uiSetupAdding) {                                    // adding one: the way back on its own line, readable (the code a size smaller to make room)
+      int b = uiDrawQr(qrText, 70, 6);   // (6, not 7: the screen needs even sizes)
+      uiTextCentered(NFONT_BODY, b + 10, "Scan with your phone", uiAcc());
+      uiTextCentered(NFONT_MID, b + 52, "Tap for Bluetooth", UI_GREY);
+      uiTextCentered(NFONT_MID, b + 52 + NFONT_MID.h + 4, "PWR goes back", UI_LABEL);
+    } else {
+      int b = uiDrawQr(qrText, 74, 8);
+      uiTextCentered(NFONT_BODY, b + 12, "Scan with your phone", uiAcc());
+      uiFit(fit, sizeof(fit), NFONT_SMALL, ssid ? ssid : "", 340);
+      uiTextCentered(NFONT_SMALL, b + 56, fit, UI_GREY);
+      uiTextCentered(NFONT_SMALL, b + 80, "Tap the screen to use Bluetooth", UI_DIM);
+    }
   } else if (stage == UI_SETUP_BLE) {                       // Bluetooth setup: the code opens a page in the phone's browser (Chrome on Android)
-    uiTextCentered(NFONT_TITLE, 8, "Set up Wi-Fi", UI_WHITE);
-    int b = uiDrawQr(qrText, 56, 8);
-    uiTextCentered(NFONT_SMALL, b + 6, "Scan with your phone's camera", uiAcc());
-    uiTextCentered(NFONT_SMALL, b + 28, "iPhone? Tap this screen", UI_DIM);
+    uiTextCentered(NFONT_TITLE, 8, uiSetupAdding ? "Add a Wi-Fi" : "Set up Wi-Fi", UI_WHITE);
+    if (uiSetupAdding) {
+      int b = uiDrawQr(qrText, 56, 6);
+      uiTextCentered(NFONT_BODY, b + 10, "Scan with your phone", uiAcc());
+      uiTextCentered(NFONT_MID, b + 52, "iPhone? Tap the screen", UI_GREY);
+      uiTextCentered(NFONT_MID, b + 52 + NFONT_MID.h + 4, "PWR goes back", UI_LABEL);
+    } else {
+      int b = uiDrawQr(qrText, 56, 8);
+      uiTextCentered(NFONT_SMALL, b + 6, "Scan with your phone", uiAcc());
+      uiTextCentered(NFONT_SMALL, b + 28, "iPhone? Tap this screen", UI_DIM);
+    }
   } else if (stage == UI_SETUP_BLE_PHONE) {
     uiTextCentered(NFONT_TITLE, 140, "Connected", uiAcc());
     uiTextCentered(NFONT_BODY, 210, "Now pick your Wi-Fi", UI_WHITE);
@@ -1332,6 +1355,11 @@ static void uiSetupScreen(int stage, const char *ssid, const char *qrText, const
   } else if (stage == UI_SETUP_DONE) {
     uiTextCentered(NFONT_TITLE, 150, "Wi-Fi is set up", uiAcc());
     uiTextCentered(NFONT_BODY, 220, fit, UI_WHITE);
+  } else if (stage == UI_SETUP_SAVED) {                     // it couldn't see that Wi-Fi just now: saved, joined when it can
+    uiTextCentered(NFONT_TITLE, 140, "Wi-Fi saved", uiAcc());
+    uiTextCentered(NFONT_BODY, 210, fit, UI_WHITE);
+    uiTextCentered(NFONT_MID, 262, "Can't see it right now.", UI_GREY);
+    uiTextCentered(NFONT_MID, 296, "I'll try it when I can.", UI_GREY);
   } else {
     uiTextCentered(NFONT_TITLE, 130, "Couldn't connect", UI_AMBER);
     uiTextCentered(NFONT_BODY, 200, "Check the password", UI_WHITE);
@@ -1735,20 +1763,20 @@ static void uiIdleTick(uint32_t ms) {
       if (strcmp(b, uiIdleDbg) != 0) { strcpy(uiIdleDbg, b); uiDiagDirty = true; }
     }
   }
-  if (uiIdle.offAfter > 0 && !uiScreenOff && uiMode == UI_READY && !uiCard.on && ms - uiLastActive >= (uint32_t)uiIdle.offAfter * 1000UL) {
+  if (uiIdle.offAfter > 0 && !uiScreenOff && uiCalm() && !uiCard.on && ms - uiLastActive >= (uint32_t)uiIdle.offAfter * 1000UL) {
     uiScreenOff = true; uiScreenOffAuto = true;            // quiet long enough: dark until a touch, a press, words or a raised wrist
     if (uiOut.brightness) uiOut.brightness(0);
     return;
   }
   if (!uiIdleOn) {
-    if (uiIdle.have && uiIdle.after > 0 && uiMode == UI_READY && !uiCard.on && ms - uiLastActive >= (uint32_t)uiIdle.after * 1000UL) {
+    if (uiIdle.have && uiIdle.after > 0 && uiCalm() && !uiCard.on && ms - uiLastActive >= (uint32_t)uiIdle.after * 1000UL) {
       uiIdleOn = true; uiIdleSince = ms; uiDimmed = false; uiIdleMinute = -1;
       uiWords[0] = 0; uiHeard[0] = 0;       // what was said is gone from the screen; waking starts fresh
       uiAll = true;
     }
     return;
   }
-  if (uiMode != UI_READY || uiCard.on || !uiIdle.have || uiIdle.after == 0) { uiActivity(ms); return; }
+  if (!uiCalm() || uiCard.on || !uiIdle.have || uiIdle.after == 0) { uiActivity(ms); return; }
   bool dimDue = uiIdle.dimAfter > 0 ? ms - uiLastActive >= (uint32_t)uiIdle.dimAfter * 1000UL : ms - uiIdleSince >= (uiSaver ? UI_SAVER_DIM_MS : UI_IDLE_DIM_MS);
   if (uiIdle.dim && !uiDimmed && dimDue) {
     uiDimmed = true; uiDimmedAt = ms;
@@ -1820,6 +1848,10 @@ static void uiDrawText() {
     int lines = (bottom - y) / step;
     if (lines > 9) lines = 9;
     if (lines > 0) uiParagraph(NFONT_BODY, y, uiWords, UI_WHITE, UI_WORDS_W, lines, step);
+  } else if (uiMode == UI_LINK && uiNet == UI_NET_NONE) {
+    uiParagraph(NFONT_MID, y, "Record still works. Talking needs Wi-Fi.", UI_GREY, 260, 2, NFONT_MID.h + 2);   // (narrow: two even lines, clear of the rim marks)
+  } else if (uiMode == UI_LINK && uiNet == UI_NET_LOOKING) {
+    uiTextCentered(NFONT_MID, y, "Record still works.", UI_GREY);
   } else if (!uiSmall && uiName[0]) {
     uiTextCentered(NFONT_MID, y, uiName, UI_GREY);
   }
@@ -1942,6 +1974,7 @@ static void uiMarksFor(int *small, int *big) {
   if (uiCard.on || uiIdleOn) return;
   if (uiMode == UI_READY) { *small = UI_MK_TALK; *big = UI_MK_MENU; }
   else if (uiMode == UI_LISTEN) *small = UI_MK_TALK;
+  else if (uiMode == UI_LINK && uiNet != UI_NET_OK) *big = UI_MK_MENU;   // without Wi-Fi (or looking for one) the menu and Record still work; talking doesn't
 }
 // Rebuilds the marks when what they say, the picture's turn or the colour changes. True when the whole screen must be drawn again.
 static bool uiMarksUpdate() {
@@ -1965,6 +1998,15 @@ static bool uiMarksUpdate() {
 }
 // Something drew over the whole screen outside the UI (a problem or set-up screen): the marks go, and come back with the UI.
 static void uiMarksOff() { for (int i = 0; i < FR_MARKS; i++) frMarks[i].on = false; uiMarkKey = -1; }
+// Only BACK at the big button (adding a Wi-Fi: that button goes back to the watch).
+static void uiMarksBackOnly() {
+  uiMarksOff();
+  if (!frReady) return;
+  FrMark &mb = frMarks[1];
+  mb.on = true; mb.angle = BTN_MENU_ANGLE; mb.colour = uiRgb(214, 216, 222); mb.wordColour = 0;
+  snprintf(mb.word, sizeof(mb.word), "%s", UI_MK_WORDS[UI_MK_BACK]);
+  frBuildMark(mb, NFONT_SMALL.h, NFONT_SMALL.adv, NFONT_SMALL.off, NFONT_SMALL.bits);
+}
 // Turns the picture (0..3 quarter turns, clockwise) and draws everything again the new way up.
 static void uiTurn(int k) {
   if ((k & 3) == frRot) return;
@@ -1975,6 +2017,7 @@ static void uiTurn(int k) {
 #else
 static bool uiMarksUpdate() { return false; }
 static void uiMarksOff() {}
+static void uiMarksBackOnly() {}
 #endif
 
 static void uiTick(uint32_t ms) {

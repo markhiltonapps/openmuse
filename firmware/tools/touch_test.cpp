@@ -373,13 +373,41 @@ int main() {
   finger(UI_CX, UI_CY + 100, 200, UI_CX, UI_CY - 60);
   CHECK(uiShlPage == 1, "a swipe up shows the next Info page");
   finger(UI_CX, UI_CY + 100, 200, UI_CX, UI_CY - 60);
+  CHECK(uiShlPage == UI_INFO_WIFI, "the third Info page is Wi-Fi");
+  actAsked = 0; finger(UI_CX, UI_CY - 20, 60);
+  CHECK(actAsked == 0 && uiMenuOn(), "a tap away from Add Wi-Fi does nothing");
+  finger(UI_CX + 100, UI_CY + UI_ADDWIFI_DY, 60);
+  CHECK(actAsked == UI_ACT_ADDWIFI && !uiMenuOn(), "a tap on Add Wi-Fi (even near its edge) opens the Wi-Fi setup");
+  uiMenuOpen(now); uiShellGo(UI_SHL_INFO, UI_INFO_WIFI); actAsked = 0;
+  finger(UI_CX, UI_CY + UI_ADDWIFI_DY, 200, UI_CX, UI_CY - 60);
+  CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == 0, "a swipe up that starts on Add Wi-Fi turns the page instead");
   actAsked = 0; finger(UI_CX, UI_CY + 10, 60);
-  CHECK(uiShlPage == 2 && actAsked == 0, "a tap on Restart does nothing (it's a hold)");
+  CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == 0, "a tap on Restart does nothing (it's a hold)");
   finger(UI_CX, UI_CY + 10, 500);
   CHECK(actAsked == 0, "let go after half a second: still nothing");
   finger(UI_CX, UI_CY + 10, 1100);
-  CHECK(uiShlPage == 2 && actAsked == UI_ACT_RESTART, "holding Restart a full second asks the watch to restart");
+  CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == UI_ACT_RESTART, "holding Restart a full second asks the watch to restart");
   uiClearCard();
+  // Without Wi-Fi: the line says so, the menu mark stays (talking doesn't), and the idle face still comes.
+  {
+    uiIdle.have = true; uiIdle.after = 10; uiIdle.baseUtc = 1800000000; uiIdle.baseMs = now;
+    uiSetNet(UI_NET_NONE); uiSetMode(UI_LINK); pause(100);
+    CHECK(!strcmp(uiModeLabel(), "No Wi-Fi"), "no Wi-Fi: the line under him says so");
+#if NEDDY_ROUND
+    int sm, bg; uiMarksFor(&sm, &bg);
+    CHECK(sm == UI_MK_NONE && bg == UI_MK_MENU, "no Wi-Fi: MENU at the big button, no TALK mark");
+#endif
+    pause(11000);
+    CHECK(uiIdleOn, "no Wi-Fi: the idle face comes after the quiet wait, as usual");
+    uiActivity(now);
+    uiSetNet(UI_NET_LOOKING);
+    CHECK(!strcmp(uiModeLabel(), "Looking for Wi-Fi..."), "looking: the line says so");
+    pause(11000);
+    CHECK(!uiIdleOn, "while it looks for Wi-Fi the face waits");
+    uiSetNet(UI_NET_OK);
+    CHECK(!strcmp(uiModeLabel(), "Connecting to Neddy..."), "Wi-Fi back: connecting, as before");
+    uiSetMode(UI_READY);
+  }
   // The Watch face icon goes info -> analog -> neon -> info and tells the server; the launcher closes and the new face shows at once.
   uiIdle.have = true; uiIdle.after = 10; uiIdle.baseUtc = 1800000000; uiIdle.baseMs = now; uiSetMode(UI_READY); uiFace = 0;
   uiMenuOpen(now); icon(UI_L_FACE, &tx, &ty); finger(tx, ty, 60);

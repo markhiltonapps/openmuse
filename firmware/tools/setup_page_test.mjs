@@ -59,6 +59,14 @@ await page.fill("#ssid", "Home Wi-Fi"); await page.fill("#pass", "wrong");
 await page.click("#go");
 await page.waitForFunction(() => document.getElementById("msg").textContent.includes("could not connect"), null, { timeout: 8000 });
 check(await page.isEnabled("#go"), "after a wrong password the Connect button is usable again");
+// A Wi-Fi the watch can't see right now (an iPhone's hotspot that went off while the phone is on the watch's Wi-Fi): saved for later.
+state = "saved"; posted = null;
+await page.reload();
+await page.waitForSelector(".net");
+await page.fill("#ssid", "Mark's iPhone"); await page.fill("#pass", "hotspot123");
+await page.click("#go");
+await page.waitForFunction(() => document.getElementById("msg").textContent.includes("Saved"), null, { timeout: 8000 });
+check((await page.textContent("#msg")).includes("join it when it can"), "a Wi-Fi it can't see yet: the page says it's saved and will be joined later");
 check(errors.length === 0, "no script errors: " + errors.join("; "));
 await browser.close();
 console.log(`${checks} checks, ${failures} failed`);

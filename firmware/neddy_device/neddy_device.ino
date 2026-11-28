@@ -10,7 +10,9 @@
 // Audio setup, pins and the display come from Waveshare's own examples (01_HelloWorld, 08_ES8311).
 //
 // Recording (menu > Record): the sound is kept in the watch's own flash, in a partition called "rec" (neddy_rec.h). That partition comes
-// from partitions.csv in this sketch folder, which needs Arduino's Tools > Flash Size > 32MB (and Tools > Partition Scheme is then ignored).
+// from partitions.csv in this sketch folder, which needs Arduino's Tools > Flash Size > 32MB and Tools > Partition Scheme > Custom. (The table
+// itself always comes from partitions.csv, but the IDE checks the program's size against the scheme chosen in the menu: Huge APP allows only
+// 3 MB and Neddy's animated scenes make it about 4.4 MB, so it stopped with "Sketch too big". Custom allows the 6 MB that partitions.csv gives.)
 // Without it the Record tile says "Not available" and everything else works as before.
 
 #include <Arduino.h>
@@ -30,6 +32,16 @@
 #include "freertos/stream_buffer.h"
 #include "Arduino_GFX_Library.h"
 #include "settings.h"
+// A partition scheme too small for the program (scenes included, about 4.4 MB) stops the build here with the fix, instead of "Sketch too big" later.
+#if defined(ARDUINO_PARTITION_huge_app) || defined(ARDUINO_PARTITION_default) || defined(ARDUINO_PARTITION_default_ffat) || \
+    defined(ARDUINO_PARTITION_default_8MB) || defined(ARDUINO_PARTITION_minimal) || defined(ARDUINO_PARTITION_no_fs) || \
+    defined(ARDUINO_PARTITION_no_ota) || defined(ARDUINO_PARTITION_noota_3g) || defined(ARDUINO_PARTITION_noota_ffat) || \
+    defined(ARDUINO_PARTITION_noota_3gffat) || defined(ARDUINO_PARTITION_min_spiffs) || defined(ARDUINO_PARTITION_ffat) || \
+    defined(ARDUINO_PARTITION_app3M_fat9M_16MB) || defined(ARDUINO_PARTITION_esp_sr_16) || defined(ARDUINO_PARTITION_rainmaker) || \
+    defined(ARDUINO_PARTITION_rainmaker_4MB_no_ota) || defined(ARDUINO_PARTITION_rainmaker_8MB) || defined(ARDUINO_PARTITION_zigbee_zczr) || \
+    defined(ARDUINO_PARTITION_zigbee_zczr_8MB)
+#error "In Arduino choose Tools > Partition Scheme > Custom (and keep Tools > Flash Size > 32MB), then Upload again. The scheme chosen now is too small for Neddy."
+#endif
 #include "neddy_board.h"
 #if NEDDY_BOARD != 175
 #include "pin_config.h"                // the 2.06's own pins, from Waveshare's library
@@ -40,6 +52,8 @@
 #include "esp_sleep.h"
 #include "driver/gpio.h"
 #include "esp_timer.h"
+#include <time.h>
+#include <sys/time.h>                  // the system clock (kept through a restart, so the face and Record have the time without Wi-Fi)
 #include "soc/usb_serial_jtag_reg.h"
 #include "es8311.h"
 
@@ -77,6 +91,7 @@ Arduino_GFX *gfx = new Arduino_CO5300(bus, PIN_LCD_RESET, 0 /* rotation */, BOAR
 #include "neddy_setup_page.h"
 #include "neddy_raise.h"
 #include "neddy_audio.h"               // the volume curve, bass cut and limiter for the small speaker
+#include "neddy_wifi.h"                // the saved Wi-Fi networks and which one to try
 
 // 1 = Neddy moves all the time (breathing, floating, glancing). 0 = still, except his eyes (and blinking).
 #ifndef NEDDY_MOTION
@@ -145,7 +160,20 @@ static Preferences prefs;
 static String deviceToken;
 static String deviceName = "Neddy";
 static String serverUrl;  // https://host
-static String wifiSsid, wifiPass;   // the saved Wi-Fi (set up with the QR code)
+static String wifiSsid, wifiPass;   // the Wi-Fi being joined or in use (one of the saved ones)
+// The saved Wi-Fi networks (up to five: home, a phone's hotspot, the office; neddy_wifi.h). The watch joins whichever one it can see, strongest first.
+// With none in range it carries on without Wi-Fi (the menu, the clock and Record still work) and looks again now and then: 20 s, 40, 80, 160, then
+// every 5 minutes, with the radio off in between. A press of the talk button makes it look at once.
+static WifiList wifiList;
+static bool wifiAway = false;          // it looked and found no saved Wi-Fi it could join: carrying on without one
+static bool wifiEverJoined = false;    // joined a Wi-Fi since this start (until then the "Joining Wi-Fi" screen shows while it looks)
+static bool wifiFromSettings = false;  // the network in settings.h, used when nothing has been saved by the setup
+enum { WJ_IDLE, WJ_SCAN, WJ_TRY };     // the look for a Wi-Fi (wifiTurn): resting, scanning, trying one
+static int wj = WJ_IDLE, wjLooks = 0;  // wjLooks: looks that found nothing, since starting (a recording made without Wi-Fi waits for one)
+static unsigned long wjNext = 0;       // when the next look may start
+static bool recAutoArmed = false;      // Wi-Fi came back with a recording waiting: it is sent once the link is up
+static bool wifiAddAsked = false;      // "Add Wi-Fi" (the menu or by voice): the watch restarted to open the Wi-Fi setup
+static void wifiAddStart();
 
 static WebSocketsClient ws;
 static bool wsUp = false;
@@ -328,7 +356,7 @@ static bool waitingFirstSound = false;
 static String problem;
 static unsigned long problemUntil = 0;
 // Something Neddy asked the watch to do (by voice or chat): done once its answer has finished playing.
-enum { DO_NONE, DO_RECORD, DO_SCREEN_OFF };
+enum { DO_NONE, DO_RECORD, DO_SCREEN_OFF, DO_ADD_WIFI };
 static int pendingDo = DO_NONE, pendingDoMode = 0;
 static unsigned long pendingDoAt = 0;
 static bool socketStarted = false;
@@ -674,7 +702,7 @@ static void rotateLoop() {
   if (!imuSample(g, imuBig)) return;
   // The chip reads "up" (it feels the push against gravity), so gravity's direction is the opposite.
   int right = -NEDDY_ROT_RIGHT_SIGN * g[NEDDY_ROT_RIGHT_AXIS], down = -NEDDY_ROT_DOWN_SIGN * g[NEDDY_ROT_DOWN_AXIS], face = g[NEDDY_IMU_UP_AXIS];
-  if (!fingerDown && uiMode == UI_READY) {                       // never under a finger, nor while talking, thinking or answering
+  if (!fingerDown && uiCalm()) {                                 // never under a finger, nor while talking, thinking or answering
     int k = frOrientFeed(orient, frRot, now, right, down, face);
     if (k != frRot) { LOGF("[rotate] turn %d -> %d (right %d, down %d, face %d mg)\n", frRot, k, right, down, face); uiTurn(k); }
   }
@@ -1342,6 +1370,7 @@ static bool recStatusKnown = false;
 static int recFailures = 0, recLastPct = -1;
 static unsigned long recNextTry = 0, recAutoAt = 0, recWorstOp = 0, recGaps = 0;
 static uint32_t recLastSecond = 0xFFFFFFFFu;
+static int recLooksAtStop = 0;              // wjLooks when the last recording stopped
 static bool recSendShown = false;           // the "Please wait" sending screen has been drawn since the send began
 
 static bool rpErase(uint32_t off, uint32_t len) { return recPart && esp_partition_erase_range(recPart, off, len) == ESP_OK; }
@@ -1382,11 +1411,18 @@ static void recBeginSend() {
   ws.disconnect(); wsUp = false; socketStarted = false;   // one secure connection at a time: the one to Neddy would use up the memory the upload needs
   recState = RS_SEND; recSent = 0; recStatusKnown = false; recFailures = 0; recNextTry = 0; recLastPct = 0;
   recSendShown = false;
+  recLooksAtStop = wjLooks; wjNext = 0;              // without Wi-Fi: look now, and if there is none it waits on the watch again
   recShowSendingPct();
 }
 static void recShowWaiting() {
   char big[16]; recMinutesText(big, sizeof(big), recFound.ms);
-  uiRecInfo(millis(), "A recording is waiting", big, "Send it before a new one", -1, "Send now", UI_REC_RETRY);
+  if (wifiAway && WiFi.status() != WL_CONNECTED) uiRecInfo(millis(), "A recording is waiting", big, "Sends when there's Wi-Fi", -1, "OK");   // (one at a time: it must go first)
+  else uiRecInfo(millis(), "A recording is waiting", big, "Send it before a new one", -1, "Send now", UI_REC_RETRY);
+}
+// No Wi-Fi after a recording: it stays on the watch (safe) and goes up by itself when the watch next joins a Wi-Fi.
+static void recShowSaved() {
+  char big[16]; recMinutesText(big, sizeof(big), recFound.ms);
+  uiRecInfo(millis(), "Saved on the watch", big, "Sends when there's Wi-Fi", -1, "OK");
 }
 
 static void recBegin() {
@@ -1394,14 +1430,14 @@ static void recBegin() {
   micWake();
   if (held) stopTalking();
   if (recPending()) { recShowWaiting(); return; }
-  if (!uiIdle.have) { uiRecInfo(millis(), "Not ready yet", "", "Waiting for the time.", -1, "OK"); return; }
-  uint32_t utc = uiIdle.baseUtc + (millis() - uiIdle.baseMs) / 1000;
+  uint32_t utc = uiIdle.have ? uiIdle.baseUtc + (millis() - uiIdle.baseMs) / 1000 : 0;   // 0: the time isn't known (no Wi-Fi since a restart); Neddy dates it when it arrives
   if (!recStart(rec, recIO, (uint32_t)esp_random(), utc, uiRecMode)) {
     uiRecInfo(millis(), "Can't record", "", "Its memory didn't answer. Restart the watch and try again.", -1, "OK");
     return;
   }
   ws.disconnect(); wsUp = false; socketStarted = false;
   WiFi.disconnect(true); WiFi.mode(WIFI_OFF);        // no radio while recording: the battery lasts, and nothing competes for the flash
+  wj = WJ_IDLE; wjNext = 0;                          // any look for Wi-Fi stops; a new one starts as soon as the recording ends
   flushPlayback = true;
   recState = RS_REC; recLastSecond = 0xFFFFFFFFu; recWorstOp = 0; recGaps = 0;
   uiRecRun(millis(), 0, recSecondsLeft(rec), 0);
@@ -1422,6 +1458,7 @@ static void recFinish(const char *why) {
   }
   recLastPct = 0; recSent = 0; recStatusKnown = false; recFailures = 0; recNextTry = 0;
   recState = RS_SEND;
+  recLooksAtStop = wjLooks;                          // if the next look finds no Wi-Fi, it waits on the watch (recTick)
   char big[16]; recMinutesText(big, sizeof(big), recFound.ms);
   const char *title = rec.full ? "Storage is full: sending" : rec.failed ? "Saved with a fault: sending" : "Sending to Neddy";
   recSendShown = false;
@@ -1553,7 +1590,16 @@ static void recPwr() { if (recState == RS_REC) recAction(UI_REC_STOP); else if (
 // Called each turn of the main loop (not while recording): carries on with a send, and starts one for a recording left behind.
 static void recTick() {
   if (!recPart) return;
+  if (uiRec.state == UI_RECS_INFO && recState == RS_IDLE && millis() - uiRec.lastTouch > 20000UL) uiRecEnd();   // a message (Sent, Saved on the watch...) left
+                                                     // untouched for 20 s goes, so the screen can dim and a waiting recording can send
+  if (recState == RS_SEND && WiFi.status() != WL_CONNECTED && wifiAway && wjLooks > recLooksAtStop) {   // looked since, and no Wi-Fi: it waits on the watch
+    recState = RS_IDLE; recSendShown = false; recRefreshSub();
+    recShowSaved();
+    LOGLN("[rec] no Wi-Fi: kept on the watch until there is");
+    return;
+  }
   if (recState == RS_SEND) { recSendStep(); return; }
+  if (recAutoArmed && wsUp && mode == M_READY && recPending()) { recAutoArmed = false; recAutoAt = millis() + 5000; }   // back on Wi-Fi: send it shortly
   if (recState == RS_IDLE && recPending() && wsUp && mode == M_READY && !held && uiRec.state == UI_RECS_OFF && recAutoAt && millis() > recAutoAt) {
     recAutoAt = 0;
     recBeginSend();
@@ -1663,6 +1709,8 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         uiIdle.baseUtc = (uint32_t)jsonInt(text, "t", 0);
         uiIdle.baseMs = millis();
         uiIdle.off = jsonInt(text, "off", 0);
+        { struct timeval tv = { (time_t)uiIdle.baseUtc, 0 }; if (uiIdle.baseUtc > 1700000000u) settimeofday(&tv, nullptr); }   // the chip's clock keeps it through a restart
+        if (uiIdle.off != prefs.getInt("tzoff", -100000)) prefs.putInt("tzoff", uiIdle.off);   // the person's zone, for a start without Wi-Fi (written only when it changes)
         uiIdle.after = jsonInt(text, "after", 10);
         uiIdle.showW = jsonInt(text, "sw", 1) != 0;
         uiIdle.showM = jsonInt(text, "sm", 1) != 0;
@@ -1719,6 +1767,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
           pendingDo = DO_RECORD;
           pendingDoMode = m == "idea" ? 1 : m == "meeting" ? 2 : m == "dream" ? 3 : 0;   // the Record page's order
         } else if (what == "screen_off") pendingDo = DO_SCREEN_OFF;
+        else if (what == "add_wifi") pendingDo = DO_ADD_WIFI;
         pendingDoAt = millis();
       } else if (kind == "session.closed") {
         LOGLN("[neddy] the call ended");
@@ -1750,6 +1799,7 @@ static void doLoop() {
   int what = pendingDo;
   pendingDo = DO_NONE;
   if (what == DO_SCREEN_OFF) { uiScreenOffSoon(millis()); return; }
+  if (what == DO_ADD_WIFI) { if (uiRec.state == UI_RECS_OFF) wifiAddStart(); return; }
   if (uiRec.state != UI_RECS_OFF) return;                         // already recording
   if (!uiRecAvailable) {
     screenProblem("Can't record", "This watch's software has no room for recordings. Install it again over USB.");
@@ -1774,21 +1824,61 @@ static void startSocket() {
 // First start, or after "forget Wi-Fi": the watch makes its own temporary Wi-Fi (Neddy-XXXX, with a random password) and shows a QR code that makes a
 // phone join it. The phone then opens a page served by the watch (any address works: every name is sent to it) where the person picks their home Wi-Fi and types
 // its password. The watch tries it, saves it in its own memory, and carries on. Nothing about the person's Wi-Fi is in the program itself.
+// The saved networks live in the watch's own memory as w0s/w0p/w0u ... w4s/w4p/w4u, with wn (how many) and wck (the "last used" count).
+// A watch set up before there could be several had one network under wssid/wpass: it becomes the first of the list.
+static void wifiSaveList() {
+  prefs.putInt("wn", wifiList.n);
+  prefs.putUInt("wck", wifiList.clock);
+  for (int i = 0; i < WIFI_MAX; i++) {
+    char ks[6], kp[6], ku[6];
+    snprintf(ks, sizeof(ks), "w%ds", i); snprintf(kp, sizeof(kp), "w%dp", i); snprintf(ku, sizeof(ku), "w%du", i);
+    if (i < wifiList.n) { prefs.putString(ks, wifiList.net[i].ssid); prefs.putString(kp, wifiList.net[i].pass); prefs.putUInt(ku, wifiList.net[i].used); }
+    else if (prefs.isKey(ks)) { prefs.remove(ks); prefs.remove(kp); prefs.remove(ku); }
+  }
+}
 static void wifiLoadSaved() {
-  wifiSsid = prefs.getString("wssid", "");
-  wifiPass = prefs.getString("wpass", "");
+  wlClear(wifiList);
+  wifiFromSettings = false;
+  if (prefs.isKey("wn")) {
+    int n = prefs.getInt("wn", 0);
+    wifiList.clock = prefs.getUInt("wck", 0);
+    for (int i = 0; i < n && i < WIFI_MAX; i++) {
+      char ks[6], kp[6], ku[6];
+      snprintf(ks, sizeof(ks), "w%ds", i); snprintf(kp, sizeof(kp), "w%dp", i); snprintf(ku, sizeof(ku), "w%du", i);
+      String ss = prefs.getString(ks, ""), pp = prefs.getString(kp, "");
+      if (ss.length() == 0 || ss.length() > 32 || pp.length() > 63) continue;
+      WifiSaved &w = wifiList.net[wifiList.n++];
+      memcpy(w.ssid, ss.c_str(), ss.length() + 1); memcpy(w.pass, pp.c_str(), pp.length() + 1);
+      w.used = prefs.getUInt(ku, 0);
+    }
+  } else {
+    String oldS = prefs.getString("wssid", ""), oldP = prefs.getString("wpass", "");   // the one network of an older version
+    if (oldS.length()) wlAdd(wifiList, oldS.c_str(), oldP.c_str());
+    wifiSaveList();
+    prefs.remove("wssid"); prefs.remove("wpass");
+  }
 #if NEDDY_USE_SETTINGS_WIFI && !NEDDY_FORCE_QR_SETUP
-  if (wifiSsid.length() == 0 && strlen(WIFI_NAME) > 0 && strcmp(WIFI_NAME, "your Wi-Fi name") != 0) {   // edited in settings.h (not the placeholder)
-    wifiSsid = WIFI_NAME;
-    wifiPass = WIFI_PASSWORD;
+  if (wifiList.n == 0 && strlen(WIFI_NAME) > 0 && strcmp(WIFI_NAME, "your Wi-Fi name") != 0) {   // edited in settings.h (not the placeholder): tried, not saved
+    wlAdd(wifiList, WIFI_NAME, WIFI_PASSWORD);
+    wifiFromSettings = true;
   }
 #endif
+  wifiSsid = wifiList.n ? wifiList.net[0].ssid : "";
+  wifiPass = wifiList.n ? wifiList.net[0].pass : "";
+}
+// A network the setup just joined: added to the list (or its password changed), saved, and marked as just used.
+static void wifiRemember(const String &s, const String &p) {
+  if (wifiFromSettings) { wlClear(wifiList); wifiFromSettings = false; }   // the setup's network replaces the one from settings.h
+  wlAdd(wifiList, s.c_str(), p.c_str());
+  wifiSaveList();
+  wifiSsid = s; wifiPass = p;
 }
 static void wifiForget() {
-  prefs.remove("wssid");
-  prefs.remove("wpass");
-  wifiSsid = "";
-  wifiPass = "";
+  wlClear(wifiList);
+  wifiSaveList();
+  prefs.remove("wssid"); prefs.remove("wpass");
+  wifiSsid = ""; wifiPass = "";
+  wifiFromSettings = false;
 }
 static String jsonEsc(const String &s) {
   String o;
@@ -1802,7 +1892,7 @@ static String jsonEsc(const String &s) {
 }
 
 // What the two setups share: the networks the watch can see, and a tap on the screen (which switches between them).
-enum { SETUP_DONE = 1, SETUP_SWITCH = 2 };
+enum { SETUP_DONE = 1, SETUP_SWITCH = 2, SETUP_BACK = 3 };
 struct WNet { String ssid; int rssi; bool open; };
 static WNet wnets[16];
 static int wnetN = 0;
@@ -1850,6 +1940,15 @@ static bool setupTapped() {                                // true once, when a 
   if (!down) return false;
   down = false;
   return millis() - at < 700 && abs(lx - x0) < 40 && abs(ly - y0) < 40;
+}
+
+// While adding a Wi-Fi, the big button goes back to the watch as it was (nothing saved, the other networks untouched).
+static bool setupBackPressed() {
+  static bool was = true;                                  // (true: a press already down when the setup opens doesn't count)
+  bool now = digitalRead(PIN_PWR_KEY) == HIGH;
+  bool edge = now && !was;
+  was = now;
+  return edge || pmuKeyShort();
 }
 
 // The temporary-Wi-Fi setup. Returns SETUP_DONE once the watch has joined a Wi-Fi, or SETUP_SWITCH when the person taps the screen to use Bluetooth instead.
@@ -1906,7 +2005,7 @@ static int wifiSetupHotspot() {
     web.send(200, "application/json", "{\"ok\":true}");
   });
   web.on("/status", HTTP_GET, [&]() {
-    const char *names[4] = { "idle", "trying", "ok", "fail" };
+    const char *names[5] = { "idle", "trying", "ok", "fail", "saved" };
     web.send(200, "application/json", String("{\"state\":\"") + names[state] + "\"}");
   });
   const char *probes[] = { "/generate_204", "/gen_204", "/hotspot-detect.html", "/library/test/success.html", "/connecttest.txt", "/ncsi.txt", "/fwlink", "/redirect" };
@@ -1918,7 +2017,7 @@ static int wifiSetupHotspot() {
   int stage = 0, shownHits = -1;
   auto serve = [&](unsigned long ms) { unsigned long t = millis(); while (millis() - t < ms) { dns.processNextRequest(); web.handleClient(); delay(10); } };
   unsigned long lastPhone = millis();
-  bool done = false, switchMode = false;
+  bool done = false, switchMode = false, backOut = false;
   while (!done) {
     dns.processNextRequest();
     web.handleClient();
@@ -1926,6 +2025,7 @@ static int wifiSetupHotspot() {
     if (stations > 0) lastPhone = millis();
     int want = stations > 0 ? UI_SETUP_PAGE : UI_SETUP_JOIN;
     if (!pending && stage == UI_SETUP_JOIN && stations == 0 && setupTapped()) { switchMode = true; break; }   // a tap on the first screen: Bluetooth instead
+    if (uiSetupAdding && !pending && setupBackPressed()) { backOut = true; break; }   // adding one: the big button goes back
     if (!pending && stage != want) {
       stage = want;
       shownHits = -1;
@@ -1945,15 +2045,20 @@ static int wifiSetupHotspot() {
       uiSetupScreen(stage, pendSsid.c_str(), "", "");
       WiFi.begin(pendSsid.c_str(), pendPass.c_str());
       unsigned long t0 = millis();
-      while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) { dns.processNextRequest(); web.handleClient(); delay(20); }
+      bool missing = false;                                 // "not found" seen at any moment of the try (auto-reconnect makes the last moment unreliable)
+      while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) { if (WiFi.status() == WL_NO_SSID_AVAIL) missing = true; dns.processNextRequest(); web.handleClient(); delay(20); }
       if (WiFi.status() == WL_CONNECTED) {
-        wifiSsid = pendSsid;
-        wifiPass = pendPass;
-        prefs.putString("wssid", wifiSsid);
-        prefs.putString("wpass", wifiPass);
+        wifiRemember(pendSsid, pendPass);
         state = 2;
         uiSetupScreen(UI_SETUP_DONE, wifiSsid.c_str(), "", "");
         serve(4000);                                        // long enough for the phone's page to read "ok"
+        done = true;
+      } else if (missing) {                              // not to be seen (an iPhone may turn its hotspot off while it is on the watch's Wi-Fi): saved, tried later
+        WiFi.disconnect(false);
+        wifiRemember(pendSsid, pendPass);
+        state = 4;
+        uiSetupScreen(UI_SETUP_SAVED, pendSsid.c_str(), "", "");
+        serve(5000);
         done = true;
       } else {
         WiFi.disconnect(false);
@@ -1963,14 +2068,14 @@ static int wifiSetupHotspot() {
         stage = 0;                                          // draws the page screen again
       }
     }
-    if (millis() - lastPhone > 15UL * 60UL * 1000UL) ESP.restart();   // nobody came: start over (and stop using the battery)
+    if (millis() - lastPhone > (uiSetupAdding ? 3UL : 15UL) * 60UL * 1000UL) ESP.restart();   // nobody came: start over (adding one: back to the watch sooner)
     delay(5);
   }
   web.stop();
   dns.stop();
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
-  return switchMode ? SETUP_SWITCH : SETUP_DONE;
+  return backOut ? SETUP_BACK : switchMode ? SETUP_SWITCH : SETUP_DONE;
 }
 
 // ---------------------------------------------------------------- Wi-Fi setup by Bluetooth
@@ -2050,6 +2155,7 @@ static int wifiSetupBluetooth() {
     if (want != shown) { shown = want; uiSetupScreen(want, name, url.c_str(), ""); }
     if (bleConnected) lastPhone = millis();
     if (!bleConnected && setupTapped()) { result = SETUP_SWITCH; break; }   // a tap: the temporary Wi-Fi setup instead (for iPhones)
+    if (uiSetupAdding && !bleFresh && setupBackPressed()) { result = SETUP_BACK; break; }   // adding one: the big button goes back
     if (bleFresh) {
       bleFresh = false;
       String in = bleIn;
@@ -2066,15 +2172,20 @@ static int wifiSetupBluetooth() {
       WiFi.mode(WIFI_STA);
       WiFi.begin(s.c_str(), p.c_str());
       unsigned long t0 = millis();
-      while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) delay(50);
+      bool missing = false;                                 // (as in the other setup: "not found" at any moment of the try)
+      while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) { if (WiFi.status() == WL_NO_SSID_AVAIL) missing = true; delay(50); }
       if (WiFi.status() == WL_CONNECTED) {
-        wifiSsid = s;
-        wifiPass = p;
-        prefs.putString("wssid", wifiSsid);
-        prefs.putString("wpass", wifiPass);
+        wifiRemember(s, p);
         bleStatus("ok");
         uiSetupScreen(UI_SETUP_DONE, wifiSsid.c_str(), "", "");
         delay(2500);                                       // long enough for the phone's page to read "ok"
+        result = SETUP_DONE;
+      } else if (missing) {                              // not to be seen right now (out of range, or a hotspot not on yet): saved, tried later
+        WiFi.disconnect();
+        wifiRemember(s, p);
+        bleStatus("saved");
+        uiSetupScreen(UI_SETUP_SAVED, s.c_str(), "", "");
+        delay(3500);
         result = SETUP_DONE;
       } else {
         WiFi.disconnect();
@@ -2084,7 +2195,7 @@ static int wifiSetupBluetooth() {
         shown = 0;
       }
     }
-    if (millis() - lastPhone > 15UL * 60UL * 1000UL) ESP.restart();   // nobody came: start over (and stop using the battery)
+    if (millis() - lastPhone > (uiSetupAdding ? 3UL : 15UL) * 60UL * 1000UL) ESP.restart();   // nobody came: start over (adding one: back to the watch sooner)
     delay(20);
   }
   bleStatusChar = nullptr;
@@ -2093,35 +2204,129 @@ static int wifiSetupBluetooth() {
   return result;
 }
 
+// "Add Wi-Fi": the setup runs from a fresh start (Bluetooth and the setup's own Wi-Fi need the memory the connection to Neddy is using).
+static void wifiAddStart() {
+  prefs.putBool("addwifi", true);
+  screenBoot("Opening Wi-Fi setup");
+  delay(500);
+  ESP.restart();
+}
+
 // Wi-Fi setup: Bluetooth first (the QR opens a page in the phone's browser); a tap on the screen swaps to the temporary Wi-Fi, and back.
-static void wifiSetupRun() {
+// `adding`: opened with Add Wi-Fi (other networks are saved): the big button goes back.
+static void wifiSetupRun(bool adding) {
   int m = NEDDY_BLE_FIRST ? 0 : 1;
+  uiSetupAdding = adding;
   for (;;) {
     if (m == 0 && bleMemoryReleased) m = 1;
     step(m == 0 ? "Bluetooth setup" : "hotspot setup");
     int r = (m == 0) ? wifiSetupBluetooth() : wifiSetupHotspot();
-    if (r == SETUP_DONE) return;
+    if (r == SETUP_DONE) { uiSetupAdding = false; return; }
+    if (r == SETUP_BACK) { uiSetupAdding = false; screenBoot("Back to the watch"); delay(400); ESP.restart(); }   // (a fresh start gives the memory back)
     m ^= 1;
   }
 }
 
-static bool joinWifi() {
-  if (recState == RS_SEND) { recShowSending("Joining Wi-Fi, please wait"); }   // (the recording's screen stays; the usual "Joining Wi-Fi" screen would cover it)
-  step("Wi-Fi screen");
-  setMode(M_WIFI);
-  step("Wi-Fi radio");
+// ---- finding a Wi-Fi without holding the watch up
+// One look: an async scan, then the saved networks it can see are tried one after another, strongest first (15 s each). A look that joins
+// nothing leaves the radio off and the watch carries on without Wi-Fi until the next look (wlBackoffMs). Called every turn while not joined.
+static int wjOrder[WIFI_MAX], wjN = 0, wjAt = 0, wjFails = 0;
+static unsigned long wjSince = 0;
+static int wjInRange = 0;               // how many of this look's tries are networks the scan saw (the rest get a short try)
+static bool wjQuick = false;            // this try is the quick one: the network used last, straight away, before any scan
+static bool wjWide = false;             // this look also tries saved networks the scan didn't see (hidden ones, or an iPhone hotspot that hides): after a talk
+                                        // press, and every third look
+static int wjSkip = -1;                 // a network to leave out of the next look (it joined but never reached Neddy: a sign-in page, a hotspot without data)
+static unsigned long wifiJoinedAt = 0, wjLastHop = 0;
+static bool wifiReached = false;        // reached Neddy since joining this Wi-Fi
+#define WJ_TRY_MS 15000
+#define WJ_QUICK_MS 8000
+static void wifiRadioOn() {
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(batterySaver);  // saver on: the radio sleeps between messages; off: faster answers
-  step("CPU speed");
   setCpuFrequencyMhz(batterySaver ? 160 : 240);
-  step("Wi-Fi join");
-  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
-  unsigned long began = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - began < 30000) delay(250);
+}
+static void wjStartTry() {
+  const WifiSaved &w = wifiList.net[wjOrder[wjAt]];
+  wifiSsid = w.ssid; wifiPass = w.pass;
+  if (mode == M_WIFI) screenState();                  // the "Joining Wi-Fi" screen names the one being tried
+  WiFi.begin(w.ssid, w.pass);
+  wj = WJ_TRY; wjSince = millis();
+  LOGF("[wifi] trying %s\n", w.ssid);
+}
+static void wjLookFailed() {
+  wjFails++; wjLooks++;
+  wifiAway = true;
+  wjNext = millis() + wlBackoffMs(wjFails);
+  wj = WJ_IDLE;
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);                                // the radio rests until the next look
+  LOGF("[wifi] no saved Wi-Fi joined; looking again in %lu s\n", (unsigned long)(wlBackoffMs(wjFails) / 1000));
+}
+// Returns true while joined. Never waits more than a moment.
+static bool wifiTurn() {
   if (WiFi.status() == WL_CONNECTED) {
-    LOGF("[wifi] joined, address %s\n", WiFi.localIP().toString().c_str());
+    if (wj != WJ_IDLE || wifiAway || !wifiEverJoined) {
+      int i = wlFind(wifiList, WiFi.SSID().c_str());
+      if (i >= 0 && !wifiFromSettings) { wlUse(wifiList, i); wifiSaveList(); }
+      wifiSsid = WiFi.SSID();
+      if (wifiAway && recPending()) recAutoArmed = true;   // a recording made without Wi-Fi goes up now
+      wifiAway = false; wjFails = 0; wj = WJ_IDLE; wjQuick = false; wifiEverJoined = true;
+      wifiJoinedAt = millis(); wifiReached = false;
+      LOGF("[wifi] joined %s, address %s\n", wifiSsid.c_str(), WiFi.localIP().toString().c_str());
+    }
     return true;
   }
+  unsigned long now = millis();
+  if (wj == WJ_IDLE) {
+    if (wifiAway && (long)(now - wjNext) < 0) return false;
+    wifiRadioOn();
+    if (!wifiAway && !wjQuick) {                      // not away (starting, waking from sleep, a dropped link): the one used last first, no scan (quicker)
+      int last = -1;
+      for (int i = 0; i < wifiList.n; i++) if (last < 0 || wifiList.net[i].used > wifiList.net[last].used) last = i;
+      if (last >= 0) { wjQuick = true; wjOrder[0] = last; wjN = 1; wjAt = 0; wjStartTry(); return false; }
+    }
+    wjQuick = false;
+    WiFi.disconnect();
+    WiFi.scanNetworks(true);                          // async: the screen and buttons carry on while it looks
+    wj = WJ_SCAN; wjSince = now;
+    return false;
+  }
+  if (wj == WJ_SCAN) {
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING && now - wjSince < 10000) return false;
+    static String names[24];
+    static const char *namePtr[24];
+    static int rssi[24];
+    int seen = 0;
+    for (int i = 0; i < n && seen < 24; i++) { names[seen] = WiFi.SSID(i); if (!names[seen].length()) continue; rssi[seen] = WiFi.RSSI(i); namePtr[seen] = names[seen].c_str(); seen++; }
+    WiFi.scanDelete();
+    int all = wlOrder(wifiList, namePtr, rssi, seen, wjOrder);
+    int inRange = wlInRange(wifiList, namePtr, seen);
+    if (wjSkip >= 0) {                                // left out this once (joined last time but never reached Neddy)
+      int k = 0;
+      for (int i = 0; i < all; i++) { if (wjOrder[i] == wjSkip) { if (i < inRange) inRange--; continue; } wjOrder[k++] = wjOrder[i]; }
+      all = k; wjSkip = -1;
+    }
+    wjInRange = inRange;
+    wjN = inRange;                                    // only the ones in range...
+    if (wjWide || (wjLooks + 1) % 3 == 0) wjN = all;  // ...or, after a talk press and every third look, the unseen ones too (a short try each)
+    wjWide = false;
+    if (wjN == 0 && n < 0) wjN = all < 2 ? all : 2;   // ...unless the scan itself failed: then the two used last
+    if (wjN == 0 && !wifiAway && !wifiEverJoined) wjN = all < 1 ? all : 1;   // the very first look: the one used last too (it may be hidden)
+    LOGF("[wifi] scan: %d networks, %d saved in range, trying %d\n", seen, inRange, wjN);
+    if (wjN == 0) { wjLookFailed(); return false; }
+    wjAt = 0;
+    wjStartTry();
+    return false;
+  }
+  // WJ_TRY: joined is handled above; a wrong password or a network that has gone ends the try early
+  wl_status_t st = WiFi.status();
+  bool gaveUp = now - wjSince > (wjQuick || wjAt >= wjInRange ? WJ_QUICK_MS : WJ_TRY_MS) || (now - wjSince > 4000 && (st == WL_CONNECT_FAILED || st == WL_NO_SSID_AVAIL));
+  if (!gaveUp) return false;
+  WiFi.disconnect();
+  if (wjQuick) { wj = WJ_IDLE; return false; }        // the quick try didn't work: a full look next turn (wjQuick stays set until it starts)
+  if (++wjAt < wjN) wjStartTry(); else wjLookFailed();
   return false;
 }
 
@@ -2241,7 +2446,10 @@ void setup() {
       ws.sendTXT(m.c_str());
     } else if (which >= 1 && which <= 11) pendSetting[which] = value;   // not connected (asleep with Wi-Fi off): kept and sent once Neddy is back
   };
-  uiOut.action = [](int what) { if (what == UI_ACT_RESTART) { screenBoot("Restarting"); delay(400); ESP.restart(); } };
+  uiOut.action = [](int what) {
+    if (what == UI_ACT_RESTART) { screenBoot("Restarting"); delay(400); ESP.restart(); }
+    else if (what == UI_ACT_ADDWIFI) wifiAddStart();
+  };
   strncpy(uiInfo.fw, FIRMWARE_VERSION, sizeof(uiInfo.fw) - 1);
   uiInfo.board = BOARD_LABEL;
   uiOut.record = recAction;
@@ -2276,6 +2484,14 @@ void setup() {
     }
   }
   wifiLoadSaved();
+  wifiAddAsked = prefs.getBool("addwifi", false);
+  if (wifiAddAsked) prefs.remove("addwifi");   // once: a crash in the setup doesn't bring it back for ever
+  {                                            // the time from before a restart (the chip's clock runs on through it, not through a flat battery)
+    time_t now = time(nullptr);
+    if (now > 1700000000 && prefs.isKey("tzoff")) {
+      uiIdle.have = true; uiIdle.baseUtc = (uint32_t)now; uiIdle.baseMs = millis(); uiIdle.off = prefs.getInt("tzoff", 0);
+    }
+  }
   deviceToken = prefs.getString("token", "");
   String savedName = prefs.getString("name", "");
   if (savedName.length()) deviceName = savedName;
@@ -2303,6 +2519,7 @@ static void infoLoop() {
   else uiInfo.wifi[0] = 0;
   uiInfo.rssi = WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0;
   uiInfo.heapKb = (int)(ESP.getFreeHeap() / 1024);
+  uiInfo.wifiSaved = wifiFromSettings ? 0 : wifiList.n;
   uiInfo.psramKb = (int)(ESP.getFreePsram() / 1024);
 }
 
@@ -2313,6 +2530,8 @@ static void micPowerLoop() {
 }
 
 // ---- all-day sleep (see napEnabled above)
+// No Wi-Fi in range, and not in the middle of a look: the radio is off anyway, so with the screen dark the watch naps like the all-day sleep.
+static bool awayResting() { return wifiAway && wj == WJ_IDLE && batterySaver; }
 static void napHwDown() {
   if (napHw) return;
   i2s.end();                    // an I2S port that is switched on keeps the processor from sleeping
@@ -2355,7 +2574,7 @@ static void napSleepWifi() {
 // Looked at every turn: should Wi-Fi go off, or come back?
 static void napCheck() {
   unsigned long now = millis();
-  if (napHw && !(napWifiOff && uiScreenOff)) napHwUp();        // the screen came on or Wi-Fi is coming back: the audio port and the full speed return
+  if (napHw && !((napWifiOff || awayResting()) && uiScreenOff)) napHwUp();   // the screen came on or Wi-Fi is coming back: the audio port and the full speed return
   bool plugged = statUsb || statCharging;
   if (napWifiOff) {
     if (digitalRead(BUTTON) == LOW) napWake("BOOT pressed");
@@ -2372,7 +2591,7 @@ static void napCheck() {
 }
 // With Wi-Fi off and the screen dark the processor sleeps between 100 ms naps (a BOOT press wakes it at once). Returns true if it slept.
 static bool napSleep() {
-  if (!napWifiOff || !uiScreenOff || held || recState != RS_IDLE || uiRec.state != UI_RECS_OFF || statUsb || statCharging) return false;
+  if (!(napWifiOff || awayResting()) || !uiScreenOff || held || recState != RS_IDLE || uiRec.state != UI_RECS_OFF || statUsb || statCharging) return false;
   if (digitalRead(BUTTON) == LOW) return false;
   napHwDown();
   esp_sleep_enable_timer_wakeup(NAP_TICK_US);
@@ -2387,34 +2606,57 @@ static bool napSleep() {
   return true;
 }
 
+// A problem screen (shown for a few seconds) gives the screen back when its time is up.
+static void problemTurn() {
+  if (problemUntil && millis() > problemUntil) {
+    problemUntil = 0;
+    mode = M_BOOT;
+    setMode(wsUp ? M_READY : M_LINK);
+  }
+}
+
 // One turn of the link to Neddy: Wi-Fi, pairing and the connection. Returns false when this turn of the loop should end here.
 static bool linkTurn() {
   // 1. Wi-Fi
-  if (WiFi.status() != WL_CONNECTED) {
+  if (WiFi.status() != WL_CONNECTED || wj != WJ_IDLE || wifiAway || !wifiEverJoined) {
     wsUp = false;
     step("Wi-Fi");
-    if (wifiSsid.length() == 0) {              // none saved yet (a new watch, or it was forgotten): the QR code setup
-      wifiSetupRun();
+    if (wifiList.n == 0 || wifiAddAsked) {     // none saved yet (a new watch, or they were forgotten), or "Add Wi-Fi": the QR code setup
+      bool adding = wifiAddAsked && wifiList.n > 0;
+      wifiAddAsked = false;
+      wifiSetupRun(adding);
       mode = M_BOOT;
       return false;
     }
-    if (!joinWifi()) {
-      screenProblem("Can't join Wi-Fi",
-                    String("I'll keep trying. Network: ") + wifiSsid + ". To pick a different Wi-Fi, hold the " BTN_TALK " for 3 seconds.");
-      mode = M_PROBLEM;
-      unsigned long until = millis() + 10000, heldAt = 0;
-      while (millis() < until) {               // a long press on BOOT forgets this Wi-Fi, and the setup starts next turn
-        if (digitalRead(BUTTON) == LOW) {
-          if (!heldAt) heldAt = millis();
-          if (millis() - heldAt > 3000) { wifiForget(); ESP.restart(); }
-        } else {
-          heldAt = 0;
-        }
-        delay(50);
+    if (!wifiTurn()) {
+      if (!wifiEverJoined && !wifiAway) {      // the first look since starting: the "Joining Wi-Fi" screen (unless a recording's screen is up)
+        if (recState == RS_SEND) recShowSending("Joining Wi-Fi, please wait");
+        else setMode(M_WIFI);
+        delay(20);
+        return false;
       }
-      mode = M_BOOT;
-      return false;
+      // Not joined: the watch carries on without Wi-Fi (menu, clock, Record). The screen says so; talking waits for Wi-Fi.
+      uiSetNet(wifiAway ? UI_NET_NONE : UI_NET_LOOKING);
+      if (mode != M_PROBLEM) setMode(M_LINK);
+      problemTurn();
+      return true;
     }
+    uiSetNet(UI_NET_OK);
+    if (mode == M_WIFI || mode == M_BOOT) setMode(M_LINK);
+  }
+  // Joined, but Neddy never answered in 45 s (a café's sign-in page, a hotspot with its mobile data off): if another saved Wi-Fi is around, try that
+  // instead (at most once every 10 minutes, so a short outage of Neddy's own doesn't make it hop about).
+  if (wsUp) wifiReached = true;
+  else if (!wifiReached && wifiJoinedAt && millis() - wifiJoinedAt > 45000UL && wifiList.n > 1 && recState != RS_SEND &&
+           (wjLastHop == 0 || millis() - wjLastHop > 600000UL) && deviceToken.length()) {
+    wjSkip = wlFind(wifiList, WiFi.SSID().c_str());
+    wjLastHop = millis(); wifiJoinedAt = 0;
+    LOGF("[wifi] %s joined but Neddy can't be reached: trying another\n", WiFi.SSID().c_str());
+    if (socketStarted) ws.disconnect();
+    socketStarted = false;
+    WiFi.disconnect();
+    wj = WJ_IDLE; wjQuick = true;                     // (a scan next, not the quick retry of the same one)
+    return true;
   }
 
   // 2. Pairing (only until it works once; it's remembered after that)
@@ -2449,12 +2691,7 @@ static bool linkTurn() {
     setMode(M_LINK);
   }
 
-  if (problemUntil && millis() > problemUntil) {
-    problemUntil = 0;
-    mode = M_BOOT;
-    setMode(wsUp ? M_READY : M_LINK);
-  }
-
+  problemTurn();
   return true;
 }
 
@@ -2496,6 +2733,11 @@ void loop() {
       blockedPrev = 0;
     } else {
       blockedWhy = wsUp ? 'P' : 'L';
+      if (!blockedPrev && !wsUp && uiNet != UI_NET_OK) {   // the first moment of a press with no Wi-Fi: say why, and look again at once
+        wjNext = 0; wjWide = true;
+        uiShowFact(millis(), "No Wi-Fi", uiNet == UI_NET_NONE ? "Can't talk yet" : "Wait", uiNet == UI_NET_NONE ? "I need Wi-Fi to talk." : "Looking for Wi-Fi...",
+                   uiNet == UI_NET_NONE ? "Looking again now" : "", 0);
+      }
       unsigned long t = millis();
       if (blockedPrev) blockedMs += t - blockedPrev;
       blockedPrev = t;
