@@ -411,7 +411,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     steps: [
       "Press the **big button** on the side of the watch (on the round watch, upper, at about 1 o’clock), or double-click the **small button** (lower, at about 4 o’clock). On the round watch the buttons have no labels; on the 2.06 the screen calls them **PWR** and **BOOT**. {agent} stands in the middle (the **1**) with the battery above him and seven icons round the bottom, from left to right: today’s weather, the watch face (each tap moves to the next one), your next meeting, **Record**, **Settings**, **Info** and screen off. Tapping the battery opens Info too. Tap {agent} or press the big button again to close it.",
       "To talk, hold the **small button** (or hold {agent}) and let go when you’re done. A quick tap of it doesn’t start talking, so a bump in a pocket won’t start it. On the round watch a short line on the rim with the word **TALK** points at it, and **MENU**, **BACK** or **STOP** points at the big button (more in **Your round watch’s buttons**).",
-      "**Record** (the **2**): swipe sideways for **Voice note**, **Idea**, **Meeting** or **Dream**, then **hold the circle** for about a second, until the white ring round it fills, to start. A quick tap or a single press of the big button never starts one (it just goes back). Two quick presses of the big button do start one, in the type you used last: change that under **Double press** in Settings. Asking {agent} by voice starts one straight away. While it records, {agent} acts it out above the time: a notepad for a voice note, a light bulb for an idea, a microphone for a meeting, a nightcap for a dream. To finish, hold the red **Stop** until its ring fills (under a second), or press the big button. The watch sends it when it has Wi-Fi again, and it shows up with your recordings: a voice note is written down word for word, an idea is sorted into things to add (like a brain dump), a meeting is written up, and a dream is kept with a short title.",
+      "**Record** (the **2**): swipe sideways for **Voice note**, **Idea**, **Meeting** or **Dream**, then **hold the circle** for about a second, until the white ring round it fills, to start. A quick tap or a single press of the big button never starts one (it just goes back). Two quick presses of the big button do start one, in the type you used last: change that under **Double press** in Settings. Asking {agent} by voice starts one straight away. While it records, {agent} acts it out above the time: a notepad for a voice note, a light bulb for an idea, a microphone for a meeting, a nightcap for a dream. To finish, hold the red **Stop** until its ring fills (under a second), or press the big button. The watch sends it when it has Wi-Fi again, and it shows up with your recordings under **☰ › Files › Meetings** (or say “show my meetings”): a voice note is written down word for word, an idea is sorted into things to add (like a brain dump), a meeting is written up, and a dream is kept with a short title.",
       "**Settings** (the **3**): one setting a page, swiped sideways. Drag the dot on the arc for **Brightness** and **Volume**; tap **−** or **+** for **Dim after** and **Screen off after**; tap a dot for the **Color**; tap the switch for **Battery saver**, **Raise to wake** and, on the round watch, **Auto-rotate**; then **Animation** and **Double press** (what two quick presses of the big button do: record, talk hands-free, or nothing). Press the big button to go back.",
       "**Info** (the **4**): swipe up and down for the battery, the watch’s software version and how much recording room is left; its free memory and which board it is; its **Wi-Fi** (the one it’s on, how many are saved, and **Add Wi-Fi** for another, such as your phone’s hotspot); and **Restart** (hold it for a second).",
     ],
@@ -2134,7 +2134,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     steps: [
       "Tap the round red **Record** button on **Home** (next to Talk and Type). Or tap **+** in the chat and **Record a meeting**, or just say “Record a meeting”.",
       "Let everyone know they’re being recorded. A red bar with the time stays at the top of every screen while it records; tap it to see the recorder.",
-      "Tap **Stop** when you’re done. A minute or two later the notes are ready, with a notification: **Files › Meetings** has them all.",
+      "Tap **Stop** when you’re done. A minute or two later the notes are ready, with a notification: **☰ › Files › Meetings** has them all.",
       "Open a meeting for its summary, decisions, action items and every word. Tap a speaker’s name to say who it is.",
     ],
     body: [
@@ -2142,7 +2142,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "On a phone, keep the app open on screen while you record (it keeps the screen from turning off). If you switch apps or lock the phone, nothing is recorded until you’re back: the recorder then says how long was missed, and the meeting’s words show where the gap is. After a pause the people are counted again, so **Speaker 1 (after pause)** may be someone else; tap the name to say who. What was already recorded is never lost. Recording works in the web app in Chrome, Edge or Safari.",
       "On a call, saying “Record a meeting” shows a button that ends the call and starts recording, because the phone can’t do both at once.",
       "If the recorder shows **Not reaching the server**, your recording is still kept on your device and sends by itself when it can. See **A recording says it isn’t sending**.",
-      "Each person can record a set number of hours a month (10 unless your admin changed it); **Files › Meetings** shows how much you’ve used. A brain dump uses the same hours. The audio is kept for 30 days so you can listen again or download it as an MP3 (see **Download a meeting’s audio as an MP3**). The words and notes stay until you delete the meeting, and you can download them as a text file (see **Download a meeting’s transcript**).",
+      "Each person can record a set number of hours a month (10 unless your admin changed it); **☰ › Files › Meetings** shows how much you’ve used. A brain dump uses the same hours. The audio is kept for 30 days so you can listen again or download it as an MP3 (see **Download a meeting’s audio as an MP3**). The words and notes stay until you delete the meeting, and you can download them as a text file (see **Download a meeting’s transcript**).",
     ],
     say: [
       "Record a meeting",
@@ -2184,7 +2184,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     shot: "meetingmp3",
     place: "meetings",
     steps: [
-      "Open **Files › Meetings**, tap a meeting, and under **Recording** tap **Download as MP3**. It says **Making your MP3…** (a long meeting can take a minute), then your browser saves the file to your downloads.",
+      "Open **☰ › Files › Meetings**, tap a meeting, and under **Recording** tap **Download as MP3**. It says **Making your MP3…** (a long meeting can take a minute), then your browser saves the file to your downloads.",
       "The audio and its MP3 are kept for 30 days: the line under the button says until when. Save the MP3 before then. After that only the words and notes stay.",
     ],
     body: [
@@ -2216,7 +2216,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     shot: "meetingtranscript",
     place: "meetings",
     steps: [
-      "Open **Files › Meetings**, tap a meeting, and under **Every word** tap **Copy transcript**, then paste it into an email or a note; or **Download transcript** for a text file named after the meeting (an installed iPhone app opens the share sheet instead).",
+      "Open **☰ › Files › Meetings**, tap a meeting, and under **Every word** tap **Copy transcript**, then paste it into an email or a note; or **Download transcript** for a text file named after the meeting (an installed iPhone app opens the share sheet instead).",
       "To get real names in the file, tap a speaker’s name (like **Speaker 2**) first and say who it is, then download it.",
     ],
     body: [
@@ -2372,7 +2372,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     place: "meetings",
     more: ["home"],
     steps: [
-      "Tap **+** in the chat and **Brain dump**, or open **Files › Meetings** and tap **Brain dump**. Or just say “I need to dump my thoughts”, then tap **Start brain dump** on the card. If you do this during a call, the call ends first.",
+      "Tap **+** in the chat and **Brain dump**, or open **☰ › Files › Meetings** and tap **Brain dump**. Or just say “I need to dump my thoughts”, then tap **Start brain dump** on the card. If you do this during a call, the call ends first.",
       "Talk as long as you like, up to half an hour. Keep the app open and the screen on: if you lock the phone or switch apps, nothing is recorded until you’re back. Tap **Stop and sort it** when you’re done.",
       "A minute or two later you get a notification. Open it: your words are sorted into a list under **Ready to add** (1). Each thing says what it will become: a **Reminder** with its time, a **Note to keep**, **A job for me** (a job for {agent} to do), or something for **About you**.",
       "Untick anything you don’t want (2), then tap the blue button (3). It says **Add all 4**, or something like **Add 2 chosen** if you unticked some. Or say “add them all” or “just the reminders”. Nothing is added until you do.",
@@ -2558,7 +2558,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "Small tools and dashboards {agent} builds for you: a planner, a checklist, a calculator. (Websites for a business are built a different, much more careful way.)",
     steps: [
       "Ask: “Make me a packing checklist for our beach trip.”",
-      "Open it from the chat, or later from **Files › Mini apps**.",
+      "Open it from the chat, or later from **☰ › Files › Mini apps**.",
       "Ask for changes any time, or share it by link.",
     ],
     say: ["Make me a budget dashboard."],
@@ -2575,7 +2575,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     steps: [
       "Say or type what you want, with the facts: “Build a one-page website for Maveric Construction, a roofing contractor in Spring, TX. Phone (832) 281-4674. Hours Mon–Fri 8 AM–7 PM.” (The **1** is the message box.) Put each review in quotation marks, exactly as written.",
       "{agent} says it has started. It builds in the background, usually in a few minutes (sometimes ten), and you can keep chatting. You get a notice when it’s ready.",
-      "When the notice comes, say “Show me the website.” A card appears with a **Website** label (the **2**). Tap **Open the website** (the **3**) to see it full size. It also lives under **Files › Mini apps**.",
+      "When the notice comes, say “Show me the website.” A card appears with a **Website** label (the **2**). Tap **Open the website** (the **3**) to see it full size. It also lives under **☰ › Files › Mini apps**.",
       "To change it, say what you want: “Make the headline shorter.” {agent} rebuilds it from the same facts and replaces the page. To share it, say “Share the website for 7 days.”",
     ],
     body: [
@@ -3499,7 +3499,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway's own reference syntax
       "In Railway, open the **api** service › **Variables** and add **SONIOX_API_KEY** (the same key the voice service uses; you can set it to ${{voice.SONIOX_API_KEY}}).",
       "Choose **Deploy** on the banner Railway shows; the variable does nothing until then.",
-      "The **Record** buttons appear on Home, in the chat’s **+** menu and in **Files › Meetings**.",
+      "The **Record** buttons appear on Home, in the chat’s **+** menu and in **☰ › Files › Meetings**.",
     ],
     body: [
       "Soniox writes down the words, with who said them, for about 10 cents an hour of audio; the notes are written by the model for simple jobs (the AI models card). Both show in Usage as **Recorded meetings**.",

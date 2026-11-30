@@ -107,3 +107,8 @@
 - Forgetting one saved Wi-Fi.
 - Recordings queued two at a time.
 - Adding a Wi-Fi from the app over the live link.
+
+## 2026-11-30: where watch recordings are (owner: "where is FILES > Meetings?")
+- Help said "Files › Meetings", but the way there is ☰ Menu (top left) › Files, then the Meetings part of that screen. Help now says
+  "☰ › Files › Meetings" everywhere (7 places), and the watch-screens Record step says where watch recordings land (or "show my meetings").
+  help.test 7/7, Biome clean. Committed locally.
