@@ -40,7 +40,7 @@ const FROM_DEVICE = new Set([
   "device.status",
 ]);
 const ANIMATION_LEVELS = ["saver", "normal", "smooth"] as const;
-const FACES = ["info", "analog", "neon"] as const;
+const FACES = ["info", "analog", "neon", "neddy"] as const;
 /** The most audio held while a conversation is being set up (10 s of 16 kHz 16-bit mono). */
 const MAX_WAITING_BYTES = 320_000;
 /** One chunk of audio is at most this much (a few hundred milliseconds). */
@@ -330,7 +330,7 @@ export class DeviceBridge {
           save({ doublePress: DOUBLE_PRESS[value] });
       }
       if (event.key === "face" && typeof event.value === "number") {
-        const face = FACES[Math.max(0, Math.min(2, Math.round(event.value)))];
+        const face = FACES[Math.max(0, Math.min(FACES.length - 1, Math.round(event.value)))];
         if (face)
           void this.devices
             .setSettings(connection.owner, connection.device.id, { face })

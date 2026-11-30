@@ -112,3 +112,73 @@
 - Help said "Files › Meetings", but the way there is ☰ Menu (top left) › Files, then the Meetings part of that screen. Help now says
   "☰ › Files › Meetings" everywhere (7 places), and the watch-screens Record step says where watch recordings land (or "show my meetings").
   help.test 7/7, Biome clean. Committed locally.
+
+## 2026-11-30: watch faces (owner's photo: "remove the data at the very bottom", "the watch face with his hands moving", "swipe and pick")
+- **Readout removed:** the lines at the bottom of the screen ("rot0 r+0 …", "g10 m0 k1 …") were the auto-rotate readout, left on
+  while it was tried out. NEDDY_ROTATE_DEBUG is now 0 (the owner has checked auto-rotate on the real watch). Help's watch-buttons
+  limit no longer mentions it.
+- **New face 3, Neddy.** The owner chose "Build it now" and Higgsfield for the art.
+  - Art: Neddy's own picture redrawn without arms (Higgsfield nano_banana_2 edit, with the real picture as the reference), cut
+    out onto black: firmware/art/clockface/neddy-armless.webp.
+  - firmware/tools/make_clockface.py turns it into neddy_clockface.h: 178x300 RGB565 in flash, about 107 KB, plus the chest
+    emblem's centre and radius.
+  - The watch draws the arms itself, both pivoting under the chest emblem, which is the clock's centre.
+    - uiCfArm: cream with a darker rim, a teal cuff and a teal hand.
+    - The hour arm is 0.42 of the dial and heavier (11); the minute arm is 0.66 (7.5).
+    - Both arms go into one shape list and are painted together (uiCfPaintAlong), so where they cross both are whole.
+    - uiCfPaint composites them over the picture and paints the emblem back on top.
+    - An arm within 20 degrees of 6 o'clock reaches down behind him: only its round hand is drawn, so nothing hangs from his
+      middle.
+  - The dial: 60 ticks, 12 o'clock in the accent colour. The round watch leaves out the ticks behind the battery, and any tick
+    under a rim mark that's showing (uiUnderMark).
+  - Redrawn once a minute like the other faces; burn-in drift moves the whole face.
+- **Face picker.** The launcher's clock icon opens every face full size (10:10 if the time isn't known yet). The band at the
+  bottom shows the name with < > arrows (hidden at the ends), IN USE or TAP TO CHOOSE, and four dots.
+  - Swipe sideways, or tap an arrow on the name's row, to move. Tap anywhere else to choose. The big button goes back unchanged.
+  - A tap must be seen down twice and not start within 350 ms of a page turn. A tap near the round watch's BACK mark does nothing.
+  - Choosing always gets an answer:
+    - the face itself;
+    - "It shows when the watch connects", if there's no time yet;
+    - "It shows when the idle screen is on", if the idle screen is off;
+    - its name first and then the face, if the watch is busy.
+- **Server:**
+  - The face "neddy" is added in devices.ts, device-idle.ts and device-socket.ts. The socket and the watch's own idle reader both
+    used to clamp the face to 2; the watch now uses uiFaceFromFact.
+  - "What are my watch settings?" now names the face and lists only what that face draws.
+- **Help:**
+  - watch-screens steps for the picker (the 5) and the Neddy face (the 6), plus "Set my watch face to Neddy" and new keywords.
+  - The picture is now 3x2 (720x1070), made by watch_help_shot.py from ui_sim frames.
+  - Website unchanged (the watch isn't on it).
+### Design review (three rounds)
+- **Round 1, all three BLOCKERS:**
+  - Copy: the agent's tool description had no tap; "What are my watch settings?" listed things the face doesn't show.
+  - Usability: the watch's idle reader turned Neddy into Neon within 5 minutes; a quick second swipe could choose; tapping BACK
+    chose; a choice could show nothing; there was no sign you can swipe.
+  - Visual: the hour arm was cut into blocks when the arms crossed (shapes cleared per arm); BACK sat on a tick; an arm hung
+    between his legs.
+- **Round 2:**
+  - Copy signed off.
+  - Usability: the round watch's rim dead zone killed taps on "TAP TO CHOOSE"; the arrows looked tappable but weren't.
+  - Visual: an arm hidden behind him left a cut-off stub, and the hour hand nearly vanished from 5:20 to 6:40.
+- **Round 3:** visual and usability signed off. Nits applied: white arrows; arrow taps only on the name's row.
+- **Nits not done:**
+  - The round Analog preview is tight: its battery sits about 12 px above the name.
+  - Check how the cream hour arm reads on his cream body at 12 and 6 on the real watch.
+### Tests
+- touch_test: 186 checks (2.06) and 188 (round). New cases:
+  - choosing, swiping and the ends;
+  - a one-sample flick, a tap right after a turn, a tap on BACK;
+  - the arrows and the ends;
+  - idle screen off, busy, uiFaceFromFact.
+- ui_sim: 0 odd windows and 0 under a mark. New shots: f3–f3l (eleven times, including crossings and arms pointing down) and
+  p0–p3_face_picker.
+- Other firmware tests: wifi 19, frame 40, rec 19, raise 18, audio 17, scene 33. Arduino names 11/11. Stub syntax 175/206 clean.
+- Server: help, device-idle (new: face 3 from the watch is kept as "neddy") and voice-brain all pass; typecheck clean; Biome
+  clean on the changed files (one old warning in device-idle.ts).
+- Found on the way: the PC simulator's clock went backwards between shots, which timed out the menu card (uint32 underflow).
+  This was a simulator problem only; its clock now moves forward.
+- docs/neddy_device.zip rebuilt with neddy_clockface.h, still without settings.h.
+### Not checked on the real watch
+- How long the Neddy face takes to draw (one composite of the arms' squares a minute).
+- The flash size (+107 KB, well inside the 6 MB app partition).
+- The touch timings of the picker on the real touch chip.

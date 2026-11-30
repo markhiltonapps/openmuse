@@ -406,14 +406,16 @@ export const HELP_TOPICS: HelpTopic[] = [
     group: "talk",
     title: "Your watch’s own screens",
     summary:
-      "Press the watch’s big button, or double-click the small one, for {agent} with icons around him: record, settings, info, your next meeting, the watch face, today’s weather and screen off. Everything there can also be said.",
+      "Press the watch’s big button, or double-click the small one, for {agent} surrounded by icons: record, settings, info, your next meeting, the watch faces (swipe through them, tap to choose), today’s weather and screen off. Everything there can also be said.",
     shot: "watch-screens",
     steps: [
-      "Press the **big button** on the side of the watch (on the round watch, upper, at about 1 o’clock), or double-click the **small button** (lower, at about 4 o’clock). On the round watch the buttons have no labels; on the 2.06 the screen calls them **PWR** and **BOOT**. {agent} stands in the middle (the **1**) with the battery above him and seven icons round the bottom, from left to right: today’s weather, the watch face (each tap moves to the next one), your next meeting, **Record**, **Settings**, **Info** and screen off. Tapping the battery opens Info too. Tap {agent} or press the big button again to close it.",
+      "Press the **big button** on the side of the watch (on the round watch, upper, at about 1 o’clock), or double-click the **small button** (lower, at about 4 o’clock). On the round watch the buttons have no labels; on the 2.06 the screen calls them **PWR** and **BOOT**. {agent} stands in the middle (the **1**) with the battery above and seven icons round the bottom, from left to right: today’s weather, the watch faces (the clock icon, which opens the face picker: the **5**), your next meeting, **Record**, **Settings**, **Info** and screen off. Tapping the battery opens Info too. Tap {agent} or press the big button again to close it.",
       "To talk, hold the **small button** (or hold {agent}) and let go when you’re done. A quick tap of it doesn’t start talking, so a bump in a pocket won’t start it. On the round watch a short line on the rim with the word **TALK** points at it, and **MENU**, **BACK** or **STOP** points at the big button (more in **Your round watch’s buttons**).",
       "**Record** (the **2**): swipe sideways for **Voice note**, **Idea**, **Meeting** or **Dream**, then **hold the circle** for about a second, until the white ring round it fills, to start. A quick tap or a single press of the big button never starts one (it just goes back). Two quick presses of the big button do start one, in the type you used last: change that under **Double press** in Settings. Asking {agent} by voice starts one straight away. While it records, {agent} acts it out above the time: a notepad for a voice note, a light bulb for an idea, a microphone for a meeting, a nightcap for a dream. To finish, hold the red **Stop** until its ring fills (under a second), or press the big button. The watch sends it when it has Wi-Fi again, and it shows up with your recordings under **☰ › Files › Meetings** (or say “show my meetings”): a voice note is written down word for word, an idea is sorted into things to add (like a brain dump), a meeting is written up, and a dream is kept with a short title.",
       "**Settings** (the **3**): one setting a page, swiped sideways. Drag the dot on the arc for **Brightness** and **Volume**; tap **−** or **+** for **Dim after** and **Screen off after**; tap a dot for the **Color**; tap the switch for **Battery saver**, **Raise to wake** and, on the round watch, **Auto-rotate**; then **Animation** and **Double press** (what two quick presses of the big button do: record, talk hands-free, or nothing). Press the big button to go back.",
       "**Info** (the **4**): swipe up and down for the battery, the watch’s software version and how much recording room is left; its free memory and which board it is; its **Wi-Fi** (the one it’s on, how many are saved, and **Add Wi-Fi** for another, such as your phone’s hotspot); and **Restart** (hold it for a second).",
+      "**Watch faces** (the **5**): tap the clock icon and each face fills the screen. Swipe sideways through **Info** (time, weather and next meeting), **Analog**, **Neon** and **Neddy** (the dots at the bottom show where you are; the one you’re using says **IN USE**) and tap the one you want. Press the big button to go back without changing it.",
+      "**Neddy** (the **6**) puts {agent} on a dial, and the arms are the clock’s hands: the short one for the hours and the long one for the minutes, moving round as the time goes by.",
     ],
     body: [
       "Everything here can be said instead, on the watch or in the chat: “make my watch brighter”, “set my watch color to blue”, “turn my watch’s screen off after 5 minutes of quiet”, “when I double press, talk”. A change made on the watch is kept, so {agent} knows it too.",
@@ -430,6 +432,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "When I double press my watch, start talking.",
       "Start recording a meeting on my watch.",
       "Turn my watch screen off.",
+      "Set my watch face to Neddy.",
       { text: "What are my watch settings?", send: true },
     ],
     keywords: [
@@ -452,6 +455,11 @@ export const HELP_TOPICS: HelpTopic[] = [
       "info",
       "restart",
       "round",
+      "watch face",
+      "clock face",
+      "analog",
+      "neon",
+      "neddy face",
     ],
     related: ["devices", "watch-buttons", "watch-wifi", "brain-dump", "record-meeting"],
   },
@@ -511,7 +519,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     body: [
       "Lying flat or nearly flat, the picture keeps the way it was. It turns only when you hold the watch clearly turned and tilted toward you, so an arm hanging down or lying on your side in bed doesn’t turn it, and neither does shaking it or holding it halfway between two sides. It never turns while your finger is on the screen or while you’re talking to {agent}.",
       "On the rectangular 2.06 the buttons are named on the board (**PWR** for the big one, **BOOT** for the small one), so its screen says those names instead, and its picture doesn’t turn.",
-      "Honest limits: auto-rotate is new, and how the watch’s motion chip sits inside the case still has to be checked on a real watch, so the first test version shows the chip’s readings at the bottom of the screen. If the picture ever turns the wrong way, say “turn off auto-rotate on my watch”.",
+      "Honest limits: if the picture ever turns the wrong way, say “turn off auto-rotate on my watch”.",
     ],
     say: [
       "Turn off auto-rotate on my watch.",

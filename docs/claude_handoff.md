@@ -64,6 +64,11 @@ Paste this as the first message of a new session on **markhiltonapps/openmuse**,
   - An offline recording sending itself once Wi-Fi is back.
   - Adding an iPhone hotspot ("Wi-Fi saved" if the iPhone drops it while on the watch).
 
+## Since then (2026-11-30)
+- The diagnostic lines at the bottom of the round watch are off, and the Neddy face (his arms are the hands) and a swipe-to-choose
+  face picker are built. See the end of docs/claude_working_session_20261128.txt.
+- On the real watch, check how long the Neddy face takes to draw, and how the picker's taps and swipes feel.
+
 ## What to check on his first photo or video
 These have never run on the real chip. The Arduino core can't be downloaded in the sandbox, so his build is the first real
 compile.
@@ -92,7 +97,6 @@ compile.
   - Move "Hold to stop" a few px in at 90° and 270°.
   - A bigger recording time.
 - **Not built:**
-  - A clock face that uses Neddy's arms as hands.
   - The Wear OS app (planned in `docs/WEAR-OS-WATCH-PLAN.md`).
 
 ## Testing on the PC

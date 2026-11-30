@@ -215,7 +215,7 @@ test("the home screen defaults to ten seconds and the battery can be hidden by v
   const asked = (await tool.execute({ do: "settings", name: "my watch" })) as { message?: string };
   assert.match(
     asked.message ?? "",
-    /after 10 seconds of quiet it shows the clock, the weather, the next meeting, the battery level.*animation is smooth; the watch face is info/,
+    /the idle screen comes on after 10 seconds of quiet, showing the watch face Info, the clock and the date, the weather, the next meeting, the battery level.*animation is smooth/,
   );
   const hidden = (await tool.execute({ do: "settings", show_battery: false })) as {
     message?: string;
@@ -389,7 +389,7 @@ test("the chat changes a device's idle screen by what's said", async () => {
   assert.equal(set.changed, true);
   assert.match(
     set.message ?? "",
-    /after 60 seconds of quiet it shows the clock, the next meeting, the battery level, and stays bright; Neddy's animation is smooth; the watch face is info/,
+    /the idle screen comes on after 60 seconds of quiet, showing the watch face Info, the clock and the date, the next meeting, the battery level, and stays bright; Neddy's animation is smooth/,
   );
   const [device] = await devices.list("o");
   assert.deepEqual(settingsOf(device as never), {
@@ -441,7 +441,14 @@ test("a device is sent its idle facts when it connects and when its settings cha
         type: "idle",
         after: settingsOf(device).idleAfter,
         fps: animation === "saver" ? 0 : animation === "smooth" ? 2 : 1,
-        face: settingsOf(device).face === "analog" ? 1 : settingsOf(device).face === "neon" ? 2 : 0,
+        face:
+          settingsOf(device).face === "analog"
+            ? 1
+            : settingsOf(device).face === "neon"
+              ? 2
+              : settingsOf(device).face === "neddy"
+                ? 3
+                : 0,
         vol: settingsOf(device).volume,
         dim: settingsOf(device).dim ? 1 : 0,
         ac: ["amber", "blue", "green", "pink"].indexOf(settingsOf(device).accent),
@@ -498,6 +505,13 @@ test("a device is sent its idle facts when it connects and when its settings cha
     "the watch face kept and sent back",
   );
   assert.equal(settingsOf((await devices.list("o"))[0] as never).face, "analog");
+  // The fourth face (Neddy, his arms are the hands) is kept too, not cut back to the third.
+  ws.send(JSON.stringify({ type: "device.setting", key: "face", value: 3 }));
+  await until(
+    () => text.filter((event) => event.type === "idle").some((event) => event.face === 3),
+    "the Neddy face kept and sent back",
+  );
+  assert.equal(settingsOf((await devices.list("o"))[0] as never).face, "neddy");
   // The volume changed on the watch's own volume screen is kept and said back too (held to 0..100).
   ws.send(JSON.stringify({ type: "device.setting", key: "volume", value: 40 }));
   await until(

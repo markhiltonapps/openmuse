@@ -408,16 +408,75 @@ int main() {
     CHECK(!strcmp(uiModeLabel(), "Connecting to Neddy..."), "Wi-Fi back: connecting, as before");
     uiSetMode(UI_READY);
   }
-  // The Watch face icon goes info -> analog -> neon -> info and tells the server; the launcher closes and the new face shows at once.
-  uiIdle.have = true; uiIdle.after = 10; uiIdle.baseUtc = 1800000000; uiIdle.baseMs = now; uiSetMode(UI_READY); uiFace = 0;
+  // The Watch face icon opens the picker on the face in use; a sideways swipe shows the next or the one before; a tap chooses it (the
+  // server is told) and the face shows at once; the big button leaves without changing anything.
+  uiIdle.have = true; uiIdle.after = 10; uiIdle.baseUtc = 1800000000; uiIdle.baseMs = now; uiSetMode(UI_READY); uiFace = 0; setKey = -1;
   uiMenuOpen(now); icon(UI_L_FACE, &tx, &ty); finger(tx, ty, 60);
-  CHECK(uiFace == 1 && setKey == UI_SET_FACE && setVal == 1, "the clock icon goes info -> analog");
-  CHECK(uiCard.on && uiCard.kind == UI_CARD_FACT && !strcmp(uiCard.sky, "Analog"), "the launcher closes and names the new face for a moment");
-  pause(1400);
-  CHECK(!uiCard.on && uiIdleOn, "then the new face itself shows");
-  for (int i = 0; i < 2; i++) { uiMenuOpen(now); finger(tx, ty, 60); }
-  CHECK(uiFace == 0 && setVal == 0, "and round again to info");
-  uiClearCard();
+  CHECK(uiMenuOn() && uiShl == UI_SHL_FACE && uiShlPage == 0, "the clock icon opens the face picker on the face in use");
+  CHECK(setKey == -1 && uiFace == 0, "opening it changes nothing yet");
+  finger(UI_CX + 120, UI_CY, 200, UI_CX - 120, UI_CY);
+  CHECK(uiShl == UI_SHL_FACE && uiShlPage == 1, "a swipe to the left shows the next face (Analog)");
+  finger(UI_CX + 120, UI_CY, 200, UI_CX - 120, UI_CY); finger(UI_CX + 120, UI_CY, 200, UI_CX - 120, UI_CY);
+  CHECK(uiShlPage == 3, "two more swipes reach the Neddy face");
+  finger(UI_CX + 120, UI_CY, 200, UI_CX - 120, UI_CY);
+  CHECK(uiShlPage == 3, "it stops at the last face");
+  finger(UI_CX - 120, UI_CY, 200, UI_CX + 120, UI_CY);
+  CHECK(uiShlPage == 2 && uiFace == 0 && setKey == -1, "a swipe to the right goes back one, still without choosing");
+  uiPwrPress(now); pause(50);
+  CHECK(uiMenuOn() && uiShl == UI_SHL_HOME && uiFace == 0 && setKey == -1, "the big button goes back to the launcher without changing the face");
+  icon(UI_L_FACE, &tx, &ty); finger(tx, ty, 60);
+  for (int i = 0; i < 3; i++) finger(UI_CX + 120, UI_CY, 200, UI_CX - 120, UI_CY);
+  // A quick flick straight after a swipe, seen down only once (the chip read while the face was being drawn), is not a tap.
+  uiTouch(now, true, UI_CX + 40, UI_CY); frame(); now += 16; uiTouch(now, false, 0, 0); frame(); now += 16;
+  CHECK(uiFace == 0 && setKey == -1 && uiShl == UI_SHL_FACE, "a one-sample flick doesn't choose a face");
+  finger(UI_CX, UI_CY - 40, 60);
+  CHECK(uiFace == 0 && setKey == -1 && uiShl == UI_SHL_FACE, "a tap within a moment of a page turn (a second quick swipe) doesn't choose");
+  pause(400);
+#if NEDDY_ROUND
+  finger(UI_CX + 165, UI_CY - 140, 60);                                   // on the BACK mark, by the big button
+  CHECK(uiFace == 0 && setKey == -1 && uiShl == UI_SHL_FACE, "a tap on the rim (the BACK mark) doesn't choose");
+  pause(400);
+#endif
+  finger(UI_CX, UI_CY - 40, 60);
+  CHECK(uiFace == 3 && setKey == UI_SET_FACE && setVal == 3, "a tap chooses the face showing (Neddy) and tells the server");
+  CHECK(!uiMenuOn() && uiIdleOn, "the picker closes and the chosen face shows at once");
+  uiActivity(now);
+  uiMenuOpen(now); icon(UI_L_FACE, &tx, &ty); finger(tx, ty, 60);
+  CHECK(uiShl == UI_SHL_FACE && uiShlPage == 3, "next time the picker opens on the face in use");
+  for (int i = 0; i < 3; i++) finger(UI_CX - 120, UI_CY, 200, UI_CX + 120, UI_CY);
+  pause(400); finger(UI_CX, UI_CY, 60);
+  CHECK(uiFace == 0 && setVal == 0, "and back to Info the same way");
+  uiActivity(now); uiClearCard();
+  // A choice always gets an answer: with the idle screen off, a card says when the face shows; while busy, its name, then the face.
+  uiIdle.after = 0;
+  uiMenuOpen(now); icon(UI_L_FACE, &tx, &ty); finger(tx, ty, 60); finger(UI_CX + 120, UI_CY, 200, UI_CX - 120, UI_CY); pause(400);
+  finger(UI_CX, UI_CY, 60);
+  CHECK(uiFace == 1 && uiCard.on && uiCard.kind == UI_CARD_FACT && !strcmp(uiCard.sub, "It shows when the idle screen is on"), "idle screen off: a card says so");
+  uiClearCard(); uiIdle.after = 10; uiSetMode(UI_LINK); uiSetNet(UI_NET_OK);
+  uiMenuOpen(now); icon(UI_L_FACE, &tx, &ty); finger(tx, ty, 60); finger(UI_CX + 120, UI_CY, 200, UI_CX - 120, UI_CY); pause(400);
+  finger(UI_CX, UI_CY, 60);
+  CHECK(uiFace == 2 && uiCard.on && uiCard.thenFace && !strcmp(uiCard.sky, "NEON"), "while busy: the face's name, the face after");
+  uiSetMode(UI_READY); pause(1500);
+  CHECK(!uiCard.on && uiIdleOn && uiFace == 2, "then the face itself");
+  // The arrows beside the name turn the page (nothing at the ends); the words under the name choose, on the round watch too.
+  uiClearCard(); uiActivity(now); uiFace = 0; setKey = -1;
+  uiMenuOpen(now); icon(UI_L_FACE, &tx, &ty); finger(tx, ty, 60);
+  { const int by = UI_H - UI_FACE_BAND - (NEDDY_ROUND ? 6 : 0), ay = by + 8 + NFONT_MID.h / 2;
+    finger(UI_CX + 110, ay, 60);
+    CHECK(uiShl == UI_SHL_FACE && uiShlPage == 1 && setKey == -1, "a tap on the > arrow shows the next face without choosing");
+    finger(UI_CX - 110, ay, 60);
+    CHECK(uiShlPage == 0 && setKey == -1, "a tap on the < arrow goes back one");
+    finger(UI_CX - 110, ay, 60);
+    CHECK(uiShlPage == 0 && setKey == -1 && uiShl == UI_SHL_FACE, "at the first face a tap where < would be does nothing");
+    for (int i = 0; i < 3; i++) finger(UI_CX + 110, ay, 60);
+    finger(UI_CX + 110, ay, 60);
+    CHECK(uiShlPage == 3 && setKey == -1 && uiShl == UI_SHL_FACE, "at the last face a tap where > would be does nothing (it doesn't choose)");
+    pause(400);
+    finger(UI_CX + 75, by + 8 + NFONT_MID.h + 4 + 6, 60);
+    CHECK(uiFace == 3 && setKey == UI_SET_FACE, "a tap on the edge of TAP TO CHOOSE (wider than a short name) chooses, it doesn't turn"); }
+  uiFace = 0; uiActivity(now); uiClearCard();
+  CHECK(uiFaceFromFact(3) == 3 && uiFaceFromFact(9) == 3 && uiFaceFromFact(-1) == 0, "a face from the server keeps the Neddy face (3) and stays in range");
+  uiFace = 0; uiActivity(now); uiClearCard();
   // The sun shows today's weather from the face's facts (or says to ask).
   uiIdle.haveW = true; uiIdle.wt = 71; uiIdle.wi = UI_ICON_SUN; strcpy(uiIdle.ws, "Sunny");
   uiMenuOpen(now); icon(UI_L_WEATHER, &tx, &ty); finger(tx, ty, 60);

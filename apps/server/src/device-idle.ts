@@ -60,7 +60,7 @@ export async function idleInfo(deps: IdleDeps, owner: string, device: Device) {
     sm: settings.showMeeting ? 1 : 0,
     sb: settings.showBattery ? 1 : 0,
     fps: settings.animation === "saver" ? 0 : settings.animation === "smooth" ? 2 : 1,
-    face: settings.face === "analog" ? 1 : settings.face === "neon" ? 2 : 0,
+    face: Math.max(0, ["info", "analog", "neon", "neddy"].indexOf(settings.face ?? "info")),
     rw: settings.raiseToWake ? 1 : 0,
     ar: settings.autoRotate ? 1 : 0,
     vol: settings.volume,

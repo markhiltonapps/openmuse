@@ -143,7 +143,7 @@ Arduino_GFX *gfx = new Arduino_CO5300(bus, PIN_LCD_RESET, 0 /* rotation */, BOAR
 // then gravity toward the screen's right, down and through the glass, in tenths of a g). Upright, d should read about +9 or +10; held with the
 // big button pointing at the floor, r should be positive. If not, change NEDDY_ROT_* in settings.h (see the motion chip notes below).
 #ifndef NEDDY_ROTATE_DEBUG
-#define NEDDY_ROTATE_DEBUG 1
+#define NEDDY_ROTATE_DEBUG 0                     // (off: the owner checked auto-rotate on the real watch, 2026-11-30)
 #endif
 
 static void outBlit(int x, int y, int w, int h, uint16_t *px) { gfx->draw16bitRGBBitmap(x, y, px, w, h); }
@@ -1731,7 +1731,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         { int v = jsonInt(text, "vol", -1); if (v >= 0 && v <= 100 && (volLocalAt == 0 || millis() - volLocalAt > 4000)) applyVolume(v); }
         if (fresh) {
           { int f = jsonInt(text, "fps", 1); uiFpsLevel = f < 0 ? 0 : f > 2 ? 2 : f; }
-          { int f = jsonInt(text, "face", 0); uiFace = f < 0 ? 0 : f > 2 ? 2 : f; }
+          { uiFace = uiFaceFromFact(jsonInt(text, "face", 0)); }
         }
         uiIdle.haveW = jsonInt(text, "wt", UI_NONE) != UI_NONE;
         if (uiIdle.haveW) {

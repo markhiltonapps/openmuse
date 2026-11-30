@@ -897,6 +897,13 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   also close by itself, or it blocks whatever is queued behind it (the offline recording never sent). Save a network the setup can't
   see yet (an iPhone turns its hotspot off while on the watch's Wi-Fi) instead of failing it, and give up on a Wi-Fi that joins but
   never reaches the server (sign-in pages).
+- **Watch faces (owner, 2026-11-30):** art with drawn parts that move (the Neddy face: an armless picture, arms drawn by the watch) is
+  composited in one pass with every moving shape in one list (`uiCfPaint`, `uiCfPaintAlong`); painting each part on its own wiped the
+  other where they crossed, and the shots that looked fine just didn't cross. Render the bad times on purpose (hands crossing, pointing
+  down) before calling a clock face done. A whole-screen tap target (the face picker) needs guards a small button doesn't: two touch
+  samples, a pause after a page turn, nothing near a rim mark, and arrows that really turn. Any value the server can send that the watch
+  also reads (the face number) is clamped by one shared helper (`uiFaceFromFact`): the server, the socket and the watch each had their
+  own clamp to the old count. The PC simulator's clock must only move forward, or card timeouts underflow.
 - **Arduino checks the program's size against the menu, not partitions.csv (2026-11-28):** with a partitions.csv in the sketch folder
   the table is ours, but the IDE still stops at the menu scheme's upload.maximum_size (Huge APP 3 MB). Use Partition Scheme > Custom
   (16 MB); the sketch #errors on the too-small schemes (ARDUINO_PARTITION_<name> is defined from boards.txt's build.partitions).

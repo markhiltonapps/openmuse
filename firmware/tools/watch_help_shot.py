@@ -7,7 +7,7 @@ The Help guide's picture of the watch's own screens (topic "watch-screens"), mad
   2. Then, from the repo root (needs Pillow):
        python3 firmware/tools/watch_help_shot.py /tmp/frames
   It writes apps/mobile/public/help/shots/watch-screens-{light,dark}.webp (720 px wide) with the numbered marks the steps
-  point at: 1 the launcher, 2 Record, 3 Settings, 4 Info. Check apps/mobile/src/help-shots.ts has its size (printed below).
+  point at: 1 the launcher, 2 Record, 3 Settings, 4 Info, 5 the face picker, 6 the Neddy face. Check apps/mobile/src/help-shots.ts has its size (printed below).
   With "wifi" after the folder (python3 firmware/tools/watch_help_shot.py /tmp/frames wifi) it makes watch-wifi-{light,dark}.webp
   instead (topic "watch-wifi"), 2x2: 1 Info's Wi-Fi page with Add Wi-Fi, 2 the Add a Wi-Fi code, 3 the No Wi-Fi screen, 4 Saved on the watch.
 """
@@ -18,7 +18,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'apps', 'mobile', 'public', 'help', 'shots')
 FRAMES = sys.argv[1] if len(sys.argv) > 1 else '/tmp/frames'
 WIFI = len(sys.argv) > 2 and sys.argv[2] == 'wifi'
-SCREENS = ['q2_info', 'w6_add_join', 's6b_no_wifi', 's6e_rec_saved'] if WIFI else ['m1_launcher', 'n2_record_2', 'p0_setting', 'q0_info']   # the numbers, in order
+SCREENS = ['q2_info', 'w6_add_join', 's6b_no_wifi', 's6e_rec_saved'] if WIFI else ['m1_launcher', 'n2_record_2', 'p0_setting', 'q0_info', 'p1_face_picker', 'f3b_neddy_1010']   # the numbers, in order
 NAME = 'watch-wifi' if WIFI else 'watch-screens'
 BLUE = (20, 115, 200)                                               # the marks' blue (scripts/help-shots.mjs)
 W, GAP, PAD = 720, 20, 20

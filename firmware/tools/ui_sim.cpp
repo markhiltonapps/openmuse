@@ -219,9 +219,28 @@ int main(int argc, char **argv) {
   uiIdle.have = true; uiIdle.baseUtc = 1794262500u; uiIdle.baseMs = 700000; uiIdle.off = -360; uiIdle.after = 20; uiIdle.showW = true; uiIdle.showM = true;
   uiIdle.haveW = true; uiIdle.wt = 56; uiIdle.wi = UI_ICON_PARTLY; strcpy(uiIdle.ws, "Slight chance rain showers"); uiSetBattery(85, false, 0x28, 0x01);
   uiLastActive = 700000;
-  for (int face = 1; face <= 2; face++) {
+  for (int face = 1; face <= 3; face++) {
     uiFace = face; uiIdleOn = false; uiAll = true; uiTick(700100); uiTick(700000 + 20100); uiIdleMinute = -1; uiAll = true; uiTick(700000 + 20200);
-    save(dir, face == 1 ? "f1_face_analog" : "f2_face_neon");
+    save(dir, face == 1 ? "f1_face_analog" : face == 2 ? "f2_face_neon" : "f3_face_neddy");
+  }
+  // The Neddy face at other times (his arms are the hands): 10:10, 2:45, 7:30 and 12:00, then times where the arms cross or point
+  // down (both arms must be whole where they cross, and an arm pointing down goes behind him).
+  {
+    const uint32_t T = 1794219000u + 21600u;                         // 10:10
+    const uint32_t at[11] = { T, T + 16500u, T + 33600u, T + 6600u, T + 10500u, T + 22200u, T + 37800u, T + 6300u, T + 28200u, T + 30000u, T + 26100u };
+    const char *nm[11] = { "f3b_neddy_1010", "f3c_neddy_0245", "f3d_neddy_0730", "f3e_neddy_1200", "f3f_neddy_0105", "f3g_neddy_0420",
+                           "f3h_neddy_0840", "f3i_neddy_1155", "f3j_neddy_0600", "f3k_neddy_0630", "f3l_neddy_0525" };
+    for (int k = 0; k < 11; k++) {
+      uiIdle.baseUtc = at[k]; uiIdle.baseMs = 700000; uiFace = 3; uiIdleOn = false; uiAll = true; uiTick(700100); uiTick(700000 + 20100); uiIdleMinute = -1; uiAll = true; uiTick(700000 + 20200);
+      save(dir, nm[k]);
+    }
+    uiIdle.baseUtc = 1794262500u;
+  }
+  // The face picker: each face full size with its name and dots in the band at the bottom.
+  for (int pg = 0; pg < UI_FACES; pg++) {
+    uiFace = 1; uiIdleOn = false; uiActivity(730000 + pg * 100); uiClearCard(); uiNowMs = 730000 + pg * 100; uiMenuOpen(uiNowMs); uiShellGo(UI_SHL_FACE, pg); uiAll = true; uiTick(730010 + pg * 100);   // (the clock only moves forward)
+    char nm[40]; snprintf(nm, sizeof nm, "p%d_face_picker", pg); save(dir, nm);
+    uiClearCard();
   }
   uiFace = 0; uiIdleOn = false; uiIdle.have = false;
   // 15. the recording screens

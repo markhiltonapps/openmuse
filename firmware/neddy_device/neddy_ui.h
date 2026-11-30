@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "neddy_art.h"
+#include "neddy_clockface.h"         // Neddy without arms, for the face whose hands are his arms
 #include "neddy_font.h"
 #include "neddy_qr.h"
 
@@ -53,6 +54,36 @@ static UiOut uiOut;
 #if NEDDY_ROUND
 #include "neddy_frame.h"      // the round screen's last step: turning the picture and the button marks
 #endif
+// Whether a direction (degrees clockwise from 12, in the upright picture) lies under a rim mark that is showing.
+static bool uiUnderMark(float deg) {
+#if NEDDY_ROUND
+  float a = deg * 0.0174533f;
+  for (int i = 0; i < FR_MARKS; i++) {
+    if (!frMarks[i].on) continue;
+    float d = fabsf(remainderf(a - frMarks[i].spanMid, 6.2831853f));
+    if (d <= frMarks[i].spanHalf + 0.07f) return true;
+  }
+#else
+  (void)deg;
+#endif
+  return false;
+}
+// Whether a point is within r of where the big button's mark sits on the rim (the menu's BACK), whichever way up the picture is.
+static bool uiNearBigButtonMark(int x, int y, float r) {
+#if NEDDY_ROUND
+#ifdef BTN_MENU_ANGLE
+  const int caseAngle = BTN_MENU_ANGLE;
+#else
+  const int caseAngle = 50;
+#endif
+  float th = frScreenAngle(caseAngle, frRot) * 0.0174533f;
+  float mx = UI_W * 0.5f + 205.0f * sinf(th), my = UI_H * 0.5f - 205.0f * cosf(th);
+  return (x - mx) * (x - mx) + (y - my) * (y - my) <= r * r;
+#else
+  (void)x; (void)y; (void)r;
+  return false;
+#endif
+}
 
 static constexpr uint16_t uiRgb(int r, int g, int b) { return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)); }
 static constexpr uint16_t UI_BLACK = 0;
@@ -947,7 +978,11 @@ static void uiDrawList() {
 // ---- what the menu (neddy_shell.h) and the sketch share
 enum { UI_REC_START = 1, UI_REC_STOP = 2, UI_REC_OK = 3, UI_REC_RETRY = 4 };   // what the recording screens ask the sketch for
 static int uiFpsLevel = 2;                       // animation speed: 0 saver, 1 normal, 2 smooth (the default, owner 2026-11-28)
-static int uiFace = 0;                           // the watch face: 0 info (clock, weather, meeting), 1 analog, 2 neon digital
+static int uiFace = 0;                           // the watch face: 0 info (clock, weather, meeting), 1 analog, 2 neon digital, 3 Neddy (his arms are the hands)
+#define UI_FACES 4
+// A face number from the server's idle facts, kept in range (a new face must never fall back to an older one).
+static int uiFaceFromFact(int f) { return f < 0 ? 0 : f >= UI_FACES ? UI_FACES - 1 : f; }
+static const char *const UI_FACE_NAMES[UI_FACES] = { "INFO", "ANALOG", "NEON", "NEDDY" };
 static int uiVolume = 85;                        // the speaker volume, 0 to 100 (the sketch keeps it in step with the audio chip and the server)
 // A ring made of even-aligned spans (the screen wants even windows).
 static void uiRing(int cx, int cy, int r, int t, uint16_t col) {
@@ -1581,6 +1616,7 @@ static void uiDrawAnalog(int top, int bottom, int h, int mi, int wd, int Mo, int
   for (int i = 0; i < 60; i++) {
     float a = (i * 6 - 90) * 0.0174533f, ca = cosf(a), sa = sinf(a);
     bool big = i % 5 == 0;
+    if (uiUnderMark(i * 6.0f)) continue;                             // (no tick under a rim mark, such as the picker's BACK)
     float r1 = R - (big ? 20.0f : 8.0f), r2 = R - 2.0f;
     uiThickLine(cx + r1 * ca, cy + r1 * sa, cx + r2 * ca, cy + r2 * sa, big ? 6 : 2, big ? UI_WHITE : uiRgb(86, 92, 98));
   }
@@ -1602,6 +1638,116 @@ static void uiDrawAnalog(int top, int bottom, int h, int mi, int wd, int Mo, int
     for (float t = 0; t <= len + 8; t += 16) uiShPaint((int)(cx + t * cosf(a)) - 12, (int)(cy + t * sinf(a)) - 12, 24, 24);
   }
   uiDrawBatteryAt((int)(cy + R * 0.50f));
+}
+
+// Face 3, "Neddy": his arms are the clock's hands. His body (drawn without arms, neddy_clockface.h) stands in the middle of a dial, the
+// middle of his chest emblem on the dial's centre; the arms are drawn here so they can turn, and go in under the emblem. Long arm: minutes.
+#define UI_ARM_CREAM 0xE614                      // his arms' colours, sampled from his picture: cream (229,195,165), a darker rim, the teal of his hands
+#define UI_ARM_RIM 0xB4AF
+#define UI_ARM_TEAL 0x6C71
+static int uiCfX = 0, uiCfY = 0;                 // where his picture sits on screen (top-left), for painting the arms over it
+// Like uiShPaint, but what lies under the shapes is his picture (or black around it), and the emblem is painted back over them.
+static void uiCfPaint(int x, int y, int w, int h) {
+  if (x < 0) { w += x; x = 0; }
+  if (y < 0) { h += y; y = 0; }
+  x &= ~1; y &= ~1; w = (w + 1) & ~1; h = (h + 1) & ~1;
+  if (x + w > UI_W) w = (UI_W - x) & ~1;
+  if (y + h > UI_H) h = (UI_H - y) & ~1;
+  if (w <= 0 || h <= 0) return;
+  const float ex = uiCfX + NEDDY_CF_EX + 0.5f, ey = uiCfY + NEDDY_CF_EY + 0.5f, er = NEDDY_CF_ER;
+  int rowsPer = ((int)(sizeof(uiLine) / sizeof(uiLine[0])) / w) & ~1;
+  if (rowsPer < 2) rowsPer = 2;
+  for (int r0 = 0; r0 < h; r0 += rowsPer) {
+    int rows = h - r0 < rowsPer ? h - r0 : rowsPer;
+    for (int r = 0; r < rows; r++) {
+      int sy = y + r0 + r;
+      float py = sy + 0.5f;
+      for (int c = 0; c < w; c++) {
+        int sx = x + c;
+        float px = sx + 0.5f;
+        int ix = sx - uiCfX, iy = sy - uiCfY;
+        uint16_t img = (ix >= 0 && iy >= 0 && ix < NEDDY_CF_W && iy < NEDDY_CF_H) ? NEDDY_CF[iy * NEDDY_CF_W + ix] : 0;
+        float R = (img >> 11) & 31, G = (img >> 5) & 63, B = img & 31;
+        for (int i = 0; i < uiShN; i++) {
+          const UiShape &s = uiSh[i];
+          if (px < s.x0 || px > s.x1 || py < s.y0 || py > s.y1) continue;
+          float cov = 0.5f - uiShDist(s, px, py);
+          if (cov <= 0) continue;
+          if (cov > 1) cov = 1;
+          cov *= s.alpha;
+          R += (((s.col >> 11) & 31) - R) * cov; G += (((s.col >> 5) & 63) - G) * cov; B += ((s.col & 31) - B) * cov;
+        }
+        float de = sqrtf((px - ex) * (px - ex) + (py - ey) * (py - ey));
+        float t = er + 0.5f - de;                    // the emblem on top: the arms go in under it
+        if (t > 0) {
+          if (t > 1) t = 1;
+          R += (((img >> 11) & 31) - R) * t; G += (((img >> 5) & 63) - G) * t; B += ((img & 31) - B) * t;
+        }
+        uiLine[r * w + c] = (uint16_t)(((int)(R + 0.5f) << 11) | ((int)(G + 0.5f) << 5) | (int)(B + 0.5f));
+      }
+    }
+    uiOut.blit(x, y + r0, w, rows, uiLine);
+  }
+}
+// One arm's shapes: from the emblem's middle out to a teal hand at `len`, `ang` degrees (0 = 3 o'clock, clockwise).
+static void uiCfArm(float cx, float cy, float ang, float len, float thick, bool handOnly) {
+  float a = ang * 0.0174533f, ca = cosf(a), sa = sinf(a);
+  float hx = cx + len * ca, hy = cy + len * sa;
+  if (handOnly) {                                                            // an arm reaching down behind him: only its hand shows
+    uiShAdd(UI_SH_DISC, hx, hy, thick * 1.45f + 1.6f, 0, 0, 0, UI_ARM_RIM);
+    uiShAdd(UI_SH_DISC, hx, hy, thick * 1.45f, 0, 0, 0, UI_ARM_TEAL);
+    return;
+  }
+  uiShAdd(UI_SH_SEG, cx, cy, hx, hy, thick + 3.0f, 0, UI_ARM_RIM);           // a darker rim, so the arm reads against his cream body
+  uiShAdd(UI_SH_SEG, cx, cy, hx, hy, thick, 0, UI_ARM_CREAM);
+  float kx = cx + (len - thick * 1.9f) * ca, ky = cy + (len - thick * 1.9f) * sa;
+  uiShAdd(UI_SH_DISC, kx, ky, thick + 1.2f, 0, 0, 0, UI_ARM_TEAL);           // a teal cuff at the wrist, as on his real arms
+  uiShAdd(UI_SH_DISC, hx, hy, thick * 1.45f + 1.6f, 0, 0, 0, UI_ARM_RIM);    // and a round teal hand
+  uiShAdd(UI_SH_DISC, hx, hy, thick * 1.45f, 0, 0, 0, UI_ARM_TEAL);
+}
+// Paint squares along an arm with every shape in the list, so where the two arms cross both are in each square.
+static void uiCfPaintAlong(float cx, float cy, float ang, float reach) {
+  float a = ang * 0.0174533f, ca = cosf(a), sa = sinf(a);
+  for (float t = 0; t <= reach; t += 14) uiCfPaint((int)(cx + t * ca) - 16, (int)(cy + t * sa) - 16, 32, 32);
+}
+// An arm pointing down (within 20 degrees of 6 o'clock) reaches down behind him: only its round hand is drawn, in front, so nothing
+// hangs from his middle and the hand still marks the time.
+static bool uiCfArmBehind(float ang) { float d = fmodf(ang - 90.0f + 720.0f, 360.0f); return d < 20.0f || d > 340.0f; }
+static void uiDrawArms(int h, int mi, int dx, int dy) {
+  const float cx = UI_W * 0.5f + dx, cy = UI_H * 0.5f + dy;
+  const float R = NEDDY_ROUND ? 222.0f : 190.0f;
+  uiOut.fill(0, 0, UI_W, UI_H, UI_BLACK);
+  for (int i = 0; i < 60; i++) {                                     // the dial: a tick a minute, longer ones at the hours, 12 in his colour
+    float a = (i * 6 - 90) * 0.0174533f, ca = cosf(a), sa = sinf(a);
+    bool big = i % 5 == 0;
+    if (NEDDY_ROUND && i >= 27 && i <= 33) continue;                  // (round: no ticks round 6 o'clock, where the battery sits)
+    if (uiUnderMark(i * 6.0f)) continue;                             // (nor under a rim mark, such as the picker's BACK)
+    float r1 = R - (big ? 20.0f : 8.0f), r2 = R - 2.0f;
+    uiThickLine(cx + r1 * ca, cy + r1 * sa, cx + r2 * ca, cy + r2 * sa, big ? 6 : 2, i == 0 ? uiAcc() : big ? UI_WHITE : uiRgb(86, 92, 98));
+  }
+  uiCfX = ((int)cx - NEDDY_CF_EX) & ~1; uiCfY = ((int)cy - NEDDY_CF_EY) & ~1;   // his emblem on the dial's centre (even, for the screen)
+  {
+    int rowsPer = ((int)(sizeof(uiLine) / sizeof(uiLine[0])) / NEDDY_CF_W) & ~1;
+    for (int r0 = 0; r0 < NEDDY_CF_H; r0 += rowsPer) {
+      int rows = NEDDY_CF_H - r0 < rowsPer ? NEDDY_CF_H - r0 : rowsPer;
+      memcpy(uiLine, &NEDDY_CF[r0 * NEDDY_CF_W], (size_t)rows * NEDDY_CF_W * sizeof(uint16_t));
+      uiOut.blit(uiCfX, uiCfY + r0, NEDDY_CF_W, rows, uiLine);
+    }
+  }
+  const float ex = uiCfX + NEDDY_CF_EX + 0.5f, ey = uiCfY + NEDDY_CF_EY + 0.5f;
+  float ah = ((h % 12) + mi / 60.0f) * 30.0f - 90.0f, am = mi * 6.0f - 90.0f;
+  const float hl = R * 0.42f, ht = 11.0f, ml = R * 0.66f, mt = 7.5f;
+  uiShClear();
+  const bool hb = uiCfArmBehind(ah), mb = uiCfArmBehind(am);
+  if (mb && !hb) { uiCfArm(ex, ey, am, ml, mt, true); uiCfArm(ex, ey, ah, hl, ht, false); }   // a whole arm over a hand alone
+  else { uiCfArm(ex, ey, ah, hl, ht, hb); uiCfArm(ex, ey, am, ml, mt, mb); }                  // hour first, the minute arm on top
+  uiCfPaintAlong(ex, ey, ah, hl + ht * 1.45f + 6);
+  uiCfPaintAlong(ex, ey, am, ml + mt * 1.45f + 6);
+#if NEDDY_ROUND
+  uiDrawBatteryAt((int)(cy + 172));                                  // under his feet, beyond the long arm's reach
+#else
+  uiDrawBatteryAt(UI_H - 44);                                        // below the dial
+#endif
 }
 
 // Face 2: neon digits, seven glowing segments each; the unlit ones stay faintly visible.
@@ -1647,8 +1793,8 @@ static void uiDrawIdle(uint32_t ms) {
   int top, bottom;
   uiTextAreas(&top, &bottom);
 #if NEDDY_ROUND
-  if (uiFace == 1) { top = 4; bottom = UI_H - 4; }          // the dial fills the circle (Neddy steps aside)
-  uiOut.fill(0, uiFace == 1 ? 0 : 14, UI_W, (uiFace == 1 ? UI_H : bottom - 14), UI_BLACK);
+  if (uiFace == 1 || uiFace == 3) { top = 4; bottom = UI_H - 4; }   // the dial fills the circle (Neddy steps aside)
+  uiOut.fill(0, uiFace == 1 || uiFace == 3 ? 0 : 14, UI_W, (uiFace == 1 || uiFace == 3 ? UI_H : bottom - 14), UI_BLACK);
 #else
   uiOut.fill(0, top, UI_W, bottom - top, UI_BLACK);
 #endif
@@ -1658,6 +1804,7 @@ static void uiDrawIdle(uint32_t ms) {
   uiIdleMinute = (int)(local / 60);
   int dx = (((int)(local / 300)) % 5 - 2) * 2, dy = (((int)(local / 420)) % 3 - 1) * 2;
   if (uiFace == 1) { uiDrawAnalog(top, bottom, h, mi, wd, Mo, D, dx, dy); return; }
+  if (uiFace == 3) { uiDrawArms(h, mi, dx, dy); return; }
 #if NEDDY_ROUND
   if (uiFace == 2) { uiDrawTopBattery(); uiDrawNeon(top, h, mi, wd, Mo, D, dx, dy); return; }
   {                                                            // the round info face: battery at the top, clock, date, weather in one line, the next meeting
@@ -1951,6 +2098,7 @@ static bool uiStageHidden() {
   if (uiCard.on) return true;
   if (uiIdleOn && uiFace == 1) return true;
 #endif
+  if (uiIdleOn && uiFace == 3) return true;                  // the Neddy face is him, full size: the small one steps aside (both watches)
   return false;
 }
 

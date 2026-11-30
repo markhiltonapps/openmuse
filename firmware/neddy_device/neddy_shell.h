@@ -8,6 +8,7 @@
 //     in the Neddy app (written down word for word, a sorted list, a write-up, a dream journal entry).
 //   Settings: one setting a page, swiped sideways: brightness, volume, dim after, screen off after, colour, battery saver,
 //     raise to wake, animation and what a double press of PWR does. Every one can also be changed by asking Neddy.
+//   Watch face (the clock icon): each face full size; swipe sideways through Info, Analog, Neon and Neddy (his arms are the hands), tap to choose.
 //   Info: swiped up and down: battery, firmware and recording room; memory and the board; Wi-Fi (the one in use, how many are saved,
 //     and Add Wi-Fi, which opens the Wi-Fi setup to save another, such as a phone's hotspot); a Restart button.
 // PWR goes back a step (on the Record pages too: it never starts a recording). Nothing here is left on screen more than 20 s untouched.
@@ -18,7 +19,7 @@
 enum { UI_SET_ANIM = 1, UI_SET_FACE = 2, UI_SET_VOLUME = 3, UI_SET_BRIGHT = 4, UI_SET_DIM = 5, UI_SET_OFF = 6, UI_SET_ACCENT = 7,
        UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11 };
 enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2 };
-enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO };
+enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO, UI_SHL_FACE };
 static int uiShl = UI_SHL_HOME, uiShlPage = 0;
 
 static int uiDoublePress = 0;                    // a double press of PWR: 0 starts a recording (the mode used last), 1 talks hands-free, 2 nothing
@@ -333,7 +334,55 @@ static void uiDrawInfo() {
   }
 }
 
+// ---- choosing a watch face: each face full size, as it really looks; swipe sideways for the next, tap to choose it. Its name and page dots
+// sit in a band at the bottom (where the small Neddy usually stands). Without the time yet, the faces show 10:10.
+static void uiDrawIdle(uint32_t ms);
+#define UI_FACE_BAND (NEDDY_ROUND ? 86 : 84)
+static void uiDrawFacePicker() {
+  const int keep = uiFace, keepMinute = uiIdleMinute;
+  const UiIdle keepIdle = uiIdle;
+  uiFace = uiShlPage;
+  if (!uiIdle.have) { uiIdle.have = true; uiIdle.baseUtc = 1794219000u; uiIdle.baseMs = uiNowMs; uiIdle.off = 0; }   // 10:10
+  uiDrawIdle(uiNowMs);
+  uiFace = keep; uiIdle = keepIdle; uiIdleMinute = keepMinute;
+  const int band = UI_H - UI_FACE_BAND;
+  uiOut.fill(0, band, UI_W, UI_FACE_BAND, UI_BLACK);
+  const int by = band - (NEDDY_ROUND ? 6 : 0);                       // (round: the dots kept clear of the case's lip)
+  uiTrackedCentered(NFONT_MID, UI_CX, by + 8, UI_FACE_NAMES[uiShlPage], UI_WHITE, 3);
+  {                                                                 // arrows: there's another face that way (none at the ends)
+    int half = uiTrackedWidth(NFONT_MID, UI_FACE_NAMES[uiShlPage], 3) / 2 + 22;
+    if (uiShlPage > 0) uiTrackedCentered(NFONT_MID, UI_CX - half, by + 8, "<", UI_WHITE, 0);
+    if (uiShlPage < UI_FACES - 1) uiTrackedCentered(NFONT_MID, UI_CX + half, by + 8, ">", UI_WHITE, 0);
+  }
+  uiTrackedCentered(NFONT_SMALL, UI_CX, by + 8 + NFONT_MID.h + 4, uiShlPage == keep ? "IN USE" : "TAP TO CHOOSE", uiShlPage == keep ? uiAcc() : UI_LABEL, 2);
+  uiShClear();
+  for (int i = 0; i < UI_FACES; i++) {
+    float x = UI_CX + (i - (UI_FACES - 1) * 0.5f) * 22;
+    uiShAdd(UI_SH_DISC, x, by + 8 + NFONT_MID.h + 4 + NFONT_SMALL.h + 14, i == uiShlPage ? 5.0f : 3.5f, 0, 0, 0, i == uiShlPage ? UI_WHITE : uiBlend(UI_BLACK, UI_LABEL, 0.55f));
+  }
+  uiShPaintAll();
+}
+// Tap: that face, at once (and the server is told, so a voice request knows it too).
+static void uiShowFact(uint32_t ms, const char *label, const char *value, const char *sub, const char *note, int tone);
+static void uiShowFaceNow(uint32_t ms);
+static void uiSetting(int which, int value);
+static void uiFacePick(uint32_t ms) {
+  uiFace = uiShlPage;
+  uiSetting(UI_SET_FACE, uiFace);
+  uiClearCard();
+  if (!uiIdle.have) uiShowFact(ms, "Watch face", UI_FACE_NAMES[uiFace], "It shows when the watch connects", "", 0);
+  else if (uiIdle.after == 0) uiShowFact(ms, "Watch face", UI_FACE_NAMES[uiFace], "It shows when the idle screen is on", "", 0);
+  else if (uiCalm()) uiShowFaceNow(ms);
+  else {                                                            // busy (joining, talking): its name now, the face as soon as it can
+    uiStartCard(ms, UI_CARD_FACT);
+    uiCopyTrim(uiCard.place, sizeof(uiCard.place), "Watch face");
+    uiCopyTrim(uiCard.sky, sizeof(uiCard.sky), UI_FACE_NAMES[uiFace]);
+    uiCard.until = 1200; uiCard.thenFace = true;
+  }
+}
+
 static void uiShellDraw() {
+  if (uiShl == UI_SHL_FACE) { uiDrawFacePicker(); return; }
   if (uiShl == UI_SHL_HOME) uiDrawLauncher();
   else if (uiShl == UI_SHL_REC) uiDrawRecPage();
   else if (uiShl == UI_SHL_SET) uiDrawSettings();
@@ -527,16 +576,7 @@ static void uiLauncherTap(uint32_t ms, int x, int y) {
       case UI_L_SETTINGS: uiShellGo(UI_SHL_SET, 0); return;
       case UI_L_RECORD: uiShellGo(UI_SHL_REC, uiRecMode); return;
       case UI_L_OFF: uiScreenOffSoon(ms); return;
-      case UI_L_FACE: {
-        uiFace = (uiFace + 1) % 3;
-        uiSetting(UI_SET_FACE, uiFace);
-        static const char *const names[3] = { "Info", "Analog", "Neon" };
-        uiStartCard(ms, UI_CARD_FACT);                   // its name for a moment, then the face itself
-        uiCopyTrim(uiCard.place, sizeof(uiCard.place), "Watch face");
-        uiCopyTrim(uiCard.sky, sizeof(uiCard.sky), names[uiFace]);
-        uiCard.until = 1200; uiCard.thenFace = true;
-        return;
-      }
+      case UI_L_FACE: uiShellGo(UI_SHL_FACE, uiFace < UI_FACES ? uiFace : 0); return;   // the face picker, starting on the face in use
       case UI_L_MEETING: uiShowNextMeeting(ms); return;
       case UI_L_WEATHER:
         if (uiIdle.haveW) uiShowWeather(ms, "Today", uiIdle.wt, UI_NONE, uiIdle.ws, uiIdle.wi, uiIdle.wh, uiIdle.wl, 0, "");
@@ -571,21 +611,39 @@ static void uiDrawRecHold(float f) {
 
 // The finger on the launcher and its pages. Swipes turn pages (sideways for Record and Settings, up and down for Info); a finger
 // that starts on a slider moves it instead; a hold on Neddy in the launcher talks, as on his own screen.
-static struct { bool was, drag, hold, ignore, restart, recHold; int x0, y0, x, y, step; uint32_t at; } uiSt;
+static struct { bool was, drag, hold, ignore, restart, recHold; int x0, y0, x, y, step, samples; uint32_t at; } uiSt;
+static uint32_t uiFaceTurnAt;                                       // when the face picker last turned a page
 #define UI_RESTART_HOLD_MS 1000
 static bool uiOnRestart(int x, int y) { return uiShl == UI_SHL_INFO && uiShlPage == UI_INFO_ACTIONS && abs(x - UI_CX) < 160 && abs(y - (UI_CY + 10)) < 60; }
+// A tap in the face picker. It must be a real tap (the finger seen down twice, so a quick flick read once isn't one); one near the
+// round watch's BACK mark does nothing (it must not choose). In the band at the bottom, beside the name, it is the arrow there: the
+// face before or after (nothing at the ends, where the arrow is hidden). Anywhere else it chooses the face showing, but not straight
+// after a page turn (that is a second quick swipe).
+#define UI_FACE_TAP_AFTER_TURN_MS 350
+static void uiFaceTap(uint32_t ms, int x, int y, int samples, uint32_t at) {
+  if (samples < 2 || uiNearBigButtonMark(x, y, 70)) return;
+  const int by = UI_H - UI_FACE_BAND - (NEDDY_ROUND ? 6 : 0);
+  const int half = uiTrackedWidth(NFONT_MID, UI_FACE_NAMES[uiShlPage], 3) / 2 + 8;
+  if (y >= by - 24 && y < by + 8 + NFONT_MID.h + 4 && abs(x - UI_CX) > half) {   // (the name's row only: the words under it choose)
+    int p = uiShlPage + (x > UI_CX ? 1 : -1);
+    if (p >= 0 && p < UI_FACES) { uiShellGo(UI_SHL_FACE, p); uiFaceTurnAt = ms; }
+    return;
+  }
+  if (uiFaceTurnAt && at - uiFaceTurnAt < UI_FACE_TAP_AFTER_TURN_MS) return;
+  uiFacePick(ms);
+}
 static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
   if (uiRecHintUntil && ms >= uiRecHintUntil) { uiRecHintUntil = 0; if (uiShl == UI_SHL_REC) uiAll = true; }   // the lit "HOLD TO START" goes back
   if (down) { uiCard.since = ms; uiActivity(ms); }
   if (down && !uiSt.was) {
-    uiSt.x0 = uiSt.x = x; uiSt.y0 = uiSt.y = y; uiSt.at = ms; uiSt.hold = false; uiSt.ignore = false;
+    uiSt.x0 = uiSt.x = x; uiSt.y0 = uiSt.y = y; uiSt.at = ms; uiSt.hold = false; uiSt.ignore = false; uiSt.samples = 1;
     uiSt.drag = uiOnSlider(x, y);
     uiSt.restart = uiOnRestart(x, y); uiSt.step = 0;
     uiSt.recHold = uiShl == UI_SHL_REC && uiRecAvailable && uiNear(x, y, UI_CX, uiRecCircleY(), UI_REC_RING);
     if (uiSt.drag) uiSliderSet(x, y, false);
     if (uiTchLatched) { uiTchLatched = false; uiTouchTalk = false; uiSt.ignore = true; }   // any touch ends hands-free talking
   } else if (down) {
-    uiSt.x = x; uiSt.y = y;
+    uiSt.x = x; uiSt.y = y; uiSt.samples++;
     if (uiSt.drag) uiSliderSet(x, y, false);
     else if (uiSt.restart) {                                        // hold Restart: the button fills; a full second restarts
       if (abs(x - uiSt.x0) > UI_SLOP || abs(y - uiSt.y0) > UI_SLOP) { uiSt.restart = false; uiDrawRestart(0); }
@@ -612,15 +670,16 @@ static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
     else if (uiSt.recHold) { uiSt.recHold = false; uiRecHintUntil = ms + 700; uiAll = true; }   // let go too soon (or a tap): nothing starts; "HOLD TO START" lights up
     else if (!uiSt.ignore) {
       int dx = uiSt.x - uiSt.x0, dy = uiSt.y - uiSt.y0, adx = abs(dx), ady = abs(dy);
-      if (adx >= UI_SWIPE && adx * 2 > ady * 3 && (uiShl == UI_SHL_REC || uiShl == UI_SHL_SET)) {
-        int n = uiShl == UI_SHL_REC ? 4 : UI_PG_N, p = uiShlPage + (dx < 0 ? 1 : -1);
-        if (p >= 0 && p < n) uiShellGo(uiShl, p);
+      if (adx >= UI_SWIPE && adx * 2 > ady * 3 && (uiShl == UI_SHL_REC || uiShl == UI_SHL_SET || uiShl == UI_SHL_FACE)) {
+        int n = uiShl == UI_SHL_REC ? 4 : uiShl == UI_SHL_FACE ? UI_FACES : UI_PG_N, p = uiShlPage + (dx < 0 ? 1 : -1);
+        if (p >= 0 && p < n) { uiShellGo(uiShl, p); if (uiShl == UI_SHL_FACE) uiFaceTurnAt = ms; }
       } else if (ady >= UI_SWIPE && ady * 2 > adx * 3 && uiShl == UI_SHL_INFO) {
         int p = uiShlPage + (dy < 0 ? 1 : -1);
         if (p >= 0 && p < UI_INFO_N) uiShellGo(uiShl, p);
       } else if (adx < UI_SLOP && ady < UI_SLOP && ms - uiSt.at < UI_TAP_MS) {
         if (uiShl == UI_SHL_HOME) uiLauncherTap(ms, uiSt.x0, uiSt.y0);
         else if (uiShl == UI_SHL_SET) uiSettingsTap(uiSt.x0, uiSt.y0);
+        else if (uiShl == UI_SHL_FACE) uiFaceTap(ms, uiSt.x0, uiSt.y0, uiSt.samples, uiSt.at);
         else if (uiOnAddWifi(uiSt.x0, uiSt.y0) && uiOut.action) { uiClearCard(); uiOut.action(UI_ACT_ADDWIFI); }
       }
     }
