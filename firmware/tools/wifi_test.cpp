@@ -1,6 +1,7 @@
 // The watch's list of saved Wi-Fi networks (neddy_wifi.h). Build and run:
 //   g++ -O2 -std=c++17 -I firmware/neddy_device firmware/tools/wifi_test.cpp -o /tmp/wifi_test && /tmp/wifi_test
 #include <cstdio>
+#include <cstring>
 #include "neddy_wifi.h"
 
 static int fails = 0, passes = 0;
@@ -44,6 +45,35 @@ int main() {
 
   check(wlBackoffMs(1) == 20000 && wlBackoffMs(2) == 40000 && wlBackoffMs(4) == 160000, "back-off doubles");
   check(wlBackoffMs(5) == 300000 && wlBackoffMs(50) == 300000, "then every five minutes");
+
+  {                                                      // networks added from the app arrive as hex
+    char out[64];
+    char curly[] = "Mark\xe2\x80\x99s iPhone";         // the iPhone's curly apostrophe, as UTF-8
+    char hex[80]; wlHexEncode(curly, hex);
+    check(wlHexDecode(hex, out, 33) == (int)strlen(curly) && strcmp(out, curly) == 0, "hex keeps a curly apostrophe exactly");
+    check(wlHexDecode("4D61", out, 33) == 2 && strcmp(out, "Ma") == 0, "upper-case hex is read");
+    check(wlHexDecode("4d6", out, 33) == -1, "half a byte is refused");
+    check(wlHexDecode("4g", out, 33) == -1, "a non-hex digit is refused");
+    check(wlHexDecode("4d00", out, 33) == -1, "a 0 byte inside is refused");
+    char big[70]; for (int i = 0; i < 66; i++) big[i] = '4'; big[66] = 0;
+    check(wlHexDecode(big, out, 33) == -1, "33 bytes don't fit a Wi-Fi name");
+    check(wlHexDecode("", out, 33) == 0, "empty decodes to nothing (the caller refuses an empty name)");
+    check(wlPassOk(0) && wlPassOk(8) && wlPassOk(63) && !wlPassOk(7) && !wlPassOk(64), "a password is none or 8 to 63 characters");
+
+    WifiList r; wlClear(r);
+    wlAdd(r, "Home", "homehome1"); wlAdd(r, curly, "phonephone");
+    char rep[512]; wlReport(r, "ab12", true, "Home", rep, sizeof(rep));
+    char want[300]; snprintf(want, sizeof(want), "{\"type\":\"wifi.saved\",\"id\":\"ab12\",\"ok\":1,\"nets\":\"486f6d65,%s\",\"now\":\"486f6d65\"}", hex);
+    check(strcmp(rep, want) == 0, "the report lists names as hex and the one in use");
+    check(strstr(rep, "homehome1") == NULL && strstr(rep, "phonephone") == NULL, "the report never carries a password");
+    wlReport(r, "", false, NULL, rep, sizeof(rep));
+    check(strstr(rep, "\"ok\":0") && strstr(rep, "\"now\":\"\"}"), "a refusal with nothing in use");
+    WifiList f; wlClear(f);
+    char longName[33]; for (int i = 0; i < 32; i++) longName[i] = 'x'; longName[32] = 0;
+    for (int i = 0; i < WIFI_MAX; i++) { longName[0] = (char)('a' + i); wlAdd(f, longName, "password1"); }
+    wlReport(f, "1234567890123456", true, longName, rep, sizeof(rep));
+    check(strlen(rep) < 511 && rep[strlen(rep) - 1] == '}', "five 32-character names fit in the report");
+  }
 
   printf("%d passed, %d failed\n", passes, fails);
   return fails ? 1 : 0;

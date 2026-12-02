@@ -79,3 +79,46 @@ static uint32_t wlBackoffMs(int tries) {
   for (int i = 1; i < tries && ms < 300000; i++) ms *= 2;
   return ms > 300000 ? 300000 : ms;
 }
+
+// ---- Networks added from the Neddy app (the server passes them on over the watch's connection).
+// Names and passwords travel as hex (their UTF-8 bytes) so nothing about them is lost on the way: an iPhone's "Mark’s iPhone" has a curly
+// apostrophe, and the watch's JSON reader turns curly quotes into plain ones for the screen. Returns the length, or -1 for anything that isn't
+// whole hex pairs or doesn't fit in `cap` - 1 bytes. A 0 byte inside is refused too (it would end the name early).
+static int wlHexDecode(const char *hex, char *out, int cap) {
+  int n = (int)strlen(hex);
+  if (n % 2 || n / 2 > cap - 1) return -1;
+  for (int i = 0; i < n / 2; i++) {
+    int v = 0;
+    for (int k = 0; k < 2; k++) {
+      char c = hex[2 * i + k];
+      int d = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+      if (d < 0) return -1;
+      v = v * 16 + d;
+    }
+    if (v == 0) return -1;
+    out[i] = (char)v;
+  }
+  out[n / 2] = 0;
+  return n / 2;
+}
+static void wlHexEncode(const char *s, char *out) {   // `out` needs 2 * strlen(s) + 1
+  static const char *digits = "0123456789abcdef";
+  int i = 0;
+  for (; s[i]; i++) { out[2 * i] = digits[((unsigned char)s[i]) >> 4]; out[2 * i + 1] = digits[((unsigned char)s[i]) & 15]; }
+  out[2 * i] = 0;
+}
+// Can this be a Wi-Fi's password? None (an open network) or 8 to 63 characters (WPA2's rule; a shorter one would never join).
+static bool wlPassOk(int len) { return len == 0 || (len >= 8 && len <= 63); }
+// The watch's report to the server: {"type":"wifi.saved","id":"..","ok":1,"nets":"<hex>,<hex>","now":"<hex>"}. Names only, never passwords.
+// `id` is the request it answers ("" when the watch reports by itself on connecting); `now` is the network it is on. `out` needs 512 bytes.
+static void wlReport(const WifiList &l, const char *id, bool ok, const char *now, char *out, int cap) {
+  char hex[65];
+  int at = snprintf(out, cap, "{\"type\":\"wifi.saved\",\"id\":\"%.16s\",\"ok\":%d,\"nets\":\"", id, ok ? 1 : 0);
+  for (int i = 0; i < l.n && at < cap - 80; i++) {
+    wlHexEncode(l.net[i].ssid, hex);
+    at += snprintf(out + at, cap - at, "%s%s", i ? "," : "", hex);
+  }
+  char nowHex[65] = "";
+  if (now && strlen(now) <= 32) wlHexEncode(now, nowHex);
+  snprintf(out + at, cap - at, "\",\"now\":\"%s\"}", nowHex);
+}

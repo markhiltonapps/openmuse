@@ -494,3 +494,83 @@ test("a card the agent makes during a call is drawn on the device, and stops whe
   device.ws.close();
   await stop();
 });
+
+test("a Wi-Fi typed in the app goes to the watch as hex and comes back as its saved names", async () => {
+  const { connect, stop, deviceBridge, devices, logs } = await bridge();
+  const [device] = await devices.list("local-us");
+  assert.ok(device);
+  const hex = (text: string) => Buffer.from(text, "utf8").toString("hex");
+  // Not connected: nothing to send it to.
+  assert.deepEqual(
+    await deviceBridge.changeWifi(device.id, { add: { name: "X", password: "password1" } }),
+    {
+      status: "offline",
+    },
+  );
+  assert.equal(deviceBridge.wifiList(device.id), null);
+
+  const watch = await connect();
+  // The watch reports its names on connecting (and so shows it can take new ones).
+  watch.ws.send(
+    JSON.stringify({ type: "wifi.saved", id: "", ok: 1, nets: hex("Home"), now: hex("Home") }),
+  );
+  await until(() => deviceBridge.wifiList(device.id) !== null, "the first report");
+  assert.deepEqual(deviceBridge.wifiList(device.id), { networks: ["Home"], inUse: "Home" });
+
+  // An iPhone's curly apostrophe and an odd password arrive byte for byte.
+  const name = "Mark’s iPhone";
+  const password = 'p"a\\ss wörd';
+  const pending = deviceBridge.changeWifi(device.id, { add: { name, password } });
+  await until(() => watch.text.some((event) => event.type === "wifi.add"), "the add");
+  const sent = watch.text.find((event) => event.type === "wifi.add") as Record<string, string>;
+  assert.equal(sent.ssid, hex(name));
+  assert.equal(sent.pass, hex(password));
+  watch.ws.send(
+    JSON.stringify({
+      type: "wifi.saved",
+      id: sent.id,
+      ok: 1,
+      nets: `${hex("Home")},${hex(name)}`,
+      now: hex("Home"),
+    }),
+  );
+  assert.deepEqual(await pending, { status: "saved", networks: ["Home", name], inUse: "Home" });
+  // The log never has the name or the password.
+  assert.ok(logs.some((line) => /a Wi-Fi saved from the app, saved \(2 saved\)/.test(line)));
+  assert.ok(!logs.some((line) => line.includes("iPhone") || line.includes("wörd")));
+
+  // The watch refuses (a bad password): said so.
+  const refused = deviceBridge.changeWifi(device.id, {
+    add: { name: "Cafe", password: "password1" },
+  });
+  await until(
+    () => watch.text.filter((event) => event.type === "wifi.add").length === 2,
+    "the second add",
+  );
+  const second = watch.text.filter((event) => event.type === "wifi.add")[1] as Record<
+    string,
+    string
+  >;
+  watch.ws.send(
+    JSON.stringify({ type: "wifi.saved", id: second.id, ok: 0, nets: hex("Home"), now: "" }),
+  );
+  assert.deepEqual(await refused, { status: "refused" });
+
+  // Removing a name the watch doesn't have isn't sent; one it has is.
+  assert.deepEqual(await deviceBridge.changeWifi(device.id, { remove: "Nope" }), {
+    status: "not_found",
+  });
+  const removing = deviceBridge.changeWifi(device.id, { remove: "Home" });
+  await until(() => watch.text.some((event) => event.type === "wifi.remove"), "the remove");
+  const remove = watch.text.find((event) => event.type === "wifi.remove") as Record<string, string>;
+  assert.equal(remove.ssid, hex("Home"));
+  // The watch goes before answering: the app hears it didn't answer, at once.
+  watch.ws.close();
+  assert.deepEqual(await removing, { status: "no_answer" });
+  // The last names are still known (shown as last reported).
+  assert.ok(deviceBridge.wifiList(device.id));
+  // Removing the device forgets them.
+  await devices.remove("local-us", device.id);
+  assert.equal(deviceBridge.wifiList(device.id), null);
+  await stop();
+});

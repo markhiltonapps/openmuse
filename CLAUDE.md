@@ -908,3 +908,10 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   the table is ours, but the IDE still stops at the menu scheme's upload.maximum_size (Huge APP 3 MB). Use Partition Scheme > Custom
   (16 MB); the sketch #errors on the too-small schemes (ARDUINO_PARTITION_<name> is defined from boards.txt's build.partitions).
   On the 2.06's panel every drawn size must be even: a QR code at scale 7 made 565 odd windows (use 6 or 8).
+
+- **Adding Wi-Fi to the watch from the app (owner, 2026-12-02):** the on-watch setup can't work while the person's phone
+  is the hotspot (it needs that phone to scan a code and join the watch's own Wi-Fi), so a hotspot is typed into the app
+  while the watch is online and the server passes it on (`wifi.add`). Anything the watch must keep byte for byte (Wi-Fi
+  names, passwords) travels as hex: its JSON reader changes curly quotes for the screen. A change the device can't check
+  at once (a password for a network it isn't near) must say so plainly, and how it's fixed if wrong. Every app action on
+  the watch also needs a voice action (`forget_wifi`), except typing a password, which is never said out loud.

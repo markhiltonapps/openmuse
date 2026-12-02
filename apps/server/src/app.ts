@@ -1605,6 +1605,8 @@ export async function createApp(
       devices: list.map((device) => ({
         ...device,
         connected: deviceBridge.isConnected(device.id),
+        // Its saved Wi-Fi names (null: it hasn't said, so it may need newer software to add one from here).
+        wifi: deviceBridge.wifiList(device.id),
       })),
     });
   });
@@ -1614,6 +1616,36 @@ export async function createApp(
   app.post("/api/devices/:id/rename", async (c) => {
     const body = z.object({ name: z.string().trim().min(1).max(40) }).parse(await c.req.json());
     return c.json(await devices.rename(c.get("owner"), c.req.param("id"), body.name));
+  });
+  // A Wi-Fi saved on the watch from here (a phone's hotspot, before leaving home), or one removed. The watch must be connected;
+  // the password goes straight to it and is never kept or logged here.
+  const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");
+  app.post("/api/devices/:id/wifi", async (c) => {
+    const body = z
+      .object({
+        name: z
+          .string()
+          .refine(
+            (name) => name.trim().length > 0 && utf8Bytes(name) <= 32,
+            "A Wi-Fi name is 1 to 32 characters (accented letters and emoji count as more than one).",
+          ),
+        password: z
+          .string()
+          .refine(
+            (pass) => pass === "" || (utf8Bytes(pass) >= 8 && utf8Bytes(pass) <= 63),
+            "A Wi-Fi password is 8 to 63 characters (or none, for an open Wi-Fi).",
+          ),
+      })
+      .parse(await c.req.json());
+    const device = await devices.get(c.get("owner"), c.req.param("id"));
+    if (!device) throw new AppError("That device isn’t yours or no longer exists.", 404);
+    return c.json(await deviceBridge.changeWifi(device.id, { add: body }));
+  });
+  app.post("/api/devices/:id/wifi/remove", async (c) => {
+    const body = z.object({ name: z.string().min(1).max(64) }).parse(await c.req.json());
+    const device = await devices.get(c.get("owner"), c.req.param("id"));
+    if (!device) throw new AppError("That device isn’t yours or no longer exists.", 404);
+    return c.json(await deviceBridge.changeWifi(device.id, { remove: body.name }));
   });
   app.post("/api/devices/:id/remove", async (c) =>
     c.json(await devices.remove(c.get("owner"), c.req.param("id"))),

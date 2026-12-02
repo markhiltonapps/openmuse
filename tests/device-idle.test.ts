@@ -755,3 +755,63 @@ test("by voice, the watch starts a recording or turns its screen off; a watch th
   server.close();
   await db.close();
 });
+
+test("saved Wi-Fi can be heard and forgotten by voice, with a yes first and a warning for the last one", async () => {
+  const db = await createStore();
+  const devices = new Devices(db);
+  const started = await devices.start("Waveshare", "1.2.3.4");
+  await devices.claim("o", pairClaimSchema.parse({ code: started.code, name: "Watch" }));
+  const [tool] = deviceToolSpecs(devices, "o");
+  assert.ok(tool);
+  // Before the watch has said anything: unknown, never guessed.
+  const unknown = (await tool.execute({ do: "list" })) as { devices: { wifi: unknown }[] };
+  assert.match(String(unknown.devices[0]?.wifi), /unknown/);
+
+  let saved = ["Home", "Pixel hotspot"];
+  const forgot: string[] = [];
+  devices.onWifi({
+    list: () => ({ networks: saved, inUse: "Home" }),
+    connected: () => true,
+    forget: async (_id, name) => {
+      forgot.push(name);
+      saved = saved.filter((net) => net !== name);
+      return { status: "saved" };
+    },
+  });
+  const listed = (await tool.execute({ do: "list" })) as {
+    devices: { wifi: { saved: string[]; inUseNow: string } }[];
+  };
+  assert.deepEqual(listed.devices[0]?.wifi, { saved: ["Home", "Pixel hotspot"], inUseNow: "Home" });
+
+  // "Forget my hotspot": a part of the name finds the one, and it asks first.
+  const ask = (await tool.execute({ do: "forget_wifi", wifi_name: "hotspot" })) as {
+    needsConfirm?: boolean;
+    message?: string;
+  };
+  assert.equal(ask.needsConfirm, true);
+  assert.match(ask.message ?? "", /“Pixel hotspot”/);
+  assert.deepEqual(forgot, []);
+  const done = (await tool.execute({
+    do: "forget_wifi",
+    wifi_name: "Pixel hotspot",
+    confirm: true,
+  })) as {
+    forgotten?: boolean;
+  };
+  assert.equal(done.forgotten, true);
+  assert.deepEqual(forgot, ["Pixel hotspot"]);
+
+  // A name it doesn't have: it says which it has.
+  const which = (await tool.execute({ do: "forget_wifi", wifi_name: "Cafe" })) as {
+    error?: string;
+  };
+  assert.match(which.error ?? "", /Which one\? Watch has saved: “Home”/);
+  // The last one: the question warns it can't reach Neddy afterwards.
+  const last = (await tool.execute({ do: "forget_wifi", wifi_name: "home" })) as {
+    message?: string;
+  };
+  assert.match(last.message ?? "", /only Wi-Fi it has/);
+  // The description sends a forget to forget_wifi, never 'remove'.
+  assert.match(String(tool.description), /'remove' is never for a Wi-Fi/);
+  await db.close();
+});

@@ -174,6 +174,8 @@ static unsigned long wjNext = 0;       // when the next look may start
 static bool recAutoArmed = false;      // Wi-Fi came back with a recording waiting: it is sent once the link is up
 static bool wifiAddAsked = false;      // "Add Wi-Fi" (the menu or by voice): the watch restarted to open the Wi-Fi setup
 static void wifiAddStart();
+static void wifiSaveList();
+static void wifiAppMessage(const String &kind, const String &text);
 
 static WebSocketsClient ws;
 static bool wsUp = false;
@@ -1627,6 +1629,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
       wsFailures = 0;
       static String info = String("{\"type\":\"device.info\",\"firmware\":\"") + FIRMWARE_VERSION + "\"}";
       ws.sendTXT(info.c_str());
+      wifiAppMessage("wifi.list", "");                     // the saved networks' names, so the app can show them (and knows this watch can take new ones)
       for (int k = 1; k <= 11; k++) {
         if (pendSetting[k] == PEND_NONE || !settingKey(k)) continue;
         String m = String("{\"type\":\"device.setting\",\"key\":\"") + settingKey(k) + "\",\"value\":" + pendSetting[k] + "}";
@@ -1769,6 +1772,8 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         } else if (what == "screen_off") pendingDo = DO_SCREEN_OFF;
         else if (what == "add_wifi") pendingDo = DO_ADD_WIFI;
         pendingDoAt = millis();
+      } else if (kind == "wifi.add" || kind == "wifi.remove" || kind == "wifi.list") {
+        wifiAppMessage(kind, text);
       } else if (kind == "session.closed") {
         LOGLN("[neddy] the call ended");
         if (!held && mode != M_LISTEN) setMode(M_READY);
@@ -1872,6 +1877,36 @@ static void wifiRemember(const String &s, const String &p) {
   wlAdd(wifiList, s.c_str(), p.c_str());
   wifiSaveList();
   wifiSsid = s; wifiPass = p;
+}
+// A Wi-Fi added or removed in the Neddy app (You > Account > Your devices), passed on by the server while the watch is online. It is only saved here: the
+// watch can't try it without leaving the network it is on, so it joins it the next time it looks for Wi-Fi and finds it (a phone's hotspot
+// when away from home). The answer lists the saved names (never passwords) and the one in use, and comes on connecting too ("wifi.list").
+static void wifiAppMessage(const String &kind, const String &text) {
+  String id = jsonString(text, "id").substring(0, 16);
+  bool ok = true;
+  if (kind != "wifi.list") {
+    char ssid[33], pass[64];
+    int sl = wlHexDecode(jsonString(text, "ssid").c_str(), ssid, sizeof(ssid));
+    if (kind == "wifi.add") {
+      int pl = wlHexDecode(jsonString(text, "pass").c_str(), pass, sizeof(pass));
+      ok = sl > 0 && pl >= 0 && wlPassOk(pl);
+      if (ok) {
+        wifiFromSettings = false;                           // the network from settings.h is kept, and now saved with the new one
+        ok = wlAdd(wifiList, ssid, pass) >= 0;
+      }
+      memset(pass, 0, sizeof(pass));
+    } else {
+      int i = sl > 0 ? wlFind(wifiList, ssid) : -1;
+      ok = i >= 0;
+      if (ok) { wifiFromSettings = false; wlRemove(wifiList, i); }
+    }
+    if (ok) wifiSaveList();
+    LOGF("[wifi] %s from the app: %s (%d saved)\n", kind.c_str(), ok ? "done" : "refused", wifiList.n);
+  }
+  static char out[512];
+  String now = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : String("");
+  wlReport(wifiList, id.c_str(), ok, now.c_str(), out, sizeof(out));
+  if (wsUp) ws.sendTXT(out);
 }
 static void wifiForget() {
   wlClear(wifiList);

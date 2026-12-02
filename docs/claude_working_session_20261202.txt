@@ -1,0 +1,84 @@
+Claude working session, 2026-12-02
+====================================
+
+Why
+---
+The owner, away from home on an Android phone, couldn't get the round watch (1.75C) onto his phone's
+hotspot. The watch's Bluetooth setup page didn't find the watch (Bluetooth sometimes doesn't start on the
+1.75C, so it falls back to the temporary-Wi-Fi setup), and the temporary-Wi-Fi setup can't work while the
+phone is busy being the hotspot. He got online by giving his hotspot the home Wi-Fi's name and password,
+then asked for "a much easier way". He chose: type a network into the Neddy app while the watch is online.
+
+What changed: add a Wi-Fi to the watch from the app
+---------------------------------------------------
+- Watch (firmware/neddy_device):
+  - New messages from the server: wifi.add {id, ssid, pass}, wifi.remove {id, ssid}, wifi.list {id}.
+    Names and passwords travel as hex of their UTF-8 bytes (an iPhone's curly ’ survives; the watch's
+    JSON reader turns curly quotes into plain ones for the screen, so plain JSON strings would not).
+  - The watch answers wifi.saved {id, ok, nets: hex,hex, now: hex} (names only, never passwords), and
+    also sends it on every connect, so the server knows the list and that this software can take one.
+  - Saving keeps the network from settings.h (it becomes a saved one), unlike the QR setup which
+    replaces it. Passwords must be empty or 8-63 bytes (WPA2). A saved network is only tried the next
+    time the watch looks for Wi-Fi; it can't be tested without leaving the network it's on.
+  - Pure helpers in neddy_wifi.h (wlHexDecode, wlHexEncode, wlPassOk, wlReport); tests in
+    tools/wifi_test.cpp (31 checks).
+- Server:
+  - DeviceBridge.changeWifi / wifiList (device-socket.ts): sends the change, waits up to 8 s for the
+    watch's answer (offline / no_answer / refused / not_found / saved). Only the names are kept, in
+    memory. The log says "a Wi-Fi saved from the app, saved (2 saved)": never the name or password.
+  - Routes: POST /api/devices/:id/wifi {name, password}, POST /api/devices/:id/wifi/remove {name};
+    GET /api/devices now includes each device's `wifi` (null when it hasn't reported).
+  - Voice (manage_devices): 'list' includes wifi {saved, inUseNow} (or "unknown"); new 'forget_wifi'
+    (wifi_name, a unique part of the name is enough, asks first, warns for the only one). 'add_wifi'
+    now tells the agent the easy way is the app card (You › Account › Your devices) and never to ask
+    for a password out loud; 'remove' is never for a Wi-Fi.
+- App (apps/mobile/src/devices-ui.tsx): "Wi-Fi on the watch" under each device in Your devices:
+  saved names (In use now), Forget (with a confirm that warns when it's the only one), Add a Wi-Fi
+  (name, password, Show password, the 2.4 GHz and check-your-password note), status line kept mounted.
+  Save stays tappable when the watch has dozed off; the server's answer says to wake it.
+- Help: new topic "Add a Wi-Fi to your watch from the app" (watch-wifi-add, picture with marks 1-3);
+  "Using your watch away from home" now leads with the app; Devices picture retaken (it shows the list).
+- Website: no change (it doesn't mention the watch's Wi-Fi).
+- docs/neddy_device.zip rebuilt (26 files, no settings.h). Old zip backed up in the scratchpad.
+
+Reviews (Design division)
+-------------------------
+Round 1 (all three: changes needed). Fixed:
+- Visual: the heading looked like a field label (now the overline style); the form sat on the list
+  (own "Add a Wi-Fi" title and spacing); long names wrap cleanly.
+- Usability: a mistyped password can't be fixed while away (said plainly in the form and Help);
+  forgetting the only Wi-Fi strands the watch (warned); Save no longer greys out when the watch dozes;
+  voice can list and forget; Forget's refusal has its own words; list refreshes after any answer.
+- Copy: the agent's path (You › Account › Your devices), forget vs remove, the offline message
+  ("press either button … until this card says Connected now"), "check" not "try" the password.
+Round 2: copy signed off. Visual: the "Add a Wi-Fi" title still looked like a field label (now body
+size, the form has its own divider). Usability: the watch's own voice rules (apps/voice pipeline.py
+DEVICE_RULES) didn't hand off listing/forgetting a Wi-Fi (fixed); the only-Wi-Fi warning now says to add
+the new one first; voice 'list' gives inUseNow only while the watch is connected (else lastOn); a line
+for "the watch fell asleep while you typed"; password label says it can be empty for an open Wi-Fi.
+Round 3: visual and usability signed off. Last note applied: a refused forget by voice has its own words.
+
+Tests
+-----
+- firmware/tools/wifi_test.cpp: 31 passed. Sketch syntax check for 175 and 206: ok.
+  arduino_names_check.sh: ok.
+- tests/devices.test.ts (bridge: hex both ways, refused, not_found, connection lost, removed device),
+  tests/device-idle.test.ts (voice list and forget_wifi), tests/help.test.ts, tests/voice-brain.test.ts:
+  43 passed.
+- pnpm typecheck, the server and worker tsc: clean. pnpm test: 965 passed. Biome: clean on the changed
+  files; `pnpm lint` still reports older errors in the website files (neddy.css, neddy-site.js,
+  compare.html), which this work did not touch.
+
+Known issues / not done
+-----------------------
+- Not tried on the real watch: the owner needs to install the new build (this one also includes the
+  faces work from 2026-11-30, which was blocked by a stray line in his settings.h).
+- No "try it now" on the watch (it would have to leave its current Wi-Fi and come back).
+- A developer watch whose only network is in settings.h gets it back after a restart if it's forgotten.
+- Not done from the usability nits: naming which network a sixth replaces, moving focus after Save.
+
+Pending
+-------
+- Owner asked for Bluetooth: he chose "the watch talks via the phone" (the phone's internet, no Wi-Fi or
+  hotspot needed). That needs a Neddy Android app on the phone; plan and questions to follow.
+- Owner decisions still open from before: porting the upstream security fixes, the weekly upstream check.

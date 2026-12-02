@@ -162,6 +162,17 @@ export function describeStatus(status: DeviceStatus | undefined, now: number) {
   return `${battery}${wifi}, on for ${Math.round(status.upSeconds / 60)} minutes, connected ${status.connects} time${status.connects === 1 ? "" : "s"} since it started, battery saver ${status.saver ? "on" : "off"}; reported ${ago === 0 ? "just now" : `${ago} minute${ago === 1 ? "" : "s"} ago`}`;
 }
 
+/** A watch's saved Wi-Fi (names only) and forgetting one, from the bridge that holds its connection. */
+export interface WatchWifiHook {
+  list(deviceId: string): { networks: string[]; inUse: string | null } | null;
+  /** Whether the watch is connected now. */
+  connected(deviceId: string): boolean;
+  forget(
+    deviceId: string,
+    name: string,
+  ): Promise<{ status: "saved" | "offline" | "no_answer" | "refused" | "not_found" }>;
+}
+
 export class Devices {
   /** Calls to start a pairing per address, and wrong codes per person, in the last while. */
   private readonly starts = new Map<string, number[]>();
@@ -171,6 +182,7 @@ export class Devices {
   private readonly removedHooks: ((deviceId: string) => void)[] = [];
   private readonly settingsHooks: ((deviceId: string) => void)[] = [];
   private actionHook?: (deviceId: string, action: WatchAction) => boolean;
+  private wifiHook?: WatchWifiHook;
   constructor(
     private readonly db: Store,
     private readonly now: () => number = Date.now,
@@ -343,6 +355,21 @@ export class Devices {
   onAction(hook: (deviceId: string, action: WatchAction) => boolean) {
     this.actionHook = hook;
   }
+  /** Set by whatever holds the devices' connections: a watch's saved Wi-Fi names, and forgetting one. */
+  onWifi(hook: WatchWifiHook) {
+    this.wifiHook = hook;
+  }
+  /** The Wi-Fi names a watch last reported, or null when it hasn't (older software, or not since the server started). */
+  wifiOf(deviceId: string) {
+    return this.wifiHook?.list(deviceId) ?? null;
+  }
+  /** Whether the watch is connected right now (false when nothing holds the connections). */
+  isOnline(deviceId: string) {
+    return this.wifiHook?.connected(deviceId) ?? false;
+  }
+  forgetWifi(deviceId: string, name: string) {
+    return this.wifiHook?.forget(deviceId, name) ?? Promise.resolve({ status: "offline" as const });
+  }
   /** Asks a connected watch to do something now (start a recording, turn its screen off). False when it isn't connected. */
   act(deviceId: string, action: WatchAction) {
     return this.actionHook?.(deviceId, action) ?? false;
@@ -493,7 +520,7 @@ export function deviceToolSpecs(
     {
       name: "manage_devices",
       description:
-        "The person's Neddy watch or watches (also called a device, wearable or gadget: a small watch-style board with a screen they hold a button on to talk). When they say “my watch”, “the watch screen”, “the idle screen” or “turn the screen down”, this is the tool, and with one watch you need no name. Actions (do): 'pair' adds one, using the six-digit code on the device's screen (say “code”, not “PIN”) and an optional name; 'list' shows them, their idle-screen settings and the watch's last report of itself (battery percentage and whether it is charging, Wi-Fi strength, how long it has been on): use it for “how’s my watch’s battery?” and never guess; 'rename' needs name (which one) and new_name; 'settings' changes the idle screen (its home screen: the clock, weather, next meeting and battery level it shows after a quiet spell, 10 seconds by default, and again after every answer): idle_after_seconds (0 turns the idle screen off), brightness (how bright the screen is while on, 10 to 100 percent; “turn the screen down” or “it’s too bright” means a lower number, “brighter” a higher one), dim (dim the screen after a quiet spell), dim_after_seconds (how many seconds of quiet before it dims, for “dim it after 5 seconds”; 0 goes back to the usual minute after the idle screen comes on; it only dims once the idle screen is on, so idle_after_seconds must be on too and a small number like 5 is best), battery_saver (the Wi-Fi radio sleeps between messages and the processor runs slower, to make the battery last longer; Neddy’s first word can come a moment later; “my battery drains fast” means turn it on), sleep_when_idle (with the battery saver on, after the screen has been dark for a minute the watch turns its Wi-Fi off and sleeps, so it lasts all day; after a press it takes 2 to 4 seconds to reconnect, and Neddy can’t reach it while it sleeps; on by default; turn it off if they want it always ready), volume (how loud the speaker is, 0 to 100; “it’s too loud” or “turn it down” means a lower number, and there is no louder-than-100), show_weather, show_meeting, show_battery, animation (how smoothly Neddy moves: saver, normal or smooth), face (the watch face: info, analog, neon or neddy (Neddy on a dial, with his arms as the clock's hands); on the watch itself: tap the clock icon in the menu, swipe to a face and tap it; the big button goes back without changing it), screen_off_after_seconds (the screen goes dark by itself after this much quiet; 0 never; a touch, a press or a raised wrist wakes it), color (the watch's accent colour: amber, blue, green or pink), double_press (what two quick presses of the watch's big button (PWR on the 2.06) do: record (start a recording in the mode used last), talk (hands-free talk) or none), raise_to_wake (raising their wrist brightens the screen once it has dimmed, like a normal watch; it needs dim on, it is off until they ask for it, and it uses a little battery), auto_rotate (the round watch flips its picture to stay right side up when it's held upside down; held sideways it stays as it is; on by default; “keep the screen still”, “stop it turning” or “it keeps flipping” means turn it off), for the device named in name; 'record' starts a recording on the watch itself now (mode: note for a voice note written down word for word, idea for a brain dump sorted into a list, meeting for a meeting written up with its summary, dream for a dream kept with a title; “record this meeting on my watch”, “start a voice note”), once its answer has finished playing; Wi-Fi is off while it records, so Neddy can't hear or talk until they stop it with a hold on the red stop button on the watch's screen or a press of its big button (PWR on the 2.06), and it is sent when they stop; 'screen_off' turns the watch's screen dark now (once its answer has finished; a touch or a press wakes it); 'add_wifi' opens the watch's Wi-Fi setup so they can save another Wi-Fi, such as their phone's hotspot for when they're away from home (the watch keeps up to five and joins whichever it finds; it restarts and shows a code to scan with their phone; for “add my hotspot to my watch”, “set up Wi-Fi on my watch”, “my watch needs a new Wi-Fi”); all three need the watch switched on and connected; 'remove' needs name and turns one off for good: first say which device you mean and ask them to confirm, then call again with confirm true. Nothing is drawn on their screen by this.",
+        "The person's Neddy watch or watches (also called a device, wearable or gadget: a small watch-style board with a screen they hold a button on to talk). When they say “my watch”, “the watch screen”, “the idle screen” or “turn the screen down”, this is the tool, and with one watch you need no name. Actions (do): 'pair' adds one, using the six-digit code on the device's screen (say “code”, not “PIN”) and an optional name; 'list' shows them, their idle-screen settings and the watch's last report of itself (battery percentage and whether it is charging, Wi-Fi strength, how long it has been on): use it for “how’s my watch’s battery?” and never guess; 'rename' needs name (which one) and new_name; 'settings' changes the idle screen (its home screen: the clock, weather, next meeting and battery level it shows after a quiet spell, 10 seconds by default, and again after every answer): idle_after_seconds (0 turns the idle screen off), brightness (how bright the screen is while on, 10 to 100 percent; “turn the screen down” or “it’s too bright” means a lower number, “brighter” a higher one), dim (dim the screen after a quiet spell), dim_after_seconds (how many seconds of quiet before it dims, for “dim it after 5 seconds”; 0 goes back to the usual minute after the idle screen comes on; it only dims once the idle screen is on, so idle_after_seconds must be on too and a small number like 5 is best), battery_saver (the Wi-Fi radio sleeps between messages and the processor runs slower, to make the battery last longer; Neddy’s first word can come a moment later; “my battery drains fast” means turn it on), sleep_when_idle (with the battery saver on, after the screen has been dark for a minute the watch turns its Wi-Fi off and sleeps, so it lasts all day; after a press it takes 2 to 4 seconds to reconnect, and Neddy can’t reach it while it sleeps; on by default; turn it off if they want it always ready), volume (how loud the speaker is, 0 to 100; “it’s too loud” or “turn it down” means a lower number, and there is no louder-than-100), show_weather, show_meeting, show_battery, animation (how smoothly Neddy moves: saver, normal or smooth), face (the watch face: info, analog, neon or neddy (Neddy on a dial, with his arms as the clock's hands); on the watch itself: tap the clock icon in the menu, swipe to a face and tap it; the big button goes back without changing it), screen_off_after_seconds (the screen goes dark by itself after this much quiet; 0 never; a touch, a press or a raised wrist wakes it), color (the watch's accent colour: amber, blue, green or pink), double_press (what two quick presses of the watch's big button (PWR on the 2.06) do: record (start a recording in the mode used last), talk (hands-free talk) or none), raise_to_wake (raising their wrist brightens the screen once it has dimmed, like a normal watch; it needs dim on, it is off until they ask for it, and it uses a little battery), auto_rotate (the round watch flips its picture to stay right side up when it's held upside down; held sideways it stays as it is; on by default; “keep the screen still”, “stop it turning” or “it keeps flipping” means turn it off), for the device named in name; 'record' starts a recording on the watch itself now (mode: note for a voice note written down word for word, idea for a brain dump sorted into a list, meeting for a meeting written up with its summary, dream for a dream kept with a title; “record this meeting on my watch”, “start a voice note”), once its answer has finished playing; Wi-Fi is off while it records, so Neddy can't hear or talk until they stop it with a hold on the red stop button on the watch's screen or a press of its big button (PWR on the 2.06), and it is sent when they stop; 'screen_off' turns the watch's screen dark now (once its answer has finished; a touch or a press wakes it); 'add_wifi' is about saving another Wi-Fi on the watch, such as their phone's hotspot for when they're away from home (the watch keeps up to five and joins whichever it finds; for “add my hotspot to my watch”, “set up Wi-Fi on my watch”, “my watch needs a new Wi-Fi”): the easy way is in the Neddy app, under You › Account › Your devices, on the watch's card: Add a Wi-Fi, where they type its name and password while the watch is connected (at home, before they leave); tell them that, and never ask them to say a password out loud. To forget a saved Wi-Fi, use forget_wifi (or they tap Forget next to it in the same place); 'remove' is never for a Wi-Fi, it removes the whole watch. Only call add_wifi when they want the watch's own setup instead (it restarts and shows a code to scan with their phone, which is hard while the phone is the hotspot); record, screen_off and add_wifi all need the watch switched on and connected; 'forget_wifi' takes a saved Wi-Fi off the watch (wifi_name, exactly as 'list' shows it under wifi.saved; “forget my hotspot on my watch”): first ask them to confirm, then call again with confirm true; 'list' also says which Wi-Fi the watch has saved and the one it's on, for “which Wi-Fi does my watch know?”; 'remove' needs name and turns one off for good: first say which device you mean and ask them to confirm, then call again with confirm true. Nothing is drawn on their screen by this.",
       parameters: z.object({
         do: z.enum([
           "pair",
@@ -504,6 +531,7 @@ export function deviceToolSpecs(
           "record",
           "screen_off",
           "add_wifi",
+          "forget_wifi",
         ]),
         mode: z
           .enum(WATCH_RECORD_MODES)
@@ -514,7 +542,15 @@ export function deviceToolSpecs(
         code: z.string().max(20).optional().describe("The six digits on the device's screen"),
         name: z.string().max(40).optional().describe("The device's name, or how they described it"),
         new_name: z.string().max(40).optional(),
-        confirm: z.boolean().optional().describe("True only after they said yes to removing it"),
+        confirm: z
+          .boolean()
+          .optional()
+          .describe("True only after they said yes to removing it, or to forgetting the Wi-Fi"),
+        wifi_name: z
+          .string()
+          .max(64)
+          .optional()
+          .describe("forget_wifi: the saved Wi-Fi's name, exactly as 'list' gives it"),
         idle_after_seconds: z
           .number()
           .int()
@@ -614,7 +650,8 @@ export function deviceToolSpecs(
           | "settings"
           | "record"
           | "screen_off"
-          | "add_wifi";
+          | "add_wifi"
+          | "forget_wifi";
         mode?: (typeof WATCH_RECORD_MODES)[number];
         idle_after_seconds?: number;
         dim?: boolean;
@@ -637,6 +674,7 @@ export function deviceToolSpecs(
         name?: string;
         new_name?: string;
         confirm?: boolean;
+        wifi_name?: string;
       }) => {
         const list = await devices.list(owner);
         try {
@@ -648,6 +686,14 @@ export function deviceToolSpecs(
                 lastSeenAt: device.lastSeenAt ?? null,
                 idleScreen: describeSettings(settingsOf(device)),
                 report: devices.statusText(device.id),
+                wifi: (() => {
+                  const wifi = devices.wifiOf(device.id);
+                  if (!wifi)
+                    return "unknown (the watch hasn't said since it last connected, or its software is older)";
+                  return devices.isOnline(device.id)
+                    ? { saved: wifi.networks, inUseNow: wifi.inUse }
+                    : { saved: wifi.networks, lastOn: wifi.inUse, connectedNow: false };
+                })(),
               })),
               message: list.length
                 ? `They have ${list.length} device${list.length === 1 ? "" : "s"}.`
@@ -745,6 +791,47 @@ export function deviceToolSpecs(
               : {
                   asked: true,
                   message: `${device.name}'s screen goes dark in a moment. A touch or a press wakes it.`,
+                };
+          }
+          if (input.do === "forget_wifi") {
+            const wifi = devices.wifiOf(device.id);
+            if (!wifi)
+              return {
+                error: `${device.name} hasn't said which Wi-Fi it has saved (it isn't connected, or its software is older). They can tap Forget in the app under You › Account › Your devices once it's connected.`,
+              };
+            const wanted = (input.wifi_name ?? "").trim().toLowerCase();
+            const match =
+              wifi.networks.find((net) => net.toLowerCase() === wanted) ??
+              (wanted
+                ? wifi.networks.filter((net) => net.toLowerCase().includes(wanted))
+                : []
+              ).find((_, _i, all) => all.length === 1);
+            if (!match)
+              return {
+                error: wifi.networks.length
+                  ? `Which one? ${device.name} has saved: ${wifi.networks.map((net) => `“${net}”`).join(", ")}.`
+                  : `${device.name} has no Wi-Fi saved.`,
+              };
+            if (input.confirm !== true)
+              return {
+                needsConfirm: true,
+                message:
+                  wifi.networks.length === 1
+                    ? `Ask them: forget “${match}” on ${device.name}? Warn them it's the only Wi-Fi it has: they should add the new one in the app first (You › Account › Your devices), or once the watch leaves this one it can't reach Neddy until they add one on the watch itself. Only if they say yes, call again with confirm true and the same wifi_name.`
+                    : `Ask them: forget “${match}” on ${device.name}? It won't join it any more. Only if they say yes, call again with confirm true and the same wifi_name.`,
+              };
+            const answer = await devices.forgetWifi(device.id, match);
+            return answer.status === "saved"
+              ? { forgotten: true, message: `${device.name} forgot “${match}”.` }
+              : {
+                  error:
+                    answer.status === "offline"
+                      ? `${device.name} isn't connected right now, so it can't forget it. Tell them to press either button on it to wake it, then ask again.`
+                      : answer.status === "no_answer"
+                        ? `${device.name} didn't answer, so it may not have forgotten it. Suggest asking again in a moment.`
+                        : answer.status === "refused"
+                          ? `${device.name} didn't forget it. Suggest asking again, or forgetting it in the app (You › Account › Your devices).`
+                          : `${device.name} doesn't have “${match}” saved any more.`,
                 };
           }
           if (input.do === "rename") {

@@ -27,6 +27,29 @@ export interface DeviceVoice {
   end(owner: string, id: string, reason?: string): Promise<void>;
 }
 
+/** The Wi-Fi networks a watch has saved, by name only (its own report; passwords never leave it). */
+export interface WatchWifi {
+  networks: string[];
+  /** The one it is on now, when it said. */
+  inUse: string | null;
+}
+/** What adding or removing a Wi-Fi from the app came to. */
+export type WifiChange =
+  | ({ status: "saved" } & WatchWifi)
+  | { status: "offline" | "no_answer" | "refused" | "not_found" };
+
+/** How long the app waits for the watch to say it saved a Wi-Fi. */
+const WIFI_ANSWER_MS = 8000;
+
+/** A name or password as the watch reads it: its UTF-8 bytes as hex, so nothing about it changes on the way (an iPhone's ’). */
+function toHex(text: string) {
+  return Buffer.from(text, "utf8").toString("hex");
+}
+function fromHex(hex: unknown): string | null {
+  if (typeof hex !== "string" || hex.length % 2 || !/^[0-9a-f]*$/i.test(hex)) return null;
+  return Buffer.from(hex, "hex").toString("utf8");
+}
+
 /** Where a device connects: one websocket, kept open, with its own token in a header. */
 export const DEVICE_AUDIO_PATH = "/api/device/audio";
 /** Control messages a device may send; anything else is ignored. */
@@ -37,6 +60,7 @@ const FROM_DEVICE = new Set([
   "ping",
   "device.info",
   "device.setting",
+  "wifi.saved",
   "device.status",
 ]);
 const ANIMATION_LEVELS = ["saver", "normal", "smooth"] as const;
@@ -77,6 +101,8 @@ interface Connection {
   missed: number;
   /** When the idle screen's facts (time, weather, next meeting) were last sent. */
   idleAt: number;
+  /** Wi-Fi changes sent from the app, waiting for the watch's answer, by request id. */
+  wifiAsks: Map<string, (answer: WifiChange) => void>;
 }
 
 function frameBytes(data: RawData): Uint8Array {
@@ -96,6 +122,9 @@ function frameBytes(data: RawData): Uint8Array {
 export class DeviceBridge {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CHUNK_BYTES });
   private readonly connections = new Map<string, Connection>();
+  /** Each watch's last report of its saved Wi-Fi names (memory only; a watch reports again each time it connects). */
+  private readonly wifiLists = new Map<string, WatchWifi>();
+  private wifiAskCount = 0;
   private readonly timer: ReturnType<typeof setInterval>;
 
   constructor(
@@ -122,7 +151,13 @@ export class DeviceBridge {
       );
       return true;
     });
+    devices.onWifi({
+      list: (deviceId) => this.wifiList(deviceId),
+      connected: (deviceId) => this.isConnected(deviceId),
+      forget: (deviceId, name) => this.changeWifi(deviceId, { remove: name }),
+    });
     devices.onRemoved((deviceId) => {
+      this.wifiLists.delete(deviceId);
       const connection = this.connections.get(deviceId);
       if (connection) this.drop(connection, 4403, "removed");
     });
@@ -185,6 +220,7 @@ export class DeviceBridge {
       alive: true,
       missed: 0,
       idleAt: 0,
+      wifiAsks: new Map(),
     };
     this.connections.set(device.id, connection);
     this.sendText(connection, {
@@ -289,6 +325,24 @@ export class DeviceBridge {
       this.log(
         `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, Wi-Fi ${status.wifiDbm ?? "?"} dBm, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}`,
       );
+      return;
+    }
+    if (type === "wifi.saved") {
+      // The watch's saved Wi-Fi names: on connecting, and as the answer to a change made in the app.
+      const raw = event as { id?: unknown; ok?: unknown; nets?: unknown; now?: unknown };
+      const networks = (typeof raw.nets === "string" && raw.nets ? raw.nets.split(",") : [])
+        .map(fromHex)
+        .filter((name): name is string => Boolean(name))
+        .slice(0, 5);
+      const inUse = fromHex(raw.now) || null;
+      const list = { networks, inUse };
+      this.wifiLists.set(connection.device.id, list);
+      const id = typeof raw.id === "string" ? raw.id : "";
+      const answer = id ? connection.wifiAsks.get(id) : undefined;
+      if (answer) {
+        connection.wifiAsks.delete(id);
+        answer(raw.ok === 1 ? { status: "saved", ...list } : { status: "refused" });
+      }
       return;
     }
     if (type === "device.setting") {
@@ -459,6 +513,9 @@ export class DeviceBridge {
   private gone(connection: Connection) {
     if (this.connections.get(connection.device.id) === connection)
       this.connections.delete(connection.device.id);
+    // A change sent just before the connection went may or may not have been saved: the app says the watch didn't answer.
+    for (const answer of connection.wifiAsks.values()) answer({ status: "no_answer" });
+    connection.wifiAsks.clear();
     const call = connection.call;
     connection.call = undefined;
     call?.unwatch?.();
@@ -490,6 +547,51 @@ export class DeviceBridge {
     this.gone(connection);
     // A stuck socket is cut rather than waited for.
     setTimeout(() => connection.ws.terminate(), 2000).unref?.();
+  }
+
+  /** The Wi-Fi names a watch last reported, or null when it never has (older watch software, or not connected since the server started). */
+  wifiList(deviceId: string): WatchWifi | null {
+    return this.wifiLists.get(deviceId) ?? null;
+  }
+
+  /**
+   * Saves a Wi-Fi on a connected watch, or removes one, from the app. The watch only saves it (it can't try it without leaving the
+   * network it's on) and answers with its saved names. Nothing is kept here but those names; the password goes straight through.
+   */
+  changeWifi(
+    deviceId: string,
+    change: { add: { name: string; password: string } } | { remove: string },
+  ): Promise<WifiChange> {
+    const connection = this.connections.get(deviceId);
+    if (connection?.ws.readyState !== 1) return Promise.resolve({ status: "offline" });
+    if ("remove" in change && !this.wifiLists.get(deviceId)?.networks.includes(change.remove))
+      return Promise.resolve({ status: "not_found" });
+    const id = `w${++this.wifiAskCount}`;
+    return new Promise<WifiChange>((resolve) => {
+      const timer = setTimeout(() => {
+        connection.wifiAsks.delete(id);
+        resolve({ status: "no_answer" });
+      }, WIFI_ANSWER_MS);
+      timer.unref?.();
+      connection.wifiAsks.set(id, (answer) => {
+        clearTimeout(timer);
+        this.log(
+          `Device ${connection.device.name}: a Wi-Fi ${"add" in change ? "saved" : "removed"} from the app, ${answer.status}${answer.status === "saved" ? ` (${answer.networks.length} saved)` : ""}`,
+        );
+        resolve(answer);
+      });
+      this.sendText(
+        connection,
+        "add" in change
+          ? {
+              type: "wifi.add",
+              id,
+              ssid: toHex(change.add.name),
+              pass: toHex(change.add.password),
+            }
+          : { type: "wifi.remove", id, ssid: toHex(change.remove) },
+      );
+    });
   }
 
   /** Whether a device is connected now (for the app's list). */

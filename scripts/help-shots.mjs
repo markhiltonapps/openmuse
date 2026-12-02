@@ -1596,6 +1596,7 @@ const SHOTS = [
                 createdAt: new Date(Date.now() - 86_400_000).toISOString(),
                 lastSeenAt: new Date().toISOString(),
                 connected: true,
+                wifi: { networks: ["Home"], inUse: "Home" },
               },
             ],
           },
@@ -1611,6 +1612,43 @@ const SHOTS = [
       1: { find: (p) => p.getByLabel("Code on the device"), side: "inside-right" },
       2: { find: (p) => button(p, "Pair device"), side: "left" },
       3: { find: (p) => button(p, "Remove Desk"), side: "top-right" },
+    },
+  },
+  {
+    id: "watch-wifi-add",
+    height: 1500,
+    go: async (p) => {
+      await p.route(/\/api\/devices$/, (route) =>
+        route.fulfill({
+          json: {
+            talkReady: true,
+            visible: true,
+            devices: [
+              {
+                id: "d1",
+                name: "Watch",
+                model: "Waveshare watch board",
+                createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+                lastSeenAt: new Date().toISOString(),
+                connected: true,
+                wifi: { networks: ["Home"], inUse: "Home" },
+              },
+            ],
+          },
+        }),
+      );
+      await appsTab(p, /Account/);
+      await button(p, "Add a Wi-Fi to Watch").click();
+      await p.waitForTimeout(300);
+      await reveal(p.getByText("Wi-Fi on the watch", { exact: true }), 330);
+      await p.getByLabel("Wi-Fi name").pressSequentially("Pixel hotspot");
+      await p.getByLabel(/^Password/).pressSequentially("orange-kite-42");
+      await p.waitForTimeout(300);
+    },
+    marks: {
+      1: { find: (p) => p.getByLabel("Wi-Fi name"), side: "inside-right" },
+      2: { find: (p) => p.getByLabel(/^Password/), side: "inside-right" },
+      3: { find: (p) => button(p, "Save to the watch"), side: "top-right" },
     },
   },
   {

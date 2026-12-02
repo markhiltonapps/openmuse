@@ -396,6 +396,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "watch-screens",
       "watch-buttons",
       "watch-wifi",
+      "watch-wifi-add",
       "live-call",
       "call-voice",
       "location",
@@ -464,6 +465,33 @@ export const HELP_TOPICS: HelpTopic[] = [
     related: ["devices", "watch-buttons", "watch-wifi", "brain-dump", "record-meeting"],
   },
   {
+    id: "watch-wifi-add",
+    group: "talk",
+    title: "Add a Wi-Fi to your watch from the app",
+    summary:
+      "Save your phone’s hotspot (or any Wi-Fi) on the watch by typing it in the app, before you leave home. The watch joins it by itself when it’s nearby. No codes to scan.",
+    shot: "watch-wifi-add",
+    place: "account",
+    steps: [
+      "While the watch is connected (at home, say), go to **You › Account › Your devices**. Under your watch, **Wi-Fi on the watch** lists the Wi-Fi it has saved, with **In use now** under the one it’s on. Tap **Add a Wi-Fi**.",
+      "Type the Wi-Fi’s name exactly as your phone or router shows it, capitals and spaces included (the **1**), and its password (the **2**). For your phone’s hotspot, the name and password are in the phone’s hotspot settings.",
+      "Tap **Save to the watch** (the **3**). The watch saves it at once, and the list shows it.",
+      "When you’re away, turn the hotspot on. The watch joins it by itself within about 5 minutes, or hold the **small button** (**BOOT** on the 2.06) to make it look straight away.",
+    ],
+    body: [
+      "The watch only uses 2.4 GHz Wi-Fi. On Android, set the hotspot’s band to **2.4 GHz**. On an iPhone, turn on **Maximize Compatibility** under **Settings › Personal Hotspot**.",
+      "To take one off the watch, tap **Forget** next to it and confirm, or say “forget my hotspot on my watch”. Forgetting the only Wi-Fi the watch has leaves it unable to reach {agent} until you add one on the watch itself, and the card warns you first. Say “which Wi-Fi does my watch know?” to hear the list.",
+      "Honest limits: the watch has to be connected to save or forget one, so do it before you leave. It can’t check the password until it finds that Wi-Fi, so check it before you leave: a mistyped one only shows when the watch doesn’t join, and it can only be fixed here once the watch is back on another Wi-Fi (save it again with the right password; the same name replaces the old one). The watch keeps five; saving a sixth replaces the one it used longest ago. The password goes straight to the watch and isn’t kept anywhere else. A watch needs its latest software for this; until it has it, the card says so, and you add a Wi-Fi on the watch itself (see **Using your watch away from home**).",
+    ],
+    say: [
+      { text: "How do I add my hotspot to my watch?", send: true },
+      { text: "Which Wi-Fi does my watch know?", send: true },
+      "Forget my hotspot on my watch.",
+    ],
+    keywords: ["wi-fi", "wifi", "hotspot", "add wi-fi", "network", "password", "watch", "travel"],
+    related: ["watch-wifi", "devices"],
+  },
+  {
     id: "watch-wifi",
     group: "talk",
     title: "Using your watch away from home",
@@ -471,7 +499,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       "The watch remembers up to five Wi-Fi networks, such as home and your phone’s hotspot, and joins whichever one it can find. With no Wi-Fi, the menu, the clock and Record still work, and recordings go to {agent} once the watch is back on Wi-Fi.",
     shot: "watch-wifi",
     steps: [
-      "Before you leave, add your phone’s hotspot. Turn the hotspot on first. On an iPhone that’s **Settings › Personal Hotspot**, with **Maximize Compatibility** on if you see it. On Android, set the hotspot to **2.4 GHz**. Then on the watch press the **big button** (**PWR** on the 2.06), tap the **i** (Info) and swipe up twice to **Wi-Fi** (the **1**). It shows the Wi-Fi it’s on and how many are saved. Tap **Add Wi-Fi**, or say “add a Wi-Fi to my watch”.",
+      "Before you leave, add your phone’s hotspot. The easiest way is in the app: type its name and password under **You › Account › Your devices** (see **Add a Wi-Fi to your watch from the app**).",
+      "To add one on the watch itself instead, turn the hotspot on first. On an iPhone that’s **Settings › Personal Hotspot**, with **Maximize Compatibility** on if you see it. On Android, set the hotspot to **2.4 GHz**. Then on the watch press the **big button** (**PWR** on the 2.06), tap the **i** (Info) and swipe up twice to **Wi-Fi** (the **1**). It shows the Wi-Fi it’s on and how many are saved. Tap **Add Wi-Fi**.",
       "The watch restarts and shows a code. On Android, scan it. On an iPhone, tap the watch’s screen first for the code in the picture (the **2**), then scan it. Pick the Wi-Fi and type its password. If the watch can’t see that Wi-Fi just then (an iPhone may switch its hotspot off while it’s connected to the watch), it saves it anyway and tries it when it can (the password can only be checked then, so type it carefully). To leave without adding one, press the big button.",
       "From then on the watch joins whichever saved Wi-Fi it can see, so home, the hotspot and the office all work without setting anything up again. Adding a sixth replaces the one used longest ago.",
       "With no Wi-Fi in range the screen says **No Wi-Fi** under {agent} (the **3**). The menu, the clock face and **Record** still work, and talking waits for Wi-Fi. The watch looks again after 20 seconds, then less and less often, up to every 5 minutes. Hold the **small button** (**BOOT** on the 2.06) to make it look straight away. An iPhone’s hotspot may only show up while **Settings › Personal Hotspot** is open: open it, then hold the small button.",
@@ -480,10 +509,10 @@ export const HELP_TOPICS: HelpTopic[] = [
     body: [
       "A watch set up before this keeps its home Wi-Fi as the first saved one.",
       "If a Wi-Fi joins but {agent} can’t be reached through it (a café’s sign-in page, or a hotspot with its mobile data off), the watch tries another saved Wi-Fi nearby after about 45 seconds.",
-      "Honest limits: talking to {agent} always needs Wi-Fi. Hotel, airport and café Wi-Fi that make you sign in on a web page won’t work, and neither do networks that are 5 GHz only. There’s no way yet to forget one saved Wi-Fi: adding a sixth replaces the one used longest ago. One recording waits on the watch at a time, so a new one can’t start until the last one has been sent (it can be long: the watch holds well over an hour). The watch keeps the time through a restart, but not if its battery runs flat. Until it next has Wi-Fi the clock face then stays off, and a recording made meanwhile shows the time it reached {agent}, not when you made it. Each new Wi-Fi needs your phone to set it up. Adding an iPhone’s own hotspot hasn’t been tried on a real iPhone yet.",
+      "Honest limits: talking to {agent} always needs Wi-Fi. Hotel, airport and café Wi-Fi that make you sign in on a web page won’t work, and neither do networks that are 5 GHz only. To forget a saved Wi-Fi, tap **Forget** next to it in the app (**You › Account › Your devices**). One recording waits on the watch at a time, so a new one can’t start until the last one has been sent (it can be long: the watch holds well over an hour). The watch keeps the time through a restart, but not if its battery runs flat. Until it next has Wi-Fi the clock face then stays off, and a recording made meanwhile shows the time it reached {agent}, not when you made it. Adding one on the watch itself needs a phone to scan its code, which is hard while that phone is the hotspot: add the hotspot in the app before you leave. Adding an iPhone’s own hotspot hasn’t been tried on a real iPhone yet.",
     ],
     say: [
-      "Add a Wi-Fi to my watch.",
+      "Open my watch’s Wi-Fi setup.",
       { text: "How do I use my watch away from home?", send: true },
     ],
     keywords: [
@@ -500,7 +529,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "networks",
       "watch",
     ],
-    related: ["watch-screens", "devices", "watch-buttons"],
+    related: ["watch-wifi-add", "watch-screens", "devices", "watch-buttons"],
   },
   {
     id: "watch-buttons",
