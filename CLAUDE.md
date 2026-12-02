@@ -909,6 +909,13 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   (16 MB); the sketch #errors on the too-small schemes (ARDUINO_PARTITION_<name> is defined from boards.txt's build.partitions).
   On the 2.06's panel every drawn size must be even: a QR code at scale 7 made 565 odd windows (use 6 or 8).
 
+- **The esp32 core builds the S3's Bluetooth with NimBLE (2026-12-02):** core 3.3.x sets CONFIG_NIMBLE_ENABLED for the ESP32-S3, so
+  the BLE library's Bluedroid-only names (esp_ble_gatts_cb_param_t, esp_ble_auth_cmpl_t, esp_ble_*bond*) don't exist, and
+  `setAccessPermissions` and `BLE2902` silently do nothing (security goes in the characteristic's properties: READ_ENC/AUTHEN,
+  WRITE_ENC/AUTHEN; subscriptions come from `onSubscribe`). Check the core's own sdkconfig before writing against a header's
+  #if branches. Real builds work here now: the core, S3 libs and compiler download from GitHub releases; arduino-cli with the
+  owner's FQBN (esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=32M,PartitionScheme=custom,PSRAM=opi) and -DNEDDY_BOARD=175. Compile
+  for real before handing over firmware; stubs only prove the names I already believed in.
 - **Adding Wi-Fi to the watch from the app (owner, 2026-12-02):** the on-watch setup can't work while the person's phone
   is the hotspot (it needs that phone to scan a code and join the watch's own Wi-Fi), so a hotspot is typed into the app
   while the watch is online and the server passes it on (`wifi.add`). Anything the watch must keep byte for byte (Wi-Fi

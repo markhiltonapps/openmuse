@@ -29,7 +29,11 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLESecurity.h>
+#if defined(CONFIG_NIMBLE_ENABLED)
+#include <host/ble_hs.h>                 // NimBLE (the esp32 core's default Bluetooth for the S3 in 3.3.x): bonds live in its own store
+#else
 #include <BLE2902.h>
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/message_buffer.h"
@@ -2692,11 +2696,20 @@ static volatile int phoneRoom = 20;              // bytes one packet may carry (
 static volatile bool phoneAuthDone = false, phoneAuthOk = false;
 static volatile uint32_t phonePasskey = 0;
 static volatile bool phonePasskeyNew = false;
-static uint8_t phonePeer[6];                     // the address of the phone that just authenticated
+// The phone that just authenticated. NimBLE names a peer by type + 6 bytes (a ble_addr_t), Bluedroid by 6 bytes.
+#if defined(CONFIG_NIMBLE_ENABLED)
+#define PHONE_PEER_LEN 7
+#else
+#define PHONE_PEER_LEN 6
+#endif
+static uint8_t phonePeer[PHONE_PEER_LEN];
+static volatile bool phoneSubscribed = false;    // the app has turned notifications on (NimBLE reports it; Bluedroid reads the 0x2902 descriptor)
 static bool phonePairing = false;                // LINK A PHONE is open: a new phone may pair
 static bool phoneSentToken = false;
 static BLECharacteristic *phoneTx = nullptr;
+#if !defined(CONFIG_NIMBLE_ENABLED)
 static BLE2902 *phoneCccd = nullptr;
+#endif
 static MessageBufferHandle_t phoneInbox = nullptr;
 static LinkSplitter phoneSplit = { 0 };
 static LinkJoiner phoneJoin;
@@ -2722,10 +2735,26 @@ static unsigned long phoneGraceNow() {
 }
 
 class NeddyPhoneServerCb : public BLEServerCallbacks {
+#if defined(CONFIG_NIMBLE_ENABLED)
+  void onConnect(BLEServer *, ble_gap_conn_desc *d) override { phoneConnId = d->conn_handle; phoneConnected = true; }
+  void onDisconnect(BLEServer *, ble_gap_conn_desc *d) override {
+    if (d->conn_handle == phoneConnId) { phoneConnected = false; phoneAuthOk = false; phoneSubscribed = false; }
+    BLEDevice::startAdvertising();
+  }
+  void onMtuChanged(BLEServer *, ble_gap_conn_desc *, uint16_t mtu) override { int r = (int)mtu - 3; phoneRoom = r < 20 ? 20 : r > 512 ? 512 : r; }
+#else
   void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { phoneConnId = param->connect.conn_id; phoneConnected = true; }
   void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { if (param->disconnect.conn_id == phoneConnId) { phoneConnected = false; phoneAuthOk = false; } BLEDevice::startAdvertising(); }
   void onMtuChanged(BLEServer *, esp_ble_gatts_cb_param_t *param) override { int r = (int)param->mtu.mtu - 3; phoneRoom = r < 20 ? 20 : r > 512 ? 512 : r; }
+#endif
 };
+#if defined(CONFIG_NIMBLE_ENABLED)
+class NeddyPhoneTxCb : public BLECharacteristicCallbacks {
+  void onSubscribe(BLECharacteristic *, ble_gap_conn_desc *d, uint16_t sub) override {
+    (void)d; phoneSubscribed = (sub & 1) != 0;          // one connection at a time, so no need to match it
+  }
+};
+#endif
 class NeddyPhoneWriteCb : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *c) override {    // (Bluetooth's own task: the packet waits in the inbox for the loop)
     auto v = c->getValue();
@@ -2737,12 +2766,45 @@ class NeddyPhoneSecurityCb : public BLESecurityCallbacks {
   void onPassKeyNotify(uint32_t key) override { phonePasskey = key; phonePasskeyNew = true; }
   bool onSecurityRequest() override { return true; }
   bool onConfirmPIN(uint32_t) override { return phonePairing; }
+#if defined(CONFIG_NIMBLE_ENABLED)
+  // NimBLE calls this when the link's encryption changes (a new pairing, or a linked phone coming back), and also when it failed.
+  void onAuthenticationComplete(ble_gap_conn_desc *d) override {
+    if (d) { phonePeer[0] = d->peer_id_addr.type; memcpy(phonePeer + 1, d->peer_id_addr.val, 6); }
+    phoneAuthOk = d && d->sec_state.encrypted && d->sec_state.authenticated;
+    phoneAuthDone = true;
+  }
+#else
   void onAuthenticationComplete(esp_ble_auth_cmpl_t d) override {
     memcpy(phonePeer, d.bd_addr, 6);
     phoneAuthOk = d.success;
     phoneAuthDone = true;
   }
+#endif
 };
+
+// Bonds (the phones Bluetooth remembers): forget one, or keep only the given one.
+#if defined(CONFIG_NIMBLE_ENABLED)
+static void phoneForgetBond(const uint8_t *peer) {
+  ble_addr_t a; a.type = peer[0]; memcpy(a.val, peer + 1, 6);
+  ble_store_util_delete_peer(&a);
+}
+static void phoneKeepOnlyBond(const uint8_t *peer) {
+  ble_addr_t list[8]; int n = 0;
+  if (ble_store_util_bonded_peers(list, &n, 8) != 0) return;
+  for (int i = 0; i < n; i++)
+    if (list[i].type != peer[0] || memcmp(list[i].val, peer + 1, 6) != 0) ble_store_util_delete_peer(&list[i]);
+}
+#else
+static void phoneForgetBond(const uint8_t *peer) { esp_ble_remove_bond_device((uint8_t *)peer); }
+static void phoneKeepOnlyBond(const uint8_t *peer) {
+  int n = esp_ble_get_bond_device_num();
+  if (n <= 0) return;
+  esp_ble_bond_dev_t *list = (esp_ble_bond_dev_t *)malloc(sizeof(esp_ble_bond_dev_t) * n);
+  if (list && esp_ble_get_bond_device_list(&n, list) == ESP_OK)
+    for (int i = 0; i < n; i++) if (memcmp(list[i].bd_addr, peer, 6) != 0) esp_ble_remove_bond_device(list[i].bd_addr);
+  free(list);
+}
+#endif
 
 // Starts the Bluetooth service (once per start of the watch). False when it can't: the Wi-Fi setup by Bluetooth gave its memory back.
 static bool phoneStart() {
@@ -2765,6 +2827,15 @@ static bool phoneStart() {
   if (!server) return false;
   server->setCallbacks(new NeddyPhoneServerCb());
   BLEService *svc = server->createService(PHONE_SERVICE);
+#if defined(CONFIG_NIMBLE_ENABLED)
+  // NimBLE takes the security rules as properties (setAccessPermissions does nothing there). With READ_ENC/AUTHEN on the
+  // characteristic, turning its notifications on starts pairing, and nothing is sent to a link that isn't encrypted.
+  phoneTx = svc->createCharacteristic(PHONE_TO_PHONE, BLECharacteristic::PROPERTY_NOTIFY | BLECharacteristic::PROPERTY_READ |
+                                                      BLECharacteristic::PROPERTY_READ_ENC | BLECharacteristic::PROPERTY_READ_AUTHEN);
+  phoneTx->setCallbacks(new NeddyPhoneTxCb());
+  BLECharacteristic *rx = svc->createCharacteristic(PHONE_TO_WATCH, BLECharacteristic::PROPERTY_WRITE_NR |
+                                                    BLECharacteristic::PROPERTY_WRITE_ENC | BLECharacteristic::PROPERTY_WRITE_AUTHEN);
+#else
   phoneTx = svc->createCharacteristic(PHONE_TO_PHONE, BLECharacteristic::PROPERTY_NOTIFY);
   phoneTx->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
   phoneCccd = new BLE2902();
@@ -2772,6 +2843,7 @@ static bool phoneStart() {
   phoneTx->addDescriptor(phoneCccd);
   BLECharacteristic *rx = svc->createCharacteristic(PHONE_TO_WATCH, BLECharacteristic::PROPERTY_WRITE_NR);
   rx->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
+#endif
   rx->setCallbacks(new NeddyPhoneWriteCb());
   svc->start();
   BLEAdvertising *adv = BLEDevice::getAdvertising();
@@ -2784,7 +2856,11 @@ static bool phoneStart() {
 }
 
 static void phoneSend(char type, const uint8_t *msg, int length) {
+#if defined(CONFIG_NIMBLE_ENABLED)
+  if (!phoneConnected || !phoneTx || !phoneSubscribed || !phoneAuthOk) return;   // nothing goes out before the link is paired and encrypted
+#else
   if (!phoneConnected || !phoneTx || !phoneCccd || !phoneCccd->getNotifications()) return;
+#endif
   linkSplit(phoneSplit, type, msg, length, phoneRoom, [](const uint8_t *p, int n) {
     phoneTx->setValue(p, n);
     phoneTx->notify();
@@ -2851,8 +2927,8 @@ static void phoneMessage(char type, uint8_t *msg, int length) {
     phoneAppReady = true;
     phoneSentToken = false;
   } else if (c == "forget") {                              // the app forgot this watch: the watch forgets the phone too
-    uint8_t known[6];
-    if (prefs.getBytes("phone", known, 6) == 6) esp_ble_remove_bond_device(known);
+    uint8_t known[PHONE_PEER_LEN];
+    if (prefs.getBytes("phone", known, PHONE_PEER_LEN) == PHONE_PEER_LEN) phoneForgetBond(known);
     prefs.remove("phone");
     phoneKnown = false;
     phoneDrop("the phone forgot the watch", false);
@@ -2917,14 +2993,8 @@ static int phoneLinkRun() {
       if (phoneAuthOk && !phoneCodeShown) continue;          // the linked phone reconnecting by itself: not a new link
       if (phoneAuthOk) {
         // One phone: every other bond goes (a phone linked before can't come back without LINK A PHONE).
-        int n = esp_ble_get_bond_device_num();
-        if (n > 0) {
-          esp_ble_bond_dev_t *list = (esp_ble_bond_dev_t *)malloc(sizeof(esp_ble_bond_dev_t) * n);
-          if (list && esp_ble_get_bond_device_list(&n, list) == ESP_OK)
-            for (int i = 0; i < n; i++) if (memcmp(list[i].bd_addr, phonePeer, 6) != 0) esp_ble_remove_bond_device(list[i].bd_addr);
-          free(list);
-        }
-        prefs.putBytes("phone", phonePeer, 6);
+        phoneKeepOnlyBond(phonePeer);
+        prefs.putBytes("phone", phonePeer, PHONE_PEER_LEN);
         phoneKnown = true;
         phoneRefused = false;
         uiPhoneScreen(UI_PHONE_DONE, "");

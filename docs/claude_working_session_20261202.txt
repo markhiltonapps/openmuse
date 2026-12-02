@@ -148,3 +148,23 @@ Board checks for the owner's first build (can't be done here)
 - Linking: Android should ask for the code when the app turns notifications on (the descriptor needs an encrypted link).
 - Sound through the phone: quality and lag (ADPCM 64 kbit/s each way); the app's write queue drops sound if over 3 s behind.
 - After a phone restart, the link starting by itself (boot receiver + connected-device foreground service).
+
+Fix after the owner's first build: the watch's Bluetooth on NimBLE
+==================================================================
+The owner's build (core 3.3.11, ESP32S3 Dev Module) stopped on 'esp_ble_gatts_cb_param_t' has not been declared: the 3.3.x
+core builds the S3 with NimBLE (its sdkconfig: CONFIG_NIMBLE_ENABLED=y, Bluedroid off), and my code and stubs only had
+Bluedroid's names. Changes in neddy_device.ino ("Phone link"), each with the Bluedroid version kept under #else:
+- Server callbacks take ble_gap_conn_desc (conn_handle) and onMtuChanged(server, desc, mtu).
+- onAuthenticationComplete(ble_gap_conn_desc*): OK only when encrypted and authenticated; the phone is remembered by its
+  identity address (type + 6 bytes, PHONE_PEER_LEN 7).
+- Security rules are properties on NimBLE (setAccessPermissions does nothing there): the watch-to-phone characteristic is
+  NOTIFY|READ|READ_ENC|READ_AUTHEN (subscribing starts pairing; nothing is sent on an unencrypted link), phone-to-watch is
+  WRITE_NR|WRITE_ENC|WRITE_AUTHEN. BLE2902 is deprecated and ignored on NimBLE: subscriptions come from onSubscribe.
+- The watch sends nothing to the phone before pairing has authenticated (phoneAuthOk), as a second guard.
+- Bonds: ble_store_util_bonded_peers / ble_store_util_delete_peer (phoneKeepOnlyBond, phoneForgetBond).
+Tested here for real this time: the Arduino core, S3 libraries and compiler downloaded from GitHub (they were blocked before),
+arduino-cli 1.3.0, the owner's exact board options (CDCOnBoot=cdc, FlashSize=32M, PartitionScheme=custom, PSRAM=opi) and
+NEDDY_BOARD 175: compiled and linked, 4.5 MB of the 6 MB app partition. Two Arduino_GFX 1.6.0 SPI files that don't build on
+this core were set aside here (the owner's copy builds them; the watch doesn't use them). The 2.06 build needs Waveshare's
+pin_config.h from the owner's PC, so it wasn't built here. docs/neddy_device.zip rebuilt (27 files, no settings.h).
+Still not tried on the watch and phone themselves.
