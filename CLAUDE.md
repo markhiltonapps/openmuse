@@ -916,6 +916,12 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   #if branches. Real builds work here now: the core, S3 libs and compiler download from GitHub releases; arduino-cli with the
   owner's FQBN (esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=32M,PartitionScheme=custom,PSRAM=opi) and -DNEDDY_BOARD=175. Compile
   for real before handing over firmware; stubs only prove the names I already believed in.
+- **The S3's small fast memory is shared by Bluetooth, Wi-Fi and TLS (2026-12-02):** on this core NimBLE and the controller
+  allocate only from internal RAM, and Wi-Fi/lwIP/static buffers can't go to PSRAM, so ~166 KB of static buffers left
+  Bluetooth unable to start on the 1.75C ("Restart first" even after a restart). Big buffers that only feed the screen
+  live in PSRAM (`uiBuffersInit`; the QSPI driver copies into its own DMA buffer). Read "Global variables use" in the
+  build log after adding any static array, and an error screen must say which failure it was (with the numbers), never
+  one message for every cause.
 - **Adding Wi-Fi to the watch from the app (owner, 2026-12-02):** the on-watch setup can't work while the person's phone
   is the hotspot (it needs that phone to scan a code and join the watch's own Wi-Fi), so a hotspot is typed into the app
   while the watch is online and the server passes it on (`wifi.add`). Anything the watch must keep byte for byte (Wi-Fi

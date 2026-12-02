@@ -147,7 +147,7 @@ static void uiShPaint(int x, int y, int w, int h, uint16_t bg = UI_BLACK) {
   if (x + w > UI_W) w = (UI_W - x) & ~1;
   if (y + h > UI_H) h = (UI_H - y) & ~1;
   if (w <= 0 || h <= 0) return;
-  int rowsPer = ((int)(sizeof(uiLine) / sizeof(uiLine[0])) / w) & ~1;
+  int rowsPer = (UI_LINE_PX / w) & ~1;
   if (rowsPer < 2) rowsPer = 2;
   const float bR = ((bg >> 11) & 31), bG = ((bg >> 5) & 63), bB = (bg & 31);
   for (int r0 = 0; r0 < h; r0 += rowsPer) {
@@ -220,7 +220,7 @@ static void uiArcText(const NeddyFont &f, const char *s, float cx, float cy, flo
   if (bx + bw > UI_W) bw = (UI_W - bx) & ~1;
   if (by + bh > UI_H) bh = (UI_H - by) & ~1;
   if (bw <= 0 || bh <= 0) return;
-  int rowsPer = ((int)(sizeof(uiLine) / sizeof(uiLine[0])) / bw) & ~1;
+  int rowsPer = (UI_LINE_PX / bw) & ~1;
   if (rowsPer < 2) rowsPer = 2;
   for (int r0 = 0; r0 < bh; r0 += rowsPer) {
     int rows = bh - r0 < rowsPer ? bh - r0 : rowsPer;
@@ -265,7 +265,7 @@ static void uiTrackedCentered(const NeddyFont &f, int cx, int y, const char *s, 
   if (x < 0) x = 0;
   if (x + w > UI_W) w = (UI_W - x) & ~1;
   int hEven = (f.h + 1) & ~1;
-  int rowsPer = ((int)(sizeof(uiLine) / sizeof(uiLine[0])) / w) & ~1;
+  int rowsPer = (UI_LINE_PX / w) & ~1;
   if (rowsPer > hEven) rowsPer = hEven;
   for (int r0 = 0; r0 < hEven; r0 += rowsPer) {
     int rows = hEven - r0 < rowsPer ? hEven - r0 : rowsPer;

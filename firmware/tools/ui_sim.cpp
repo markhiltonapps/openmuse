@@ -219,6 +219,7 @@ int main(int argc, char **argv) {
   uiPhoneScreen(UI_PHONE_FAIL, ""); save(dir, "y4_phone_fail");
   uiPhoneScreen(UI_PHONE_NOBT, ""); save(dir, "y5_phone_restart");
   uiPhoneScreen(UI_PHONE_TIMEOUT, ""); save(dir, "y6_phone_timeout");
+  uiPhoneScreen(UI_PHONE_NOSTART, "BT service: 38K free, 21K max"); save(dir, "y7_phone_nostart");
   uiClearCard(); uiRecAvailable = false; uiMotion = true;
   // 13. looking something up: Neddy reads his book, flames flicker (thinking, no words yet)
   uiIdleOn = false; uiClearCard(); uiIdle.have = false; uiSetWords(""); uiSetHeard(""); uiSetMode(UI_THINK); uiMotion = true; uiNextBlink = 999999; uiNextGlance = 999999; uiAll = true;

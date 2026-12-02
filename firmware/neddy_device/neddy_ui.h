@@ -97,7 +97,17 @@ static constexpr uint16_t UI_WHITE = uiRgb(240, 240, 244);
 static constexpr uint16_t UI_GREEN = uiRgb(110, 226, 160);
 
 // ------------------------------------------------------------------ smooth text
-static uint16_t uiLine[UI_W * 33];  // one line of text, built here and sent to the screen in one go
+#define UI_LINE_PX (UI_W * 33)
+// One line of text, built here and sent to the screen in one go. On the watch this and the other big drawing buffers
+// (uiBand, uiIconBuf) live in the big PSRAM (uiBuffersInit): the small fast memory is what Bluetooth, Wi-Fi and secure
+// connections need, and with ~68 KB of buffers in it Bluetooth couldn't start on the 1.75C. The screen driver copies the
+// pixels into its own DMA buffer, so the source can be PSRAM.
+#if defined(ARDUINO_ARCH_ESP32)
+static uint16_t *uiLine = nullptr;
+#else
+static uint16_t uiLineStore[UI_LINE_PX];
+static uint16_t *uiLine = uiLineStore;
+#endif
 static uint16_t uiBg = 0;           // what's behind the text (black, or a card's colour): letters blend into it
 
 static int uiTextWidth(const NeddyFont &f, const char *s) {
@@ -121,7 +131,7 @@ static void uiText(const NeddyFont &f, int x, int y, const char *s, uint16_t fg)
   if (x + w > UI_W) w = (UI_W - x) & ~1;
   if (w <= 0) return;
   int h = f.h, hEven = (h + 1) & ~1;
-  int chunk = ((int)(sizeof(uiLine) / sizeof(uiLine[0])) / w) & ~1;   // rows that fit the buffer (a tall font is sent in strips)
+  int chunk = (UI_LINE_PX / w) & ~1;   // rows that fit the buffer (a tall font is sent in strips)
   if (chunk > hEven) chunk = hEven;
   if (chunk < 2) chunk = 2;
   int fr = (fg >> 11) & 31, fgc = (fg >> 5) & 63, fb = fg & 31;
@@ -213,7 +223,13 @@ struct UiPose {
 
 #define UI_BAND 24
 #define UI_STAGE_MAX_W 260
-static uint16_t uiBand[UI_STAGE_MAX_W * UI_BAND];
+#define UI_BAND_PX (UI_STAGE_MAX_W * UI_BAND)
+#if defined(ARDUINO_ARCH_ESP32)
+static uint16_t *uiBand = nullptr;   // in PSRAM (uiBuffersInit)
+#else
+static uint16_t uiBandStore[UI_BAND_PX];
+static uint16_t *uiBand = uiBandStore;
+#endif
 
 // The rectangle the robot can ever cover at this size (with room for his movement).
 static void uiStageRect(const UiPose &p, int *x, int *y, int *w, int *h) {
@@ -441,7 +457,26 @@ struct UiCard {
   bool thenFace;                           // when it goes, the watch face comes at once (after naming a new face)
 };
 static UiCard uiCard;
-static uint16_t uiIconBuf[UI_ICON * UI_ICON];
+#if defined(ARDUINO_ARCH_ESP32)
+static uint16_t *uiIconBuf = nullptr;   // in PSRAM (uiBuffersInit)
+#else
+static uint16_t uiIconBufStore[UI_ICON * UI_ICON];
+static uint16_t *uiIconBuf = uiIconBufStore;
+#endif
+// Gives the big drawing buffers their memory (the watch calls it before anything is drawn; the PC tests use fixed arrays).
+// alloc should hand out PSRAM; fallback is tried when it can't (the small fast memory, so the screen still works).
+static bool uiBuffersInit(void *(*alloc)(size_t), void *(*fallback)(size_t)) {
+  void **slot[3] = {(void **)&uiLine, (void **)&uiBand, (void **)&uiIconBuf};
+  const size_t bytes[3] = {UI_LINE_PX * 2u, UI_BAND_PX * 2u, (size_t)UI_ICON * UI_ICON * 2u};
+  bool ok = true;
+  for (int i = 0; i < 3; i++) {
+    if (*slot[i]) continue;
+    void *m = alloc ? alloc(bytes[i]) : nullptr;
+    if (!m && fallback) m = fallback(bytes[i]);
+    if (m) *slot[i] = m; else ok = false;
+  }
+  return ok;
+}
 static uint32_t uiNowMs = 0;
 #define UI_CARD_MS 60000
 
@@ -1405,7 +1440,7 @@ static void uiSetupScreen(int stage, const char *ssid, const char *qrText, const
 
 // ---- Linking a phone (Info > Phone > LINK A PHONE). The sketch decides the stage; this only draws. Everything sits around the centre so the
 // round screen shows all of it. The code is the Bluetooth passkey the phone asks for: six digits, shown as "482 913", as big as fits.
-enum { UI_PHONE_WAIT = 1, UI_PHONE_CODE, UI_PHONE_DONE, UI_PHONE_FAIL, UI_PHONE_NOBT, UI_PHONE_TIMEOUT };
+enum { UI_PHONE_WAIT = 1, UI_PHONE_CODE, UI_PHONE_DONE, UI_PHONE_FAIL, UI_PHONE_NOBT, UI_PHONE_TIMEOUT, UI_PHONE_NOSTART };
 // "Waiting for your phone" with 0-3 dots, redrawn alone every half second so the screen doesn't look frozen.
 static void uiPhoneWaiting(int dots) {
   const int y = (UI_CY + 84) & ~1;
@@ -1413,6 +1448,7 @@ static void uiPhoneWaiting(int dots) {
   static const char *const lines[4] = { "Waiting for your phone", "Waiting for your phone.", "Waiting for your phone..", "Waiting for your phone..." };
   uiTextCentered(NFONT_MID, y, lines[dots & 3], UI_LABEL);
 }
+static void uiSetupDiag(const char *line);
 static void uiPhoneScreen(int stage, const char *code) {
   uiMarksBackOnly();                                        // the big button goes back
   uiOut.fill(0, 0, UI_W, UI_H, UI_BLACK);
@@ -1444,6 +1480,13 @@ static void uiPhoneScreen(int stage, const char *code) {
     uiTextCentered(NFONT_MID, c + 24, "restart the watch", UI_WHITE);
     uiTextCentered(NFONT_MID, c + 58, "(Info > Actions), then", UI_GREY);
     uiTextCentered(NFONT_MID, c + 92, "tap LINK A PHONE", UI_GREY);
+  } else if (stage == UI_PHONE_NOSTART) {               // Bluetooth tried and failed: code holds the memory numbers, for a photo
+    uiTextCentered(NFONT_TITLE, c - 80, "Can't link yet", UI_AMBER);
+    uiTextCentered(NFONT_MID, c - 10, "Bluetooth didn't start.", UI_WHITE);
+    uiTextCentered(NFONT_MID, c + 24, "Restart the watch", UI_WHITE);
+    uiTextCentered(NFONT_MID, c + 58, "(Info > Actions), then", UI_GREY);
+    uiTextCentered(NFONT_MID, c + 92, "tap LINK A PHONE", UI_GREY);
+    if (code && *code) uiSetupDiag(code);
   } else {
     uiTextCentered(NFONT_TITLE, c - 80, "Didn't link", UI_AMBER);
     uiTextCentered(NFONT_MID, c - 10, "Check the code and", UI_WHITE);
@@ -1705,7 +1748,7 @@ static void uiCfPaint(int x, int y, int w, int h) {
   if (y + h > UI_H) h = (UI_H - y) & ~1;
   if (w <= 0 || h <= 0) return;
   const float ex = uiCfX + NEDDY_CF_EX + 0.5f, ey = uiCfY + NEDDY_CF_EY + 0.5f, er = NEDDY_CF_ER;
-  int rowsPer = ((int)(sizeof(uiLine) / sizeof(uiLine[0])) / w) & ~1;
+  int rowsPer = (UI_LINE_PX / w) & ~1;
   if (rowsPer < 2) rowsPer = 2;
   for (int r0 = 0; r0 < h; r0 += rowsPer) {
     int rows = h - r0 < rowsPer ? h - r0 : rowsPer;
@@ -1777,7 +1820,7 @@ static void uiDrawArms(int h, int mi, int dx, int dy) {
   }
   uiCfX = ((int)cx - NEDDY_CF_EX) & ~1; uiCfY = ((int)cy - NEDDY_CF_EY) & ~1;   // his emblem on the dial's centre (even, for the screen)
   {
-    int rowsPer = ((int)(sizeof(uiLine) / sizeof(uiLine[0])) / NEDDY_CF_W) & ~1;
+    int rowsPer = (UI_LINE_PX / NEDDY_CF_W) & ~1;
     for (int r0 = 0; r0 < NEDDY_CF_H; r0 += rowsPer) {
       int rows = NEDDY_CF_H - r0 < rowsPer ? NEDDY_CF_H - r0 : rowsPer;
       memcpy(uiLine, &NEDDY_CF[r0 * NEDDY_CF_W], (size_t)rows * NEDDY_CF_W * sizeof(uint16_t));

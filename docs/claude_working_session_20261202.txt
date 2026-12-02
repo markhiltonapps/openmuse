@@ -168,3 +168,33 @@ NEDDY_BOARD 175: compiled and linked, 4.5 MB of the 6 MB app partition. Two Ardu
 this core were set aside here (the owner's copy builds them; the watch doesn't use them). The 2.06 build needs Waveshare's
 pin_config.h from the owner's PC, so it wasn't built here. docs/neddy_device.zip rebuilt (27 files, no settings.h).
 Still not tried on the watch and phone themselves.
+
+Fix after the owner's first try: "Restart first" on LINK A PHONE, even after a restart (1.75C)
+===============================================================================================
+What the owner saw: Info > Phone > LINK A PHONE showed "Restart first", and a restart didn't change it. That screen
+showed for ANY Bluetooth start failure, so it was misleading. Ruled out: the core freeing Bluetooth's memory at boot
+(BLEDevice.cpp includes esp32-hal-alloc-ble-mem.h, whose constructor keeps it), and the Wi-Fi setup giving it back (not
+run after a restart with Wi-Fi saved). Likely cause: the small fast memory (internal RAM). NimBLE and the controller
+allocate only there (CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL), as do Wi-Fi, lwIP and TLS (this core can't put Wi-Fi or
+static buffers in PSRAM), and the firmware's static buffers took 166 KB of it. The 1.75C's Bluetooth Wi-Fi setup failed
+the same way earlier ("Bluetooth didn't start (seen on a 1.75C)").
+Changes:
+- neddy_ui.h / neddy_draw.h: the three big drawing buffers (uiLine 30 KB, uiIconBuf 25 KB, uiBand 12 KB) are pointers
+  given PSRAM at start (uiBuffersInit, fast memory only if PSRAM fails). The screen driver copies pixels into its own DMA
+  buffer, so PSRAM is fine as a source. The PC tests keep fixed arrays (ARDUINO_ARCH_ESP32 decides). sizeof(uiLine) ->
+  UI_LINE_PX in six places. Static RAM: 165,908 -> 97,660 bytes (68 KB more for Bluetooth, Wi-Fi and TLS).
+- neddy_device.ino: phoneStart checks BLEDevice::init, createServer and createService, and on failure keeps a note with
+  the free fast memory and its biggest piece ("BT init: 38K free, 21K max"). LINK A PHONE then shows a new screen,
+  "Can't link yet / Bluetooth didn't start. Restart the watch (Info > Actions), then tap LINK A PHONE", with that note in
+  small grey text at the bottom, for 12 s. "Restart first" stays only for the real case (memory given back after a
+  Bluetooth Wi-Fi setup). The automatic starts (no Wi-Fi, or no Neddy for 30 s) wait a minute after a failed try
+  instead of trying on every loop.
+- Help (watch-phone): what "Can't link yet" means and what to do.
+Tests: real arduino-cli build for the 1.75C (owner's options) compiles and links; touch_test 189/189, frame_test 40/40,
+ui_sim both watches (0 odd windows, 0 content under a mark), arduino_names_check all ok, help.test.ts passes. The new
+screen rendered in ui_sim on both watches (y7_phone_nostart). The 2.06 build still needs pin_config.h from the owner's PC.
+docs/neddy_device.zip rebuilt (26 files, no settings.h).
+Not known until the owner's watch runs it: whether 68 KB is enough. If it still fails, the bottom line's numbers say
+how much memory there was, and the next step is closing Neddy's secure connection while Bluetooth starts.
+Also open: the Android app says "Linked" when notifications turn on, before Android reports the bond; on NimBLE that
+should only succeed on an encrypted link, but the app could wait for BOND_BONDED to be sure.

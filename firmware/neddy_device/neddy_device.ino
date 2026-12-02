@@ -2463,6 +2463,9 @@ void setup() {
   pinMode(BUTTON, INPUT_PULLUP);
   pinMode(PIN_PWR_KEY, INPUT);   // PWR button: high while pressed
 
+  if (!uiBuffersInit([](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); },
+                     [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }))
+    LOGLN("[screen] no memory for the drawing buffers");
   if (!gfx->begin()) LOGLN("[screen] gfx->begin() failed");
 #if NEDDY_ROUND
   // Everything goes through the last step that turns the picture and lays the button marks on top (neddy_frame.h). The marks'
@@ -2806,15 +2809,32 @@ static void phoneKeepOnlyBond(const uint8_t *peer) {
 }
 #endif
 
-// Starts the Bluetooth service (once per start of the watch). False when it can't: the Wi-Fi setup by Bluetooth gave its memory back.
-static bool phoneStart() {
+// Why the last phoneStart() failed, for the screen: the small fast memory free and its biggest piece, in KB (a photo of the
+// screen tells us whether it was memory). Empty when Bluetooth's memory was given back after the Wi-Fi setup.
+static char phoneStartNote[48] = "";
+
+// Starts the Bluetooth service (once per start of the watch). False when it can't: the Wi-Fi setup by Bluetooth gave its
+// memory back (phoneStartNote empty), or the stack didn't start (phoneStartNote says how much memory there was).
+// asked: the person tapped LINK A PHONE (always tries). The automatic starts wait a minute after a failed try, so a watch
+// whose Bluetooth can't start doesn't retry it on every turn of the loop.
+static uint32_t phoneFailedAt = 0;
+static bool phoneStart(bool asked = false) {
   if (phoneRunning) return true;
+  if (!asked && phoneFailedAt && millis() - phoneFailedAt < 60000UL) return false;
+  phoneStartNote[0] = 0;
   if (bleMemoryReleased) return false;
   if (!phoneInbox) phoneInbox = xMessageBufferCreate(6144);
   linkJoinReset(phoneJoin);
   char name[24];
   snprintf(name, sizeof(name), "Neddy %s", deviceName.length() ? deviceName.c_str() : "watch");
-  BLEDevice::init(name);
+  const unsigned freeKb = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+  const unsigned bigKb = (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024);
+  if (!BLEDevice::init(name)) {
+    snprintf(phoneStartNote, sizeof(phoneStartNote), "BT init: %uK free, %uK max", freeKb, bigKb);
+    LOGLN(String("[phone] ") + phoneStartNote);
+    phoneFailedAt = millis() | 1;
+    return false;
+  }
   BLEDevice::setMTU(517);
   BLEDevice::setSecurityCallbacks(new NeddyPhoneSecurityCb());
   BLESecurity::setAuthenticationMode(true, true, true);   // bonded, protected from a listener in the middle, LE secure connections
@@ -2824,9 +2844,20 @@ static bool phoneStart() {
   BLESecurity::setPassKey(false);                          // a random code (never the library's fixed 123456)...
   BLESecurity::regenPassKeyOnConnect(true);                // ...and a fresh one for every pairing
   BLEServer *server = BLEDevice::createServer();
-  if (!server) return false;
+  if (!server) {
+    snprintf(phoneStartNote, sizeof(phoneStartNote), "BT server: %uK free, %uK max", freeKb, bigKb);
+    LOGLN(String("[phone] ") + phoneStartNote);
+    phoneFailedAt = millis() | 1;
+    return false;
+  }
   server->setCallbacks(new NeddyPhoneServerCb());
   BLEService *svc = server->createService(PHONE_SERVICE);
+  if (!svc) {
+    snprintf(phoneStartNote, sizeof(phoneStartNote), "BT service: %uK free, %uK max", freeKb, bigKb);
+    LOGLN(String("[phone] ") + phoneStartNote);
+    phoneFailedAt = millis() | 1;
+    return false;
+  }
 #if defined(CONFIG_NIMBLE_ENABLED)
   // NimBLE takes the security rules as properties (setAccessPermissions does nothing there). With READ_ENC/AUTHEN on the
   // characteristic, turning its notifications on starts pairing, and nothing is sent to a link that isn't encrypted.
@@ -2968,7 +2999,7 @@ static void phoneMessage(char type, uint8_t *msg, int length) {
 
 // Linking a phone: LINK A PHONE on the watch, Find my watch in the app, the code typed on the phone. The big button goes back.
 static int phoneLinkRun() {
-  if (!phoneStart()) { uiPhoneScreen(UI_PHONE_NOBT, ""); delay(6000); mode = M_BOOT; setMode(wsUp ? M_READY : M_LINK); return 0; }
+  if (!phoneStart(true)) { uiPhoneScreen(phoneStartNote[0] ? UI_PHONE_NOSTART : UI_PHONE_NOBT, phoneStartNote); delay(phoneStartNote[0] ? 12000 : 6000); mode = M_BOOT; setMode(wsUp ? M_READY : M_LINK); return 0; }
   if (onPhone) phoneDrop("linking a phone", true);          // (the loop stops reading the phone while this screen is up)
   phonePairing = true;
   phoneAuthDone = false; phonePasskeyNew = false; phoneCodeShown = false;
