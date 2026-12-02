@@ -63,6 +63,7 @@ export async function idleInfo(deps: IdleDeps, owner: string, device: Device) {
     face: Math.max(0, ["info", "analog", "neon", "neddy"].indexOf(settings.face ?? "info")),
     rw: settings.raiseToWake ? 1 : 0,
     ar: settings.autoRotate ? 1 : 0,
+    po: settings.phoneOnly ? 1 : 0,
     vol: settings.volume,
     bs: settings.batterySaver ? 1 : 0,
     nap: settings.sleepWhenIdle ? 1 : 0,

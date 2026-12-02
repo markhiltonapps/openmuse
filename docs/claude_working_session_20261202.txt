@@ -198,3 +198,35 @@ Not known until the owner's watch runs it: whether 68 KB is enough. If it still 
 how much memory there was, and the next step is closing Neddy's secure connection while Bluetooth starts.
 Also open: the Android app says "Linked" when notifications turn on, before Android reports the bond; on NimBLE that
 should only succeed on an encrypted link, but the app could wait for BOND_BONDED to be sure.
+
+Watch: Settings > Phone only (owner asked for a way to turn the watch's Wi-Fi off to test the phone link)
+=========================================================================================================
+What it does: with Phone only on, the watch keeps Wi-Fi off and hands Neddy's connection to the linked Android phone at once (no
+15-45 s wait for Wi-Fi). Off by default; saved on the watch ("ponly"), so it holds through a restart.
+- Firmware: a toggle page, last of the settings (UI_PG_PHONE / UI_SET_PHONE = 12, key "phoneOnly"). With no phone linked the switch
+  stays off and says "Link a phone first (Info)"; its off line says "Needs a linked phone". linkTurn: Wi-Fi off, the phone's
+  Bluetooth service started, home screen "Waiting for phone" / "Phone has no internet" / "Bluetooth didn't start" (new UI_NET_PHONE*
+  states), each saying how to turn it off. No periodic Wi-Fi look while on the phone. Recordings wait on the watch ("Turn off Phone
+  only to send", OK only) and go up once it's off; after a recording on the phone the link is restored (recording closes only the
+  Wi-Fi socket). Info > Wi-Fi says "Off: phone only", Info > Phone "Phone only is on: / Wi-Fi stays off". It turns itself off when
+  the phone is forgotten or ADD WI-FI is tapped.
+- Watch vs server: a change tapped on the watch is "unconfirmed" (saved as "ponlyq") and resent on every connection; the server's
+  pushes are judged by phoneOnlyPush() in neddy_link.h (confirm / ignore the older value within 30 s of the watch sending it / take a
+  newer choice / nothing), outside the 4 s echo gate. A voice change waits until Neddy's answer has finished playing (like other
+  voice actions), and a tap cancels a queued one.
+- Server: DeviceSettings.phoneOnly, idle fact "po", device.setting "phoneOnly", manage_devices phone_only. The tool refuses it when
+  the watch's last report says no phone is linked, says it turns on only with a linked phone when there's no report yet, and when
+  the watch isn't connected says it hears the change only once it reaches Neddy (and how to change it on the watch).
+- Help: watch-phone topic (new step with marks 5 and 6, limits), the watch-screens Settings line, keywords; picture rebuilt with
+  6 screens (firmware/tools/watch_help_shot.py phone; help-shots.ts 720x1070).
+Reviews: visual signed off in round 1. Copy and usability found real blockers (recording screens promising Wi-Fi would send them;
+the agent saying "on" when the watch would refuse; no way out shown; a recording on the phone leaving the watch unable to talk; the
+server's older value switching the link back; a voice change cutting off Neddy's reply; then an unconfirmed tap swallowing a later
+voice change), all fixed; see the end of this section for the last round.
+Tests: touch_test 192 + 194 (round) checks, link_test 64 (new phoneOnlyPush cases), frame_test 40, ui_sim both watches (0 odd
+windows, 0 content under a mark), arduino_names_check all ok, real arduino-cli build for the 1.75C; tests/device-*.test.ts 42 pass
+(phone_only by voice, the no-phone refusal, the offline reply, the watch's own setting kept), help.test.ts passes, pnpm typecheck ok.
+Known limits: untried on the real watch and phone. If the watch changes it while offline AND it's changed by voice meanwhile, the
+watch's resend on reconnecting wins (rare). A voice change within 30 s of a tap on the watch is ignored though the agent says done (rare).
+If the server fails to save the watch's value, a push after 30 s puts the old value back (database failure only).
+All three reviewers signed off in round 3 (visual round 1, copy round 3, usability round 3). Hours on Wi-Fi-free use haven't been measured for battery.

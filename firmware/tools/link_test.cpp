@@ -122,6 +122,19 @@ int main(int argc, char **argv) {
     printf("wrote %s\n", argv[1]);
   }
 
+  // ---- Phone only: the owner's test. Tapped on (unconfirmed), the server's pushes come within 4 s: the agreeing one confirms.
+  check(phoneOnlyPush(1, true, true, 2000, true, false) == PO_CONFIRM, "phone only: an agreeing push confirms the tap, even 2 s after it");
+  check(phoneOnlyPush(0, true, true, 1500, true, false) == PO_IGNORE, "phone only: the server's older value just after the tap is ignored");
+  // Confirmed, then "turn Phone only off" by voice: taken (queued until the answer has played).
+  check(phoneOnlyPush(0, true, false, 90000, true, false) == PO_TAKE, "phone only: a later voice change is taken");
+  // Never confirmed (the confirming push was lost), and a voice change long after the tap: taken, not ignored for ever.
+  check(phoneOnlyPush(0, true, true, 45000, true, false) == PO_TAKE, "phone only: a disagreeing push 45 s after the tap is a newer choice");
+  // A voice value still queued, and a push that agrees with the watch's current state: replaces the queued one.
+  check(phoneOnlyPush(0, false, false, 90000, true, true) == PO_TAKE, "phone only: a newer push replaces a queued one");
+  check(phoneOnlyPush(1, true, false, 90000, true, false) == PO_NOTHING, "phone only: the usual 5-minute push changes nothing");
+  check(phoneOnlyPush(-1, true, true, 0, true, false) == PO_NOTHING, "phone only: no value in the push");
+  check(phoneOnlyPush(0, true, true, 0, false, false) == PO_IGNORE, "phone only: unconfirmed and not yet sent since a restart: the server's value waits");
+
   printf("%d passed, %d failed\n", passes, fails);
   return fails ? 1 : 0;
 }

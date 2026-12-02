@@ -88,6 +88,11 @@ int main(int argc, char **argv) {
   uiSetNet(UI_NET_NONE); uiTick(t + 62); uiAll = true; uiTick(t + 63); save(dir, "s6b_no_wifi");
   uiSetNet(UI_NET_LOOKING); uiAll = true; uiTick(t + 64); save(dir, "s6c_looking");
   uiSetNet(UI_NET_NONE); uiShowFact(t + 65, "No Wi-Fi", "Can't talk yet", "I need Wi-Fi to talk.", "Looking again now", 0); uiTick(t + 66); save(dir, "s6d_no_wifi_talk");
+  uiClearCard();
+  uiSetNet(UI_NET_PHONE); uiAll = true; uiTick(t + 67); save(dir, "s6e_phone_only_waiting");
+  uiShowFact(t + 68, "Phone only", "Can't talk yet", "Waiting for your phone.", "Turn it off in Settings", 0); uiTick(t + 69); save(dir, "s6f_phone_only_talk");
+  uiClearCard(); uiSetNet(UI_NET_PHONE_NONET); uiAll = true; uiTick(t + 70); save(dir, "s6g_phone_only_nonet");
+  uiSetNet(UI_NET_PHONE_NOBT); uiAll = true; uiTick(t + 71); save(dir, "s6h_phone_only_nobt");
   uiClearCard(); uiSetNet(UI_NET_OK);
   uiRecInfo(t + 67, "Saved on the watch", "12 minutes", "Sends when there's Wi-Fi", -1, "OK"); uiTick(t + 68); save(dir, "s6e_rec_saved");
   uiRecInfo(t + 69, "A recording is waiting", "12 minutes", "Sends when there's Wi-Fi", -1, "OK"); uiTick(t + 70); save(dir, "s6f_rec_waiting");
@@ -200,6 +205,9 @@ int main(int argc, char **argv) {
   // Settings, one a page
   uiBright = 70; uiVolume = 90; uiIdle.dim = true; uiIdle.dimAfter = 120; uiIdle.offAfter = 300;
   for (int pg = 0; pg < UI_PG_N; pg++) { uiShellGo(UI_SHL_SET, pg); uiTick(500300 + pg); char nm[40]; snprintf(nm, sizeof nm, "p%d_setting", pg); save(dir, nm); }
+  uiPhoneOnly = true; uiShellGo(UI_SHL_SET, UI_PG_PHONE); uiTick(500390); save(dir, "p_phone_only_on");
+  uiPhoneOnly = false; uiShellGo(UI_SHL_SET, UI_PG_PHONE); uiTick(500391); uiPhoneOnlyNoPhone = true; uiDrawSettingValue(); uiTick(500392); save(dir, "p_phone_only_nophone");
+  uiPhoneOnlyNoPhone = false;
   uiAccentIdx = 1; uiShellGo(UI_SHL_SET, UI_PG_COLOUR); uiTick(500400); save(dir, "p4b_colour_blue");
   uiShellGo(UI_SHL_HOME, 0); uiTick(500410); save(dir, "m1b_launcher_blue");
   uiAccentIdx = 0;
@@ -209,6 +217,9 @@ int main(int argc, char **argv) {
   for (int pg = 0; pg < UI_INFO_N; pg++) { uiShellGo(UI_SHL_INFO, pg); uiTick(500500 + pg); char nm[40]; snprintf(nm, sizeof nm, "q%d_info", pg); save(dir, nm); }
   uiInfo.phone = "Talking through it"; uiInfo.phoneOk = true; uiInfo.phoneKnown = true;
   uiShellGo(UI_SHL_INFO, UI_INFO_PHONE); uiTick(500560); save(dir, "q3b_info_phone_linked");
+  { char was[sizeof(uiInfo.wifi)]; memcpy(was, uiInfo.wifi, sizeof(was)); uiInfo.wifi[0] = 0; uiPhoneOnly = true;
+    uiShellGo(UI_SHL_INFO, UI_INFO_WIFI); uiTick(500570); save(dir, "q2b_info_wifi_phone_only");
+    uiPhoneOnly = false; memcpy(uiInfo.wifi, was, sizeof(was)); }
   uiInfo.phone = nullptr; uiInfo.phoneOk = false; uiInfo.phoneKnown = false;
   uiShellGo(UI_SHL_INFO, UI_INFO_ACTIONS); uiTick(500570);
   for (int k = 1; k <= 2; k++) { uiDrawRestart(k * 0.5f); char nm[40]; snprintf(nm, sizeof nm, "q3_restart_hold_%d", k * 50); save(dir, nm); }

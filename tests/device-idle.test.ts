@@ -93,6 +93,7 @@ test("the idle facts: the time and offset, the weather in brief, the next meetin
     face: 0,
     rw: 0,
     ar: 1,
+    po: 0,
     vol: 85,
     bs: 1,
     nap: 1,
@@ -278,6 +279,40 @@ test("raise to wake is off until asked, and by voice it goes on and off and reac
     "the watch is told to keep its picture still",
   );
   await devices.setSettings("o", turned.id, { autoRotate: true });
+  // Phone only: off for a new watch; "use my phone instead of Wi-Fi" turns it on and reaches the watch.
+  assert.equal((await idleInfo(deps, "o", turned)).po, 0, "phone only is off for a new watch");
+  const phoneOnly = (await tool.execute({ do: "settings", phone_only: true })) as {
+    message?: string;
+  };
+  assert.match(phoneOnly.message ?? "", /phone-only mode is on \(the watch's Wi-Fi is off/);
+  assert.match(
+    phoneOnly.message ?? "",
+    /isn't connected right now/,
+    "an offline watch: says how to change it there",
+  );
+  const viaPhone = (await devices.list("o"))[0];
+  assert.ok(viaPhone);
+  assert.equal((await idleInfo(deps, "o", viaPhone)).po, 1, "the watch is told to use the phone");
+  await devices.setSettings("o", viaPhone.id, { phoneOnly: false });
+  // A watch whose last report says no phone is linked: phone-only mode isn't turned on, and the agent says how to link one.
+  devices.setStatus(viaPhone.id, {
+    battery: 80,
+    mv: 4000,
+    charging: false,
+    usb: false,
+    wifiDbm: -60,
+    upSeconds: 60,
+    connects: 1,
+    saver: true,
+    phoneLinked: false,
+  } as never);
+  const refused = (await tool.execute({ do: "settings", phone_only: true })) as {
+    message?: string;
+    changed?: boolean;
+  };
+  assert.equal(refused.changed, false);
+  assert.match(refused.message ?? "", /no linked phone.*LINK A PHONE/);
+  assert.equal(settingsOf((await devices.list("o"))[0] as never).phoneOnly, false, "not saved");
   // Speaker volume: 85 until the person asks, then what they chose (0 to 100, never outside it).
   assert.equal((await idleInfo(deps, "o", third)).vol, 85);
   const quieter = (await tool.execute({ do: "settings", volume: 45 })) as { message?: string };
@@ -404,6 +439,7 @@ test("the chat changes a device's idle screen by what's said", async () => {
     face: "info",
     raiseToWake: false,
     autoRotate: true,
+    phoneOnly: false,
     volume: 85,
     batterySaver: true,
     sleepWhenIdle: true,
@@ -533,6 +569,7 @@ test("a device is sent its idle facts when it connects and when its settings cha
     ["accent", 3],
     ["raiseToWake", 1],
     ["autoRotate", 0],
+    ["phoneOnly", 1],
     ["doublePress", 2],
   ] as const)
     ws.send(JSON.stringify({ type: "device.setting", key, value }));
@@ -553,9 +590,10 @@ test("a device is sent its idle facts when it connects and when its settings cha
       kept.accent,
       kept.raiseToWake,
       kept.autoRotate,
+      kept.phoneOnly,
       kept.doublePress,
     ],
-    [70, true, 120, 300, "pink", true, false, "none"],
+    [70, true, 120, 300, "pink", true, false, true, "none"],
   );
   ws.send(JSON.stringify({ type: "device.setting", key: "dimAfter", value: 0 }));
   await until(

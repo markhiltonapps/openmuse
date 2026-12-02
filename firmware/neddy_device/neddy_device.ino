@@ -193,6 +193,16 @@ static void netAudio(const int16_t *mono, size_t frames);
 static int phoneLinkRun();
 static void phoneTurn();
 static bool onPhone = false;   // talking to Neddy through the phone right now (see "Phone link")
+// Settings > Phone only: Wi-Fi stays off and the linked phone carries the link (saved on the watch as "ponly", so it holds
+// through a restart; the server keeps a copy for voice). Turned off by itself if the phone is forgotten.
+static bool phoneOnly = false;
+static void phoneOnlySet(bool on, bool fromServer);
+static void phoneOnlyApply(bool on);
+// A change made on the watch that the server hasn't said back yet (saved, so a restart keeps it): it is sent again on every
+// connection, and the server's older value is ignored until a push agrees (or that value would switch the link back).
+static bool phoneOnlyUnconfirmed = false;
+static unsigned long phoneOnlySentAt = 0;   // when the watch last sent its own value: a disagreeing push older than ~30 s after it is a newer choice
+static int phoneOnlyWant = -1;              // a value from the server (voice), applied once Neddy's answer has finished playing
 static bool phoneNoNet = false;                  // the app says the phone can't reach Neddy (no internet)
 static bool phoneRefused = false;                // Neddy refused the token (the watch was removed): no more hand-overs until a restart or a new link
 static bool phoneLinkAsked = false;   // LINK A PHONE was tapped: the loop opens the linking screen
@@ -226,9 +236,9 @@ static unsigned long long napAsleepUs = 0, napSinceUs = 0;   // how long it real
 static int napRefused = 0, lastNapPct = -1, lastNapRefused = 0;
 // Settings changed on the watch while Wi-Fi was off: sent to Neddy once it is back (or the next idle push would undo them).
 #define PEND_NONE (-32768)
-static int pendSetting[12] = { PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE };
+static int pendSetting[13] = { PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE, PEND_NONE };
 static unsigned long settingLocalAt = 0;   // when the person last changed a setting on the watch (an older echo from the server is ignored for a few seconds)
-static bool settingsPending() { for (int k = 1; k <= 11; k++) if (pendSetting[k] != PEND_NONE) return true; return false; }
+static bool settingsPending() { for (int k = 1; k <= 12; k++) if (pendSetting[k] != PEND_NONE) return true; return false; }
 static const char *settingKey(int which) {
   switch (which) {
     case UI_SET_ANIM: return "animation";
@@ -242,6 +252,7 @@ static const char *settingKey(int which) {
     case UI_SET_RAISE: return "raiseToWake";
     case UI_SET_DOUBLE: return "doublePress";
     case UI_SET_ROTATE: return "autoRotate";
+    case UI_SET_PHONE: return "phoneOnly";
   }
   return nullptr;
 }
@@ -1441,13 +1452,14 @@ static void recBeginSend() {
 }
 static void recShowWaiting() {
   char big[16]; recMinutesText(big, sizeof(big), recFound.ms);
-  if (wifiAway && WiFi.status() != WL_CONNECTED) uiRecInfo(millis(), "A recording is waiting", big, "Sends when there's Wi-Fi", -1, "OK");   // (one at a time: it must go first)
+  if (phoneOnly) uiRecInfo(millis(), "A recording is waiting", big, "Turn off Phone only to send", -1, "OK");   // (it goes over Wi-Fi only)
+  else if (wifiAway && WiFi.status() != WL_CONNECTED) uiRecInfo(millis(), "A recording is waiting", big, "Sends when there's Wi-Fi", -1, "OK");   // (one at a time: it must go first)
   else uiRecInfo(millis(), "A recording is waiting", big, "Send it before a new one", -1, "Send now", UI_REC_RETRY);
 }
 // No Wi-Fi after a recording: it stays on the watch (safe) and goes up by itself when the watch next joins a Wi-Fi.
 static void recShowSaved() {
   char big[16]; recMinutesText(big, sizeof(big), recFound.ms);
-  uiRecInfo(millis(), "Saved on the watch", big, "Sends when there's Wi-Fi", -1, "OK");
+  uiRecInfo(millis(), "Saved on the watch", big, phoneOnly ? "Turn off Phone only to send" : "Sends when there's Wi-Fi", -1, "OK");
 }
 
 static void recBegin() {
@@ -1617,6 +1629,13 @@ static void recTick() {
   if (!recPart) return;
   if (uiRec.state == UI_RECS_INFO && recState == RS_IDLE && millis() - uiRec.lastTouch > 20000UL) uiRecEnd();   // a message (Sent, Saved on the watch...) left
                                                      // untouched for 20 s goes, so the screen can dim and a waiting recording can send
+  if (recState == RS_SEND && phoneOnly) {             // Phone only: recordings go over Wi-Fi, so it waits on the watch until that's off
+    recState = RS_IDLE; recSendShown = false; recRefreshSub();
+    recShowSaved();
+    if (onPhone && !wsUp) onSocket(WStype_CONNECTED, nullptr, 0);   // recording closed only the Wi-Fi socket: the phone's link is still there
+    LOGLN("[rec] phone only: kept on the watch until Wi-Fi is back");
+    return;
+  }
   if (recState == RS_SEND && WiFi.status() != WL_CONNECTED && wifiAway && wjLooks > recLooksAtStop) {   // looked since, and no Wi-Fi: it waits on the watch
     recState = RS_IDLE; recSendShown = false; recRefreshSub();
     recShowSaved();
@@ -1653,7 +1672,12 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
       static String info = String("{\"type\":\"device.info\",\"firmware\":\"") + FIRMWARE_VERSION + "\"}";
       netText(info.c_str());
       wifiAppMessage("wifi.list", "");                     // the saved networks' names, so the app can show them (and knows this watch can take new ones)
-      for (int k = 1; k <= 11; k++) {
+      if (phoneOnlyUnconfirmed) {                           // (over Wi-Fi or the phone: sent until the server says it back)
+        String m = String("{\"type\":\"device.setting\",\"key\":\"phoneOnly\",\"value\":") + (phoneOnly ? 1 : 0) + "}";
+        netText(m.c_str()); pendSetting[UI_SET_PHONE] = PEND_NONE;
+        phoneOnlySentAt = millis() | 1;
+      }
+      for (int k = 1; k <= 12; k++) {
         if (pendSetting[k] == PEND_NONE || !settingKey(k)) continue;
         String m = String("{\"type\":\"device.setting\",\"key\":\"") + settingKey(k) + "\",\"value\":" + pendSetting[k] + "}";
         netText(m.c_str()); pendSetting[k] = PEND_NONE;
@@ -1742,6 +1766,14 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         uiIdle.showM = jsonInt(text, "sm", 1) != 0;
         uiIdle.showB = jsonInt(text, "sb", 1) != 0;
         bool fresh = settingLocalAt == 0 || millis() - settingLocalAt > 4000;   // just changed on the watch: an older echo doesn't undo it
+        // Phone only, outside that 4 s gate (an agreeing push must always confirm the watch's own change). While the watch's change is
+        // unconfirmed, a disagreeing push within 30 s of the watch sending it is the server's older value and is ignored; a later one is
+        // a newer choice (by voice) and is taken, queued until Neddy's answer has played.
+        { int po = jsonInt(text, "po", -1);
+          int what = phoneOnlyPush(po, phoneOnly, phoneOnlyUnconfirmed, millis() - phoneOnlySentAt, phoneOnlySentAt != 0, phoneOnlyWant >= 0);
+          if (what == PO_CONFIRM || (what == PO_TAKE && phoneOnlyUnconfirmed)) { phoneOnlyUnconfirmed = false; prefs.remove("ponlyq"); }
+          if (what == PO_TAKE) phoneOnlySet(po != 0, true);
+        }
         if (fresh) {
           uiIdle.dim = jsonInt(text, "dim", 1) != 0;
           uiIdle.raise = jsonInt(text, "rw", 0) != 0;
@@ -2501,12 +2533,18 @@ void setup() {
     settingLocalAt = millis();
     if (which == UI_SET_VOLUME) { volLocalAt = millis(); applyVolume(value); playBeep(); }   // the audio chip first, then a short note at the new volume
     if (which == UI_SET_SAVER) applySaver(value != 0);
+    if (which == UI_SET_PHONE) {                                  // (the lines below tell the server)
+      phoneOnlyWant = -1;                                         // a tap beats a voice change still waiting to be applied
+      phoneOnlyApply(value != 0);
+      if (!phoneOnlyUnconfirmed) { phoneOnlyUnconfirmed = true; prefs.putBool("ponlyq", true); }
+      phoneOnlySentAt = millis() | 1;
+    }
     const char *key = settingKey(which);
     if (!key) return;
     if (wsUp) {
       String m = String("{\"type\":\"device.setting\",\"key\":\"") + key + "\",\"value\":" + value + "}";
       netText(m.c_str());
-    } else if (which >= 1 && which <= 11) pendSetting[which] = value;   // not connected (asleep with Wi-Fi off): kept and sent once Neddy is back
+    } else if (which >= 1 && which <= 12) pendSetting[which] = value;   // not connected (asleep with Wi-Fi off): kept and sent once Neddy is back
   };
   uiOut.action = [](int what) {
     if (what == UI_ACT_RESTART) { screenBoot("Restarting"); delay(400); ESP.restart(); }
@@ -2549,6 +2587,9 @@ void setup() {
   wifiLoadSaved();
   phoneKnown = prefs.isKey("phone");
   wifiAddAsked = prefs.getBool("addwifi", false);
+  phoneOnly = prefs.getBool("ponly", false);
+  phoneOnlyUnconfirmed = prefs.getBool("ponlyq", false);
+  uiPhoneOnly = phoneOnly;
   if (wifiAddAsked) prefs.remove("addwifi");   // once: a crash in the setup doesn't bring it back for ever
   {                                            // the time from before a restart (the chip's clock runs on through it, not through a flat battery)
     time_t now = time(nullptr);
@@ -2925,7 +2966,7 @@ static void phoneDrop(const char *why, bool giveBack) {
     phoneLostAt = millis();
     LOGF("[phone] link to Neddy lost (%s)\n", why);
     onSocket(WStype_DISCONNECTED, nullptr, 0);
-    WiFi.mode(WIFI_STA);                                   // look for Wi-Fi again
+    if (!phoneOnly) WiFi.mode(WIFI_STA);                   // look for Wi-Fi again (not with Phone only on: the phone is awaited instead)
     wj = WJ_IDLE; wjQuick = true;
     noNeddySince = millis();                               // Wi-Fi gets its turn before the phone may take over again
     if (phoneScanning) { WiFi.scanDelete(); phoneScanning = false; }
@@ -2933,6 +2974,39 @@ static void phoneDrop(const char *why, bool giveBack) {
   }
   if (giveBack && phoneSentToken && phoneConnected) phoneControl("{\"c\":\"bye\"}");
   if (giveBack) phoneSentToken = false;
+}
+
+// Settings > Phone only. phoneOnlyApply changes the state only: linkTurn does the switching on its next turn (this can run inside the
+// connection's own message handler, where closing that connection isn't safe).
+static bool phoneOnlyOff = false;        // just turned off: linkTurn goes back to Wi-Fi
+static unsigned long phoneOnlyWantAt = 0;
+static void phoneOnlyApply(bool on) {
+  if (on && !phoneKnown) return;
+  if (on == phoneOnly) return;
+  phoneOnly = on;
+  uiPhoneOnly = on;
+  uiAll = true;                                              // an open Settings or Info page shows it at once
+  prefs.putBool("ponly", on);
+  if (!on) { phoneOnlyOff = true; if (recPending()) recAutoArmed = true; }   // a recording kept for Wi-Fi goes up once it's back
+  LOGF("[phone] phone only %s\n", on ? "on: Wi-Fi off" : "off: Wi-Fi first again");
+}
+// From the server: with no phone linked it is turned down (and the server hears so, or its next push would repeat it);
+// otherwise it waits for quiet, like the other voice actions (switching the link mid-answer would cut Neddy off).
+static void phoneOnlySet(bool on, bool fromServer) {
+  if (!fromServer) { phoneOnlyApply(on); return; }
+  if (on && !phoneKnown) { if (uiOut.setting) uiOut.setting(UI_SET_PHONE, 0); return; }
+  phoneOnlyWant = on ? 1 : 0;
+  phoneOnlyWantAt = millis();
+}
+static void phoneOnlyWantTurn() {
+  if (phoneOnlyWant < 0) return;
+  unsigned long waited = millis() - phoneOnlyWantAt;
+  if (held || uiTouchTalk) { phoneOnlyWantAt = millis(); return; }
+  bool quiet = mode != M_SPEAK && mode != M_THINK && mode != M_LISTEN && (!playBuffer || xStreamBufferIsEmpty(playBuffer));
+  if (waited < 1500 || (!quiet && waited < 20000)) return;
+  bool on = phoneOnlyWant == 1;
+  phoneOnlyWant = -1;
+  phoneOnlyApply(on);
 }
 
 // A name for JSON: quotes and backslashes would break the message the app reads.
@@ -3085,7 +3159,7 @@ static void phoneTurn() {
   // On the phone, Wi-Fi first still: now and then (every 5 minutes, every minute while a recording waits) a quick look for a saved
   // Wi-Fi; if one is near, the phone gets "bye" and the watch joins it. Never while talking.
   // (In the background, so the screen and buttons never freeze; a return that comes to nothing makes the next look wait twice as long.)
-  if (onPhone && !phoneScanning && !held && mode == M_READY && recState == RS_IDLE &&
+  if (onPhone && !phoneOnly && !phoneScanning && !held && mode == M_READY && recState == RS_IDLE &&
       millis() - phoneWifiLookAt > (recPending() ? (phoneWifiEvery < 60000UL ? phoneWifiEvery : 60000UL * (phoneWifiEvery / 300000UL)) : phoneWifiEvery)) {
     phoneWifiLookAt = millis();
     WiFi.mode(WIFI_STA);
@@ -3120,7 +3194,7 @@ static void phoneTurn() {
   if (wsUp && !onPhone && phoneSentToken) { phoneControl("{\"c\":\"bye\"}"); phoneSentToken = false; }
   // A Wi-Fi that joins but never reaches Neddy (a sign-in page, a hotspot with no data, the internet down at home) gets 45 s.
   if (phoneAppReady && !phoneSentToken && !phoneRefused && deviceToken.length() && !onPhone && !wsUp && noNeddySince &&
-      millis() - noNeddySince > phoneGraceNow() && recState != RS_SEND && recState != RS_REC) {
+      (phoneOnly || millis() - noNeddySince > phoneGraceNow()) && recState != RS_SEND && recState != RS_REC) {   // (Phone only: no wait for Wi-Fi)
     if (phoneBackTried) {                                    // that Wi-Fi didn't reach Neddy: look less often (up to once an hour)
       phoneBackTried = false;
       phoneWifiEvery = phoneWifiEvery >= 1800000UL ? 3600000UL : phoneWifiEvery * 2;
@@ -3139,9 +3213,28 @@ static bool wifiReachedForGrace() { return wifiReached; }
 static bool linkTurn() {
   // 0. The phone, when it carries the link (Wi-Fi is off meanwhile; it comes back if the phone goes)
   phoneTurn();
+  phoneOnlyWantTurn();
+  // Phone only ends when the phone is forgotten or Add Wi-Fi is asked for (both need Wi-Fi), or when it's turned off.
+  if (phoneOnly && (!phoneKnown || wifiAddAsked) && uiOut.setting) uiOut.setting(UI_SET_PHONE, 0);
+  if (phoneOnlyOff) {
+    phoneOnlyOff = false;
+    if (onPhone) phoneDrop("Phone only turned off", true);
+    else { WiFi.mode(WIFI_STA); wj = WJ_IDLE; wjQuick = true; wjNext = 0; }
+  }
   if (onPhone) {
-    if (recState == RS_SEND) { phoneDrop("a recording to send over Wi-Fi", true); return true; }   // recordings go over Wi-Fi (not through the phone yet)
+    if (recState == RS_SEND && !phoneOnly) { phoneDrop("a recording to send over Wi-Fi", true); return true; }   // recordings go over Wi-Fi (not through the phone yet)
     uiSetNet(UI_NET_OK);
+    problemTurn();
+    return true;
+  }
+  // Phone only, and the phone isn't carrying the link yet: Wi-Fi stays off, and the phone's Bluetooth service waits for the app
+  // (phoneTurn hands it the link as soon as it is there).
+  if (phoneOnly) {
+    if (socketStarted || wsUp) { ws.disconnect(); wsUp = false; socketStarted = false; }
+    if (WiFi.getMode() != WIFI_OFF) { WiFi.disconnect(true, false); WiFi.mode(WIFI_OFF); wj = WJ_IDLE; }
+    if (!phoneRunning) phoneStart();
+    uiSetNet(!phoneRunning ? UI_NET_PHONE_NOBT : phoneNoNet ? UI_NET_PHONE_NONET : UI_NET_PHONE);
+    if (mode != M_PROBLEM) setMode(M_LINK);
     problemTurn();
     return true;
   }
@@ -3269,7 +3362,15 @@ void loop() {
       const bool phoneSays = phoneKnown && (phoneNoNet || (phoneConnected && phoneAppReady && deviceToken.length() && !phoneRefused));
       if (!blockedPrev && !wsUp && (uiNet != UI_NET_OK || phoneSays)) {   // the first moment of a press with no Neddy: say why, and look again at once
         wjNext = 0; wjWide = true;
-        if (phoneKnown && phoneNoNet)
+        if (phoneOnly && phoneRefused)
+          uiShowFact(millis(), "Phone only", "Can't talk yet", "Neddy won't let me in.", "Pair the watch again", 0);
+        else if (phoneOnly && !phoneRunning)
+          uiShowFact(millis(), "Phone only", "Can't talk yet", "Bluetooth didn't start.", "Restart, or turn it off", 0);
+        else if (phoneOnly && phoneNoNet)
+          uiShowFact(millis(), "Phone only", "Can't talk yet", "Your phone can't reach Neddy.", "Turn it off in Settings", 0);
+        else if (phoneOnly && !(phoneConnected && phoneAppReady))
+          uiShowFact(millis(), "Phone only", "Can't talk yet", "Waiting for your phone.", "Turn it off in Settings", 0);
+        else if (phoneKnown && phoneNoNet)
           uiShowFact(millis(), "No Wi-Fi", "Can't talk yet", "Your phone can't reach Neddy.", "Looking for Wi-Fi now", 0);
         else if (phoneKnown && phoneConnected && phoneAppReady && deviceToken.length() && !phoneRefused)
         {

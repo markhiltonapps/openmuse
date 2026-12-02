@@ -410,7 +410,7 @@ enum { UI_READY, UI_LISTEN, UI_THINK, UI_SPEAK, UI_LINK };
 
 static int uiMode = UI_LINK;
 // While not linked (UI_LINK): what the Wi-Fi is doing, so the line under Neddy says why he can't talk yet.
-enum { UI_NET_OK, UI_NET_LOOKING, UI_NET_NONE };
+enum { UI_NET_OK, UI_NET_LOOKING, UI_NET_NONE, UI_NET_PHONE, UI_NET_PHONE_NONET, UI_NET_PHONE_NOBT };   // UI_NET_PHONE: Settings > Phone only is on and the phone isn't carrying the link yet
 static int uiNet = UI_NET_OK;
 static bool uiPhoneLinked = false;   // a phone is linked for talking when there's no Wi-Fi (the sketch sets it)
 static char uiWords[300], uiHeard[120], uiName[24] = "Neddy", uiDiag1[72], uiDiag2[72], uiIdleDbg[72], uiImuDbg[48];
@@ -554,7 +554,7 @@ static void uiSetMode(int m) {
 }
 static void uiSetNet(int n) { if (n != uiNet) { uiNet = n; uiTextDirty = true; } }
 // Nothing going on: ready to talk, or without Wi-Fi (nothing to wait for). The idle face, dimming and the screen going dark follow this.
-static bool uiCalm() { return uiMode == UI_READY || (uiMode == UI_LINK && uiNet == UI_NET_NONE); }
+static bool uiCalm() { return uiMode == UI_READY || (uiMode == UI_LINK && (uiNet == UI_NET_NONE || uiNet >= UI_NET_PHONE)); }
 static void uiSetLevel(float l) {
   if (l < 0) l = 0;
   if (l > 1) l = 1;
@@ -592,7 +592,7 @@ static const char *uiModeLabel() {
     case UI_LISTEN: return "Listening...";
     case UI_THINK: return "Thinking...";
     case UI_SPEAK: return "Neddy";
-    case UI_LINK: return uiNet == UI_NET_NONE ? "No Wi-Fi" : uiNet == UI_NET_LOOKING ? "Looking for Wi-Fi..." : "Connecting to Neddy...";
+    case UI_LINK: return uiNet == UI_NET_PHONE ? "Waiting for phone" : uiNet == UI_NET_PHONE_NONET ? "Phone has no internet" : uiNet == UI_NET_PHONE_NOBT ? "Bluetooth didn't start" : uiNet == UI_NET_NONE ? "No Wi-Fi" : uiNet == UI_NET_LOOKING ? "Looking for Wi-Fi..." : "Connecting to Neddy...";
     default: return NEDDY_ROUND ? "Hold to talk" : "Hold BOOT to talk";   // (round: the case has no labels; a TALK mark on the rim points at the small button)
   }
 }
@@ -2090,6 +2090,10 @@ static void uiDrawText() {
     if (lines > 0) uiParagraph(NFONT_BODY, y, uiWords, UI_WHITE, UI_WORDS_W, lines, step);
   } else if (uiMode == UI_LINK && uiNet == UI_NET_NONE) {
     uiParagraph(NFONT_MID, y, uiPhoneLinked ? "Record still works. Talking needs Wi-Fi or your phone." : "Record still works. Talking needs Wi-Fi.", UI_GREY, 260, uiPhoneLinked ? 3 : 2, NFONT_MID.h + 2);   // (narrow: two even lines, clear of the rim marks)
+  } else if (uiMode == UI_LINK && uiNet == UI_NET_PHONE_NOBT) {
+    uiParagraph(NFONT_MID, y, "Phone only is on. Restart the watch, or turn it off in Settings.", UI_GREY, 260, 3, NFONT_MID.h + 2);
+  } else if (uiMode == UI_LINK && uiNet >= UI_NET_PHONE) {
+    uiParagraph(NFONT_MID, y, "Phone only is on. To use Wi-Fi, turn it off in Settings.", UI_GREY, 260, 3, NFONT_MID.h + 2);
   } else if (uiMode == UI_LINK && uiNet == UI_NET_LOOKING) {
     uiTextCentered(NFONT_MID, y, "Record still works.", UI_GREY);
   } else if (!uiSmall && uiName[0]) {

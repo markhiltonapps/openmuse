@@ -313,8 +313,18 @@ int main() {
   finger(UI_CX, UI_CY + 66, 60);
   CHECK(uiDoublePress == 1 && setKey == UI_SET_DOUBLE && setVal == 1, "Double press: the middle choice is Talk");
   uiDoublePress = 2;
+  // Phone only: with no phone linked a tap says so and leaves it off; with one, it turns on and the server is told.
+  uiShellGo(UI_SHL_SET, UI_PG_PHONE); uiPhoneOnly = false; uiPhoneLinked = false; setKey = -1;
+  finger(UI_CX, UI_CY + 10, 60);
+  CHECK(!uiPhoneOnly && uiPhoneOnlyNoPhone && setKey == -1, "Phone only: no phone linked, so it stays off and says why");
+  uiPhoneLinked = true;
+  finger(UI_CX, UI_CY + 10, 60);
+  CHECK(uiPhoneOnly && !uiPhoneOnlyNoPhone && setKey == UI_SET_PHONE && setVal == 1, "Phone only: a tap turns it on");
+  finger(UI_CX, UI_CY + 10, 60);
+  CHECK(!uiPhoneOnly && setKey == UI_SET_PHONE && setVal == 0, "Phone only: a second tap turns it off");
+  uiPhoneLinked = false;
   finger(UI_CX + 100, UI_CY - 60, 200, UI_CX - 100, UI_CY - 60);
-  CHECK(uiShlPage == UI_PG_DOUBLE, "the last page stays the last");
+  CHECK(uiShlPage == UI_PG_N - 1, "the last page stays the last");
   uiPwrPress(now);
   CHECK(uiMenuOn() && uiShl == UI_SHL_HOME, "PWR on a settings page goes back to the launcher");
   uiPwrPress(now);

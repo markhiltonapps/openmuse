@@ -390,6 +390,7 @@ export class DeviceBridge {
         if (event.key === "batterySaver") save({ batterySaver: value !== 0 });
         if (event.key === "raiseToWake") save({ raiseToWake: value !== 0 });
         if (event.key === "autoRotate") save({ autoRotate: value !== 0 });
+        if (event.key === "phoneOnly") save({ phoneOnly: value !== 0 });
         if (event.key === "doublePress" && DOUBLE_PRESS[value])
           save({ doublePress: DOUBLE_PRESS[value] });
       }

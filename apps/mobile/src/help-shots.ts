@@ -55,7 +55,7 @@ export const HELP_SHOTS: Record<string, { width: number; height: number }> = {
   urgent: { width: 720, height: 1558 },
   "watch-buttons": { width: 720, height: 600 },
   "watch-screens": { width: 720, height: 1070 },
-  "watch-phone": { width: 720, height: 720 },
+  "watch-phone": { width: 720, height: 1070 },
   "watch-wifi": { width: 720, height: 720 },
   "watch-wifi-add": { width: 720, height: 2769 },
   watchdescribe: { width: 720, height: 2308 },

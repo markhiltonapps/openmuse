@@ -124,3 +124,18 @@ static bool linkFeed(LinkJoiner &j, const uint8_t *packet, int length) {
   }
   return false;
 }
+
+// Settings > Phone only: what to do with the server's value (po, 0 or 1) in an idle push.
+//   confirm: it agrees with a change made on the watch that wasn't confirmed yet (always, however soon it comes).
+//   ignore:  it disagrees with that unconfirmed change and came within 30 s of the watch sending it: the server's older value.
+//   take:    a newer choice (by voice): queue it until Neddy's answer has played (also when it replaces a value still queued).
+//   nothing: it agrees and nothing is waiting.
+enum { PO_NOTHING, PO_CONFIRM, PO_IGNORE, PO_TAKE };
+static int phoneOnlyPush(int po, bool phoneOnly, bool unconfirmed, unsigned long msSinceSent, bool sentEver, bool wantQueued) {
+  if (po < 0) return PO_NOTHING;
+  bool agrees = (po != 0) == phoneOnly;
+  if (unconfirmed && agrees) return PO_CONFIRM;
+  if (unconfirmed && (!sentEver || msSinceSent < 30000UL)) return PO_IGNORE;   // (not sent yet since a restart: it is, on connecting)
+  if (!agrees || wantQueued) return PO_TAKE;
+  return PO_NOTHING;
+}

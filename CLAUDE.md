@@ -928,6 +928,12 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   names, passwords) travels as hex: its JSON reader changes curly quotes for the screen. A change the device can't check
   at once (a password for a network it isn't near) must say so plainly, and how it's fixed if wrong. Every app action on
   the watch also needs a voice action (`forget_wifi`), except typing a password, which is never said out loud.
+- **A setting that switches the link itself (Phone only, 2026-12-02):** unlike brightness, a stale value from the server cuts the
+  connection that would have corrected it. A change made on the device stays "unconfirmed" (saved) and is resent on every connection
+  until the server says it back; an agreeing push always confirms (never behind the 4 s echo gate), a disagreeing one is ignored only
+  briefly after the device sent its own, and a later one is a newer choice. A voice change that moves the link waits until the answer
+  has played. Put such decisions in a pure function the PC tests can run (`phoneOnlyPush`); the usability reviewer found a new loop in
+  each of three rounds.
 - **Two paths to one server for one device (owner, 2026-12-02: the watch through the phone over Bluetooth):** the server keeps one
   connection per device, so the watch and the phone app must never both hold it: the watch alone decides (it hands the app its
   token only after Neddy is unreachable over Wi-Fi for a while, and says "bye" to take it back), and the app never retries what

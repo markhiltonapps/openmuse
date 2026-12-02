@@ -18,7 +18,7 @@
 #pragma once
 
 enum { UI_SET_ANIM = 1, UI_SET_FACE = 2, UI_SET_VOLUME = 3, UI_SET_BRIGHT = 4, UI_SET_DIM = 5, UI_SET_OFF = 6, UI_SET_ACCENT = 7,
-       UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11 };
+       UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11, UI_SET_PHONE = 12 };
 enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_LINKPHONE = 3 };
 enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO, UI_SHL_FACE };
 static int uiShl = UI_SHL_HOME, uiShlPage = 0;
@@ -139,10 +139,14 @@ static void uiDrawRecPage() {
 
 // ---- Settings: one a page
 #if NEDDY_ROUND
-enum { UI_PG_BRIGHT, UI_PG_VOLUME, UI_PG_DIM, UI_PG_OFF, UI_PG_COLOUR, UI_PG_SAVER, UI_PG_RAISE, UI_PG_ROTATE, UI_PG_ANIM, UI_PG_DOUBLE, UI_PG_N };
+enum { UI_PG_BRIGHT, UI_PG_VOLUME, UI_PG_DIM, UI_PG_OFF, UI_PG_COLOUR, UI_PG_SAVER, UI_PG_RAISE, UI_PG_ROTATE, UI_PG_ANIM, UI_PG_DOUBLE, UI_PG_PHONE, UI_PG_N };
 #else
-enum { UI_PG_BRIGHT, UI_PG_VOLUME, UI_PG_DIM, UI_PG_OFF, UI_PG_COLOUR, UI_PG_SAVER, UI_PG_RAISE, UI_PG_ANIM, UI_PG_DOUBLE, UI_PG_N, UI_PG_ROTATE = 99 };   // (the rectangle doesn't turn)
+enum { UI_PG_BRIGHT, UI_PG_VOLUME, UI_PG_DIM, UI_PG_OFF, UI_PG_COLOUR, UI_PG_SAVER, UI_PG_RAISE, UI_PG_ANIM, UI_PG_DOUBLE, UI_PG_PHONE, UI_PG_N, UI_PG_ROTATE = 99 };   // (the rectangle doesn't turn)
 #endif
+// Phone only: Wi-Fi stays off and the watch talks through the linked phone (to try the phone link at home, or to save the
+// watch's battery while the phone is with you anyway). Saved on the watch; the sketch keeps it and tells the server.
+static bool uiPhoneOnly = false;
+static bool uiPhoneOnlyNoPhone = false;   // tapped with no phone linked: the page says to link one first (until the page is drawn again)
 static const int UI_DIM_STEPS[6] = { 0, 15, 30, 60, 120, 300 };       // seconds; 0 = never dims
 static const int UI_OFF_STEPS[6] = { 0, 60, 120, 300, 600, 1800 };    // seconds; 0 = never goes dark by itself
 static int uiDimNow() { return !uiIdle.dim ? 0 : (uiIdle.dimAfter > 0 ? uiIdle.dimAfter : 60); }
@@ -234,9 +238,9 @@ static void uiDrawChoices(int n, int chosen, const int *icons, const uint16_t *c
   uiShPaint(UI_CX - 200, (int)y - 52, 400, 104);
 }
 #if NEDDY_ROUND
-static const char *const UI_PG_TITLES[UI_PG_N] = { "BRIGHTNESS", "VOLUME", "DIM AFTER", "SCREEN OFF AFTER", "COLOR", "BATTERY SAVER", "RAISE TO WAKE", "AUTO-ROTATE", "ANIMATION", "DOUBLE PRESS" };
+static const char *const UI_PG_TITLES[UI_PG_N] = { "BRIGHTNESS", "VOLUME", "DIM AFTER", "SCREEN OFF AFTER", "COLOR", "BATTERY SAVER", "RAISE TO WAKE", "AUTO-ROTATE", "ANIMATION", "DOUBLE PRESS", "PHONE ONLY" };
 #else
-static const char *const UI_PG_TITLES[UI_PG_N] = { "BRIGHTNESS", "VOLUME", "DIM AFTER", "SCREEN OFF AFTER", "COLOR", "BATTERY SAVER", "RAISE TO WAKE", "ANIMATION", "DOUBLE PRESS" };
+static const char *const UI_PG_TITLES[UI_PG_N] = { "BRIGHTNESS", "VOLUME", "DIM AFTER", "SCREEN OFF AFTER", "COLOR", "BATTERY SAVER", "RAISE TO WAKE", "ANIMATION", "DOUBLE PRESS", "PHONE ONLY" };
 #endif
 static void uiDrawSettingValue() {
   char t[24];
@@ -254,6 +258,9 @@ static void uiDrawSettingValue() {
     case UI_PG_SAVER: uiDrawToggle(uiSaver, uiSaver ? "Wi-Fi rests between messages" : "faster answers"); break;
     case UI_PG_RAISE: uiDrawToggle(uiIdle.raise, uiIdle.raise ? "lift your wrist to brighten" : ""); break;
     case UI_PG_ROTATE: uiDrawToggle(uiIdle.rotate, uiIdle.rotate ? "stays upright when you turn it" : "always this way up"); break;
+    case UI_PG_PHONE:
+      uiDrawToggle(uiPhoneOnly, uiPhoneOnlyNoPhone ? "Link a phone first (Info)" : uiPhoneOnly ? "Wi-Fi off: talks via phone" : uiPhoneLinked ? "Wi-Fi first, then phone" : "Needs a linked phone");
+      break;
     case UI_PG_ANIM: {
       static const int icons[3] = { UI_IC_BARS1, UI_IC_BARS2, UI_IC_BARS3 };
       uiDrawChoices(3, uiFpsLevel, icons, nullptr, uiFpsLevel == 0 ? "Saver" : uiFpsLevel == 2 ? "Smooth" : "Normal", uiAcc());
@@ -270,6 +277,7 @@ static void uiDrawSettingValue() {
   }
 }
 static void uiDrawSettings() {
+  uiPhoneOnlyNoPhone = false;
   uiTopTitle("SETTINGS", UI_LABEL);
   uiShClear(); uiPageDotsAdd(UI_PG_N, uiShlPage, false); uiShPaintAll();
   uiTrackedCentered(NFONT_MID, UI_CX, uiPageLabelY(), UI_PG_TITLES[uiShlPage], UI_WHITE, 5);
@@ -328,14 +336,14 @@ static void uiDrawInfo() {
     snprintf(c, sizeof(c), "%s", uiInfo.board && uiInfo.board[0] ? uiInfo.board : "-");
     uiInfoRow(y + 54, "MEMORY", b); uiInfoRow(y + 140, "BOARD", c);
   } else if (uiShlPage == UI_INFO_WIFI) {
-    if (uiInfo.wifi[0]) snprintf(a, sizeof(a), "%s", uiInfo.wifi); else snprintf(a, sizeof(a), uiNet == UI_NET_LOOKING ? "Looking..." : "Not connected");
+    if (uiInfo.wifi[0]) snprintf(a, sizeof(a), "%s", uiInfo.wifi); else snprintf(a, sizeof(a), uiPhoneOnly ? "Off: phone only" : uiNet == UI_NET_LOOKING ? "Looking..." : "Not connected");
     if (uiInfo.wifiSaved == 1) snprintf(b, sizeof(b), "1 network"); else snprintf(b, sizeof(b), "%d networks", uiInfo.wifiSaved);
     uiInfoRow(y + 54, "CONNECTED TO", a, !uiInfo.wifi[0]); uiInfoRow(y + 140, "SAVED", b);
     uiDrawAddWifi();
   } else if (uiShlPage == UI_INFO_PHONE) {
     uiInfoRow(y + 54, "STATUS", uiInfo.phone && uiInfo.phone[0] ? uiInfo.phone : "Not set up", !uiInfo.phoneOk);
-    uiTextCentered(NFONT_MID, y + 150, "Talk through your phone", UI_LABEL);
-    uiTextCentered(NFONT_MID, y + 184, "when there's no Wi-Fi", UI_LABEL);
+    uiTextCentered(NFONT_MID, y + 150, uiPhoneOnly ? "Phone only is on:" : "Talk through your phone", UI_LABEL);
+    uiTextCentered(NFONT_MID, y + 184, uiPhoneOnly ? "Wi-Fi stays off" : "when there's no Wi-Fi", UI_LABEL);
     uiDrawAddWifi(uiInfo.phoneKnown ? "CHANGE PHONE" : "LINK A PHONE");
   } else {
     uiDrawRestart(0);
@@ -513,9 +521,12 @@ static void uiSettingsTap(int x, int y) {
     if (p == UI_PG_DIM) { uiIdle.dim = steps[i] > 0; uiIdle.dimAfter = steps[i]; uiSetting(UI_SET_DIM, steps[i]); }
     else { uiIdle.offAfter = steps[i]; uiSetting(UI_SET_OFF, steps[i]); }
     uiDrawSettingValue();
-  } else if (p == UI_PG_SAVER || p == UI_PG_RAISE || p == UI_PG_ROTATE) {
+  } else if (p == UI_PG_SAVER || p == UI_PG_RAISE || p == UI_PG_ROTATE || p == UI_PG_PHONE) {
     if (fabsf((float)(y - (UI_CY + 10))) > 120) return;
-    if (p == UI_PG_SAVER) { uiSaver = !uiSaver; uiSetting(UI_SET_SAVER, uiSaver ? 1 : 0); }
+    if (p == UI_PG_PHONE) {
+      if (!uiPhoneOnly && !uiPhoneLinked) uiPhoneOnlyNoPhone = true;   // nothing to talk through: say so, and stay off
+      else { uiPhoneOnly = !uiPhoneOnly; uiPhoneOnlyNoPhone = false; uiSetting(UI_SET_PHONE, uiPhoneOnly ? 1 : 0); }
+    } else if (p == UI_PG_SAVER) { uiSaver = !uiSaver; uiSetting(UI_SET_SAVER, uiSaver ? 1 : 0); }
     else if (p == UI_PG_ROTATE) { uiIdle.rotate = !uiIdle.rotate; uiSetting(UI_SET_ROTATE, uiIdle.rotate ? 1 : 0); }
     else { uiIdle.raise = !uiIdle.raise; uiSetting(UI_SET_RAISE, uiIdle.raise ? 1 : 0); }
     uiDrawSettingValue();
