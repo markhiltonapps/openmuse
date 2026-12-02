@@ -10,6 +10,8 @@ The Help guide's picture of the watch's own screens (topic "watch-screens"), mad
   point at: 1 the launcher, 2 Record, 3 Settings, 4 Info, 5 the face picker, 6 the Neddy face. Check apps/mobile/src/help-shots.ts has its size (printed below).
   With "wifi" after the folder (python3 firmware/tools/watch_help_shot.py /tmp/frames wifi) it makes watch-wifi-{light,dark}.webp
   instead (topic "watch-wifi"), 2x2: 1 Info's Wi-Fi page with Add Wi-Fi, 2 the Add a Wi-Fi code, 3 the No Wi-Fi screen, 4 Saved on the watch.
+  With "phone" it makes watch-phone-{light,dark}.webp (topic "watch-phone"), 2x2: 1 Info's Phone page with LINK A PHONE, 2 waiting for
+  the phone, 3 the code to type on the phone, 4 the Phone page once the watch talks through the phone.
 """
 import os, sys
 from PIL import Image, ImageDraw, ImageFont
@@ -17,9 +19,12 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'apps', 'mobile', 'public', 'help', 'shots')
 FRAMES = sys.argv[1] if len(sys.argv) > 1 else '/tmp/frames'
-WIFI = len(sys.argv) > 2 and sys.argv[2] == 'wifi'
-SCREENS = ['q2_info', 'w6_add_join', 's6b_no_wifi', 's6e_rec_saved'] if WIFI else ['m1_launcher', 'n2_record_2', 'p0_setting', 'q0_info', 'p1_face_picker', 'f3b_neddy_1010']   # the numbers, in order
-NAME = 'watch-wifi' if WIFI else 'watch-screens'
+KIND = sys.argv[2] if len(sys.argv) > 2 else ''
+WIFI = KIND == 'wifi'
+SCREENS = (['q2_info', 'w6_add_join', 's6b_no_wifi', 's6e_rec_saved'] if WIFI else
+           ['q3_info', 'y1_phone_wait', 'y2_phone_code', 'q3b_info_phone_linked'] if KIND == 'phone' else
+           ['m1_launcher', 'n2_record_2', 'p0_setting', 'q0_info', 'p1_face_picker', 'f3b_neddy_1010'])   # the numbers, in order
+NAME = 'watch-wifi' if WIFI else 'watch-phone' if KIND == 'phone' else 'watch-screens'
 BLUE = (20, 115, 200)                                               # the marks' blue (scripts/help-shots.mjs)
 W, GAP, PAD = 720, 20, 20
 COLS = 2

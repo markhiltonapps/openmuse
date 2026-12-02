@@ -10,7 +10,8 @@
 //     raise to wake, animation and what a double press of PWR does. Every one can also be changed by asking Neddy.
 //   Watch face (the clock icon): each face full size; swipe sideways through Info, Analog, Neon and Neddy (his arms are the hands), tap to choose.
 //   Info: swiped up and down: battery, firmware and recording room; memory and the board; Wi-Fi (the one in use, how many are saved,
-//     and Add Wi-Fi, which opens the Wi-Fi setup to save another, such as a phone's hotspot); a Restart button.
+//     and Add Wi-Fi, which opens the Wi-Fi setup to save another, such as a phone's hotspot); Phone (the link through the Neddy watch
+//     link app, and Link a phone); a Restart button.
 // PWR goes back a step (on the Record pages too: it never starts a recording). Nothing here is left on screen more than 20 s untouched.
 //
 // Included by neddy_ui.h (after the cards and the touch state it uses); drawn with neddy_draw.h, so it works on both screens.
@@ -18,14 +19,14 @@
 
 enum { UI_SET_ANIM = 1, UI_SET_FACE = 2, UI_SET_VOLUME = 3, UI_SET_BRIGHT = 4, UI_SET_DIM = 5, UI_SET_OFF = 6, UI_SET_ACCENT = 7,
        UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11 };
-enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2 };
+enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_LINKPHONE = 3 };
 enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO, UI_SHL_FACE };
 static int uiShl = UI_SHL_HOME, uiShlPage = 0;
 
 static int uiDoublePress = 0;                    // a double press of PWR: 0 starts a recording (the mode used last), 1 talks hands-free, 2 nothing
 static bool uiRecAvailable = false;              // the sketch found the recording storage
 static char uiRecSub[28] = "Up to 1 h 40 min";       // how long it can record, or that one is waiting to be sent
-struct UiInfo { char fw[16]; char wifi[28]; int rssi; int heapKb; int psramKb; const char *board; int wifiSaved; };
+struct UiInfo { char fw[16]; char wifi[28]; int rssi; int heapKb; int psramKb; const char *board; int wifiSaved; const char *phone; bool phoneOk; bool phoneKnown; };
 static UiInfo uiInfo = { "", "", 0, 0, 0, "", 0 };
 static bool uiMenuOn() { return uiCard.on && uiCard.kind == UI_CARD_MENU; }
 static bool uiShellHome() { return uiMenuOn() && uiShl == UI_SHL_HOME; }
@@ -286,20 +287,23 @@ static void uiDrawRestart(float f) {
   uiShPaint(UI_CX - 154, UI_CY - 40, 308, 100);
   uiTrackedCentered(NFONT_MID, UI_CX, UI_CY + 10 - NFONT_MID.h / 2, "RESTART", UI_WHITE, 4, fill);
 }
-#define UI_INFO_N 4
-enum { UI_INFO_MAIN, UI_INFO_SYSTEM, UI_INFO_WIFI, UI_INFO_ACTIONS };
+#define UI_INFO_N 5
+enum { UI_INFO_MAIN, UI_INFO_SYSTEM, UI_INFO_WIFI, UI_INFO_PHONE, UI_INFO_ACTIONS };
 // Add Wi-Fi: a plain tap (it only opens the setup, which the big button closes again). A little smaller than Restart (it sits lower on the
 // circle), 260x80, with a 300x112 place to tap, in the accent colour.
 #define UI_ADDWIFI_DY 132                        // its middle, below the centre (clear of the two rows above it)
-static void uiDrawAddWifi() {
+// The same button links a phone on the Phone page (LINK A PHONE: the watch waits for the Neddy watch link app and shows a code).
+static void uiDrawAddWifi(const char *label = "ADD WI-FI") {
   const uint16_t fill = uiBlend(UI_BLACK, uiAcc(), 0.32f);
   uiShClear();
   uiShAdd(UI_SH_BOX, UI_CX, UI_CY + UI_ADDWIFI_DY, 130, 40, 40, 0, fill);
   uiShAdd(UI_SH_BOXRING, UI_CX, UI_CY + UI_ADDWIFI_DY, 130, 40, 40, 3, uiAcc());
   uiShPaint(UI_CX - 134, UI_CY + UI_ADDWIFI_DY - 44, 268, 88);
-  uiTrackedCentered(NFONT_MID, UI_CX, UI_CY + UI_ADDWIFI_DY - NFONT_MID.h / 2, "ADD WI-FI", UI_WHITE, 4, fill);
+  uiTrackedCentered(NFONT_MID, UI_CX, UI_CY + UI_ADDWIFI_DY - NFONT_MID.h / 2, label, UI_WHITE, 4, fill);
 }
-static bool uiOnAddWifi(int x, int y) { return uiShl == UI_SHL_INFO && uiShlPage == UI_INFO_WIFI && abs(x - UI_CX) < 150 && abs(y - (UI_CY + UI_ADDWIFI_DY)) < 56; }
+static bool uiOnInfoButton(int x, int y) { return uiShl == UI_SHL_INFO && abs(x - UI_CX) < 150 && abs(y - (UI_CY + UI_ADDWIFI_DY)) < 56; }
+static bool uiOnAddWifi(int x, int y) { return uiShlPage == UI_INFO_WIFI && uiOnInfoButton(x, y); }
+static bool uiOnLinkPhone(int x, int y) { return uiShlPage == UI_INFO_PHONE && uiOnInfoButton(x, y); }
 static void uiInfoRow(int y, const char *label, const char *value, bool plain = false) {   // plain: a value that isn't good news, in grey
   uiTrackedCentered(NFONT_MID, UI_CX, y, label, UI_LABEL, 4);
   char fit[32]; uiFit(fit, sizeof(fit), NFONT_TITLE, value, 2 * uiHalfAt(y + 60, 36));
@@ -309,7 +313,7 @@ static int uiInfoTop() { return NEDDY_ROUND ? UI_CY - 132 : UI_CY - 136; }
 static void uiDrawInfo() {
   uiTopTitle("NEDDY", UI_LABEL);
   uiShClear(); uiPageDotsAdd(UI_INFO_N, uiShlPage, true); uiShPaintAll();
-  static const char *const heads[UI_INFO_N] = { "INFO", "SYSTEM", "WI-FI", "ACTIONS" };
+  static const char *const heads[UI_INFO_N] = { "INFO", "SYSTEM", "WI-FI", "PHONE", "ACTIONS" };
   int y = uiInfoTop();
   uiTrackedCentered(NFONT_MID, UI_CX, y, heads[uiShlPage], UI_LABEL, 5);
   char a[32], b[32], c[32];
@@ -328,6 +332,11 @@ static void uiDrawInfo() {
     if (uiInfo.wifiSaved == 1) snprintf(b, sizeof(b), "1 network"); else snprintf(b, sizeof(b), "%d networks", uiInfo.wifiSaved);
     uiInfoRow(y + 54, "CONNECTED TO", a, !uiInfo.wifi[0]); uiInfoRow(y + 140, "SAVED", b);
     uiDrawAddWifi();
+  } else if (uiShlPage == UI_INFO_PHONE) {
+    uiInfoRow(y + 54, "STATUS", uiInfo.phone && uiInfo.phone[0] ? uiInfo.phone : "Not set up", !uiInfo.phoneOk);
+    uiTextCentered(NFONT_MID, y + 150, "Talk through your phone", UI_LABEL);
+    uiTextCentered(NFONT_MID, y + 184, "when there's no Wi-Fi", UI_LABEL);
+    uiDrawAddWifi(uiInfo.phoneKnown ? "CHANGE PHONE" : "LINK A PHONE");
   } else {
     uiDrawRestart(0);
     uiTextCentered(NFONT_MID, UI_CY + 84, "Hold to restart the watch", UI_LABEL);
@@ -681,6 +690,7 @@ static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
         else if (uiShl == UI_SHL_SET) uiSettingsTap(uiSt.x0, uiSt.y0);
         else if (uiShl == UI_SHL_FACE) uiFaceTap(ms, uiSt.x0, uiSt.y0, uiSt.samples, uiSt.at);
         else if (uiOnAddWifi(uiSt.x0, uiSt.y0) && uiOut.action) { uiClearCard(); uiOut.action(UI_ACT_ADDWIFI); }
+        else if (uiOnLinkPhone(uiSt.x0, uiSt.y0) && uiOut.action) { uiClearCard(); uiOut.action(UI_ACT_LINKPHONE); }
       }
     }
   }

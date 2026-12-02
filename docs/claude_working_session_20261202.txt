@@ -82,3 +82,69 @@ Pending
 - Owner asked for Bluetooth: he chose "the watch talks via the phone" (the phone's internet, no Wi-Fi or
   hotspot needed). That needs a Neddy Android app on the phone; plan and questions to follow.
 - Owner decisions still open from before: porting the upstream security fixes, the weekly upstream check.
+
+Bluetooth: the watch talks through the phone (owner's choice: "Watch talks via phone")
+====================================================================================
+Owner's decisions: a small Android bridge app (not the whole Neddy app), installed from a downloaded APK; Android first.
+Plan and protocol: docs/WATCH-BLUETOOTH-PLAN.md. Default (still to confirm with the owner): Wi-Fi first, the phone when Wi-Fi
+can't reach Neddy.
+
+What was built
+--------------
+- Link format (firmware/neddy_device/neddy_link.h, mirrored in the app's Link.kt): messages split into Bluetooth packets
+  (first/last bits + a count), types T (the websocket's JSON), A (sound), C (watch <-> app control). Sound is IMA ADPCM at
+  16 kHz in 20 ms blocks (164 bytes, 64 kbit/s), each block carrying its own start state; the app turns it into the 16-bit
+  sound the server expects, so the server didn't change. tools/link_test.cpp (56 checks, 33 dB signal-to-noise) writes shared
+  test vectors; the app's LinkTest.kt (4 tests) checks the same bytes.
+- Android app (apps/android-bridge, "Neddy watch link", Kotlin, minSdk 26, OkHttp): one screen built in code (Find my watch,
+  status, Let it run in the background, Turn the link off, Forget this watch); a foreground service (connectedDevice) holding the
+  Bluetooth link and Neddy's websocket, opened with the watch's own token, which the watch hands over only on the encrypted,
+  bonded link; packets wait their turn (one Bluetooth write at a time); reconnects with back-off; starts again after the
+  phone restarts. Built here with the Android command-line tools (scratchpad) and Gradle 8.14.3; Maven Central answers 429 to
+  this machine, so the build uses Google's mirror of it first. Lint: no errors. The APK is served from the web app:
+  apps/mobile/public/downloads/neddy-watch-link.apk, with a page at /watch-link.html (Caddy serves .apk as an Android package).
+- Watch (neddy_device.ino "Phone link"): a Bluetooth service (Bluedroid, arduino-esp32 3.3.11 API checked against the real
+  headers: static BLESecurity calls, BLE2902 with encrypted-only permissions), a random six-digit pairing code shown on the
+  watch, one remembered phone (others are turned away and their bond removed), netText()/netAudio() send to the websocket or
+  the phone, and the phone's messages go through the same onSocket() handler. The token goes to the app only after ~15 s
+  without Neddy over Wi-Fi (two connections for one watch would keep replacing each other on the server). On the phone link
+  Wi-Fi is off; losing the phone starts the Wi-Fi search again. Recordings still wait for Wi-Fi. If the Wi-Fi setup by
+  Bluetooth ran since the watch started, its memory is gone until a restart (the watch says so).
+- Watch screens: Info has a fifth page, PHONE (status + LINK A PHONE); linking screens (waiting, the code, linked, didn't
+  link, restart first). touch_test (189 checks, both boards), ui_sim (0 odd windows, both shapes), sketch syntax check against
+  strict Bluetooth stubs shaped like 3.3.11, Arduino-names check: all pass.
+- Server: the watch's status report says "via":"phone"; the agent says it's talking through the phone instead of a Wi-Fi
+  strength. The watch's voice rules hand off "is it talking through my phone".
+- Help: new topic "Use your watch through your phone (Android)" (watch-phone, picture with marks 1-4); watch-screens and
+  watch-wifi mention it; the watch-screens and watch-wifi pictures were retaken (Info now has five page dots).
+
+Not tried for real
+------------------
+Nothing here has run on a real watch or phone: no Bluetooth hardware, no Android emulator in the sandbox, no real Arduino core.
+The Android app's screen has no picture for the same reason. Expect the owner's first build and first link to find things.
+
+Bluetooth reviews (Design division)
+-----------------------------------
+- Visual: round 1 changes (Android 15 edge-to-edge, ripples, a quiet red Forget with a confirm, a real notification
+  icon, the download page's spacing and unbroken "Wi-Fi"); round 2 (picture showed the wrong button, primary ripple, the
+  Android 8.0 navigation bar); round 3 signed off.
+- Copy: rounds 1-3 (names Info › Phone › LINK A PHONE everywhere, facts that matched the code, "Can't reach Neddy" instead of
+  claiming the phone is offline, PWR on the 2.06 named the first time); round 4 signed off ("About 1 second").
+- Usability: five rounds, each finding real behaviour bugs: the app not reconnecting; the watch and app fighting over the
+  server connection (bye, close code 4000); a token-resend loop; never returning to Wi-Fi (now an async look every 5 min,
+  every minute with a recording waiting, backing off to an hour when a return goes nowhere, 45 s grace, 120 s on a Wi-Fi
+  that reached Neddy before); phones changing their Bluetooth address (no address comparison: a new phone can pair only
+  while LINK A PHONE shows its random code; other bonds are removed on a new link); a Wi-Fi that joins but reaches nothing
+  (the phone takes over after 45 s; Bluetooth starts 30 s after Neddy is lost, never during an upload); 401 vs 503 (the
+  server now answers 503 when its lookup fails; the app believes a 401 only twice a minute apart); strikes only for
+  security endings; never dropping the phone while Neddy answers.
+
+Board checks for the owner's first build (can't be done here)
+-------------------------------------------------------------
+- Compile with core 3.3.11: the BLE calls were checked against the real 3.3.11 headers and strict stubs, not a real build.
+- Memory: once Bluetooth starts it stays on until a restart. Check the free internal heap (and largest block) with a
+  linked phone: a recording upload (HTTPS) and the websocket's TLS must still fit. Send a 2-minute recording with the
+  phone nearby.
+- Linking: Android should ask for the code when the app turns notifications on (the descriptor needs an encrypted link).
+- Sound through the phone: quality and lag (ADPCM 64 kbit/s each way); the app's write queue drops sound if over 3 s behind.
+- After a phone restart, the link starting by itself (boot receiver + connected-device foreground service).

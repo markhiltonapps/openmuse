@@ -574,3 +574,16 @@ test("a Wi-Fi typed in the app goes to the watch as hex and comes back as its sa
   assert.equal(deviceBridge.wifiList(device.id), null);
   await stop();
 });
+
+test("a lookup that fails is a 503, never the 401 that tells a watch it was removed", async () => {
+  const { url, stop, devices, token } = await bridge();
+  const real = devices.authenticate.bind(devices);
+  devices.authenticate = async () => {
+    throw new Error("database busy");
+  };
+  const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
+  const [error] = (await once(ws, "error")) as [Error];
+  assert.match(error.message, /503/);
+  devices.authenticate = real;
+  await stop();
+});

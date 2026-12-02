@@ -207,7 +207,18 @@ int main(int argc, char **argv) {
   strcpy(uiInfo.fw, "0.2.0"); strcpy(uiInfo.wifi, "Home Wi-Fi"); uiInfo.heapKb = 172; uiInfo.board = "1.75C round";
   snprintf(uiInfo.wifi, sizeof(uiInfo.wifi), "%s", "Mark's iPhone"); uiInfo.wifiSaved = 3;
   for (int pg = 0; pg < UI_INFO_N; pg++) { uiShellGo(UI_SHL_INFO, pg); uiTick(500500 + pg); char nm[40]; snprintf(nm, sizeof nm, "q%d_info", pg); save(dir, nm); }
+  uiInfo.phone = "Talking through it"; uiInfo.phoneOk = true; uiInfo.phoneKnown = true;
+  uiShellGo(UI_SHL_INFO, UI_INFO_PHONE); uiTick(500560); save(dir, "q3b_info_phone_linked");
+  uiInfo.phone = nullptr; uiInfo.phoneOk = false; uiInfo.phoneKnown = false;
+  uiShellGo(UI_SHL_INFO, UI_INFO_ACTIONS); uiTick(500570);
   for (int k = 1; k <= 2; k++) { uiDrawRestart(k * 0.5f); char nm[40]; snprintf(nm, sizeof nm, "q3_restart_hold_%d", k * 50); save(dir, nm); }
+  // Linking a phone (Info > Phone > LINK A PHONE)
+  uiPhoneScreen(UI_PHONE_WAIT, ""); save(dir, "y1_phone_wait");
+  uiPhoneScreen(UI_PHONE_CODE, "482913"); save(dir, "y2_phone_code");
+  uiPhoneScreen(UI_PHONE_DONE, ""); save(dir, "y3_phone_done");
+  uiPhoneScreen(UI_PHONE_FAIL, ""); save(dir, "y4_phone_fail");
+  uiPhoneScreen(UI_PHONE_NOBT, ""); save(dir, "y5_phone_restart");
+  uiPhoneScreen(UI_PHONE_TIMEOUT, ""); save(dir, "y6_phone_timeout");
   uiClearCard(); uiRecAvailable = false; uiMotion = true;
   // 13. looking something up: Neddy reads his book, flames flicker (thinking, no words yet)
   uiIdleOn = false; uiClearCard(); uiIdle.have = false; uiSetWords(""); uiSetHeard(""); uiSetMode(UI_THINK); uiMotion = true; uiNextBlink = 999999; uiNextGlance = 999999; uiAll = true;

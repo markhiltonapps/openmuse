@@ -915,3 +915,9 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   names, passwords) travels as hex: its JSON reader changes curly quotes for the screen. A change the device can't check
   at once (a password for a network it isn't near) must say so plainly, and how it's fixed if wrong. Every app action on
   the watch also needs a voice action (`forget_wifi`), except typing a password, which is never said out loud.
+- **Two paths to one server for one device (owner, 2026-12-02: the watch through the phone over Bluetooth):** the server keeps one
+  connection per device, so the watch and the phone app must never both hold it: the watch alone decides (it hands the app its
+  token only after Neddy is unreachable over Wi-Fi for a while, and says "bye" to take it back), and the app never retries what
+  the watch took back (close code 4000). Every "go back" has a wait and a back-off, or two radios ping-pong; every refusal needs
+  two answers before it's believed (a 503 is not a 401). A Wi-Fi that joins is not a Wi-Fi that works. The usability reviewer
+  found a new loop in each of five rounds: walk every state change in both directions before calling a link done.

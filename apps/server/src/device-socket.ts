@@ -201,7 +201,13 @@ export class DeviceBridge {
     socket.on("error", () => undefined);
     const header = request.headers.authorization ?? "";
     const token = /^Bearer (\S+)$/.exec(header)?.[1];
-    const found = await this.devices.authenticate(token).catch(() => null);
+    // A failed lookup (the database busy for a moment) is a 503, not a 401: a 401 tells the watch it was removed.
+    let found: Awaited<ReturnType<Devices["authenticate"]>>;
+    try {
+      found = await this.devices.authenticate(token);
+    } catch {
+      return this.refuse(socket, 503, "Service Unavailable");
+    }
     if (!found) return this.refuse(socket, 401, "Unauthorized");
     this.wss.handleUpgrade(request, socket, head, (ws) => this.connected(ws, found));
   }
@@ -287,6 +293,8 @@ export class DeviceBridge {
       saver?: unknown;
       nap?: unknown;
       rej?: unknown;
+      via?: unknown;
+      phone?: unknown;
     };
     try {
       event = JSON.parse(Buffer.from(bytes).toString("utf8"));
@@ -320,10 +328,12 @@ export class DeviceBridge {
         saver: event.saver === 1,
         napPct: num(event.nap, 0, 100),
         napRefused: num(event.rej, 0, 10_000_000),
+        viaPhone: event.via === "phone",
+        phoneLinked: event.phone === 1 || event.via === "phone",
       };
       this.devices.setStatus(connection.device.id, status);
       this.log(
-        `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, Wi-Fi ${status.wifiDbm ?? "?"} dBm, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}`,
+        `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, ${status.viaPhone ? "through the phone" : `Wi-Fi ${status.wifiDbm ?? "?"} dBm`}, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}`,
       );
       return;
     }

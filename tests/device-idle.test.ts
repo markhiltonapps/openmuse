@@ -10,6 +10,7 @@ import { DeviceBridge } from "../apps/server/src/device-socket.ts";
 import {
   DEFAULT_DEVICE_SETTINGS,
   Devices,
+  describeStatus,
   deviceToolSpecs,
   pairClaimSchema,
   settingsOf,
@@ -814,4 +815,21 @@ test("saved Wi-Fi can be heard and forgotten by voice, with a yes first and a wa
   // The description sends a forget to forget_wifi, never 'remove'.
   assert.match(String(tool.description), /'remove' is never for a Wi-Fi/);
   await db.close();
+});
+
+test("a watch talking through the phone says so in its report, never a made-up Wi-Fi strength", () => {
+  const base = {
+    at: 0,
+    battery: 80,
+    millivolts: null,
+    charging: false,
+    usb: false,
+    upSeconds: 600,
+    connects: 1,
+    saver: true,
+  };
+  assert.match(describeStatus({ ...base, wifiDbm: -60 }, 0), /Wi-Fi -60 dBm/);
+  const phone = describeStatus({ ...base, wifiDbm: null, viaPhone: true }, 0);
+  assert.match(phone, /through the phone/);
+  assert.doesNotMatch(phone, /dBm/);
 });

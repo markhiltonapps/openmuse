@@ -396,6 +396,7 @@ static int uiMode = UI_LINK;
 // While not linked (UI_LINK): what the Wi-Fi is doing, so the line under Neddy says why he can't talk yet.
 enum { UI_NET_OK, UI_NET_LOOKING, UI_NET_NONE };
 static int uiNet = UI_NET_OK;
+static bool uiPhoneLinked = false;   // a phone is linked for talking when there's no Wi-Fi (the sketch sets it)
 static char uiWords[300], uiHeard[120], uiName[24] = "Neddy", uiDiag1[72], uiDiag2[72], uiIdleDbg[72], uiImuDbg[48];
 static float uiLevel = 0;            // 0..1, how loud the person is (while listening)
 static bool uiShowDiag = false;      // the two small lines of numbers at the bottom
@@ -1402,6 +1403,55 @@ static void uiSetupScreen(int stage, const char *ssid, const char *qrText, const
   }
 }
 
+// ---- Linking a phone (Info > Phone > LINK A PHONE). The sketch decides the stage; this only draws. Everything sits around the centre so the
+// round screen shows all of it. The code is the Bluetooth passkey the phone asks for: six digits, shown as "482 913", as big as fits.
+enum { UI_PHONE_WAIT = 1, UI_PHONE_CODE, UI_PHONE_DONE, UI_PHONE_FAIL, UI_PHONE_NOBT, UI_PHONE_TIMEOUT };
+// "Waiting for your phone" with 0-3 dots, redrawn alone every half second so the screen doesn't look frozen.
+static void uiPhoneWaiting(int dots) {
+  const int y = (UI_CY + 84) & ~1;
+  uiOut.fill(0, y - 4, UI_W, (NFONT_MID.h + 8) & ~1, UI_BLACK);
+  static const char *const lines[4] = { "Waiting for your phone", "Waiting for your phone.", "Waiting for your phone..", "Waiting for your phone..." };
+  uiTextCentered(NFONT_MID, y, lines[dots & 3], UI_LABEL);
+}
+static void uiPhoneScreen(int stage, const char *code) {
+  uiMarksBackOnly();                                        // the big button goes back
+  uiOut.fill(0, 0, UI_W, UI_H, UI_BLACK);
+  uiBg = UI_BLACK;
+  const int c = UI_CY;
+  if (stage == UI_PHONE_WAIT) {
+    uiTextCentered(NFONT_TITLE, c - 128, "Link a phone", UI_WHITE);
+    uiTextCentered(NFONT_MID, c - 56, "On your phone, open", UI_GREY);
+    uiTextCentered(NFONT_MID, c - 22, "Neddy watch link", uiAcc());
+    uiTextCentered(NFONT_MID, c + 12, "and tap Find my watch", UI_GREY);
+    uiPhoneWaiting(0);
+  } else if (stage == UI_PHONE_CODE) {
+    char shown[8];
+    snprintf(shown, sizeof(shown), "%.3s %.3s", code, strlen(code) > 3 ? code + 3 : "");
+    uiTextCentered(NFONT_MID, c - 106, "When your phone asks,", UI_WHITE);
+    uiTextCentered(NFONT_MID, c - 72, "type this code", UI_WHITE);
+    uiTextCentered(NFONT_HUGE, c - 24, shown, uiAcc());
+  } else if (stage == UI_PHONE_DONE) {
+    uiTextCentered(NFONT_TITLE, c - 60, "Phone linked", uiAcc());
+    uiTextCentered(NFONT_MID, c + 4, "With no Wi-Fi, I talk", UI_WHITE);
+    uiTextCentered(NFONT_MID, c + 38, "through your phone", UI_WHITE);
+  } else if (stage == UI_PHONE_TIMEOUT) {
+    uiTextCentered(NFONT_TITLE, c - 60, "No phone linked", UI_AMBER);
+    uiTextCentered(NFONT_MID, c + 4, "Tap LINK A PHONE", UI_WHITE);
+    uiTextCentered(NFONT_MID, c + 38, "to try again", UI_WHITE);
+  } else if (stage == UI_PHONE_NOBT) {
+    uiTextCentered(NFONT_TITLE, c - 80, "Restart first", UI_AMBER);
+    uiTextCentered(NFONT_MID, c - 10, "After Wi-Fi setup,", UI_WHITE);
+    uiTextCentered(NFONT_MID, c + 24, "restart the watch", UI_WHITE);
+    uiTextCentered(NFONT_MID, c + 58, "(Info > Actions), then", UI_GREY);
+    uiTextCentered(NFONT_MID, c + 92, "tap LINK A PHONE", UI_GREY);
+  } else {
+    uiTextCentered(NFONT_TITLE, c - 80, "Didn't link", UI_AMBER);
+    uiTextCentered(NFONT_MID, c - 10, "Check the code and", UI_WHITE);
+    uiTextCentered(NFONT_MID, c + 24, "try again: on your phone,", UI_WHITE);
+    uiTextCentered(NFONT_MID, c + 58, "tap Find my watch", uiAcc());
+  }
+}
+
 // A small line at the bottom of the setup screens: what the phone has asked the watch for so far (so a stuck setup can be read from a photo).
 static void uiSetupDiag(const char *line) {
   const int y = NEDDY_ROUND ? UI_H - 64 : 470;
@@ -1996,7 +2046,7 @@ static void uiDrawText() {
     if (lines > 9) lines = 9;
     if (lines > 0) uiParagraph(NFONT_BODY, y, uiWords, UI_WHITE, UI_WORDS_W, lines, step);
   } else if (uiMode == UI_LINK && uiNet == UI_NET_NONE) {
-    uiParagraph(NFONT_MID, y, "Record still works. Talking needs Wi-Fi.", UI_GREY, 260, 2, NFONT_MID.h + 2);   // (narrow: two even lines, clear of the rim marks)
+    uiParagraph(NFONT_MID, y, uiPhoneLinked ? "Record still works. Talking needs Wi-Fi or your phone." : "Record still works. Talking needs Wi-Fi.", UI_GREY, 260, uiPhoneLinked ? 3 : 2, NFONT_MID.h + 2);   // (narrow: two even lines, clear of the rim marks)
   } else if (uiMode == UI_LINK && uiNet == UI_NET_LOOKING) {
     uiTextCentered(NFONT_MID, y, "Record still works.", UI_GREY);
   } else if (!uiSmall && uiName[0]) {

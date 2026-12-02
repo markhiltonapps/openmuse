@@ -28,8 +28,11 @@
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
+#include <BLESecurity.h>
+#include <BLE2902.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
+#include "freertos/message_buffer.h"
 #include "Arduino_GFX_Library.h"
 #include "settings.h"
 // A partition scheme too small for the program (scenes included, about 4.4 MB) stops the build here with the fix, instead of "Sketch too big" later.
@@ -87,6 +90,7 @@ Arduino_GFX *gfx = new Arduino_CO5300(bus, PIN_LCD_RESET, 0 /* rotation */, BOAR
 
 // ---------------------------------------------------------------- the screen (the drawing is in neddy_ui.h)
 #include "neddy_ui.h"
+#include "neddy_link.h"
 #include "neddy_scene.h"     // Neddy's animated scenes (recording, weather): JPEG frames in flash, decoded one at a time
 #include "neddy_setup_page.h"
 #include "neddy_raise.h"
@@ -179,6 +183,18 @@ static void wifiAppMessage(const String &kind, const String &text);
 
 static WebSocketsClient ws;
 static bool wsUp = false;
+// Everything to Neddy goes through these two: the websocket on Wi-Fi, or the Bluetooth link to the phone app (see "Phone link" below).
+static void netText(const char *text);
+static void netAudio(const int16_t *mono, size_t frames);
+static int phoneLinkRun();
+static void phoneTurn();
+static bool onPhone = false;   // talking to Neddy through the phone right now (see "Phone link")
+static bool phoneNoNet = false;                  // the app says the phone can't reach Neddy (no internet)
+static bool phoneRefused = false;                // Neddy refused the token (the watch was removed): no more hand-overs until a restart or a new link
+static bool phoneLinkAsked = false;   // LINK A PHONE was tapped: the loop opens the linking screen
+static bool phoneRunning = false;    // the Bluetooth service for the phone is up and advertising
+static bool phoneKnown = false;      // a phone has been linked (remembered across restarts)
+static volatile bool phoneConnected = false;
 // Battery saver (the person's setting, also the default): the Wi-Fi radio sleeps between messages and the processor runs at 160 MHz instead of 240.
 // Neddy's first word may come a moment later. The server says it with the idle facts ("bs"); the watch also tells the server how it is doing (statusLoop).
 #ifndef NEDDY_BATTERY_SAVER
@@ -539,10 +555,13 @@ static void statusLoop() {
   if (statPct >= 0) m += String(",\"battery\":") + statPct;
   if (statMv > 0) m += String(",\"mv\":") + statMv;
   m += String(",\"charging\":") + (statCharging ? 1 : 0) + ",\"usb\":" + (statUsb ? 1 : 0);
-  m += String(",\"rssi\":") + (int)WiFi.RSSI() + ",\"up\":" + (now / 1000) + ",\"connects\":" + wsConnects + ",\"saver\":" + (batterySaver ? 1 : 0);
+  if (phoneKnown) m += ",\"phone\":1";                     // a phone is linked for when there's no Wi-Fi
+  if (onPhone) m += ",\"via\":\"phone\"";                  // through the phone's Bluetooth link (no Wi-Fi strength to give)
+  else m += String(",\"rssi\":") + (int)WiFi.RSSI();
+  m += String(",\"up\":") + (now / 1000) + ",\"connects\":" + wsConnects + ",\"saver\":" + (batterySaver ? 1 : 0);
   if (lastNapPct >= 0) m += String(",\"nap\":") + lastNapPct + ",\"rej\":" + lastNapRefused;   // how much of the last Wi-Fi-off stretch the processor really slept
   m += "}";
-  ws.sendTXT(m.c_str());
+  netText(m.c_str());
 }
 
 // ---------------------------------------------------------------- the motion chip, for raise-to-wake
@@ -1262,7 +1281,7 @@ static void startTalking() {
   flushPlayback = true;
   quietAtPress = millis() - lastRxAt;  // how long since anything came from Neddy
   unsigned long a = millis();
-  ws.sendTXT("{\"type\":\"ptt.start\"}");
+  netText("{\"type\":\"ptt.start\"}");
   unsigned long b = millis();
   setMode(M_LISTEN);
   unsigned long c = millis();
@@ -1280,7 +1299,7 @@ static void stopTalking() {
   if (!held) return;
   held = false;
   uiTouchTalkEnded();  // a touch hold or hands-free talk lets go too
-  ws.sendTXT("{\"type\":\"ptt.end\"}");
+  netText("{\"type\":\"ptt.end\"}");
   releasedAt = millis();
   {
     char note[64];
@@ -1327,7 +1346,7 @@ static void sendMicChunk() {
     if (abs((int)pick) > peak) peak = abs((int)pick);
   }
   unsigned long t1 = millis();
-  ws.sendBIN((uint8_t *)mono, frames * 2);
+  netAudio(mono, frames);
   if (millis() - t1 > slowSend) slowSend = millis() - t1;
   pressBytes += frames * 2;
   if (peak > pressPeak) pressPeak = peak;
@@ -1602,7 +1621,7 @@ static void recTick() {
   }
   if (recState == RS_SEND) { recSendStep(); return; }
   if (recAutoArmed && wsUp && mode == M_READY && recPending()) { recAutoArmed = false; recAutoAt = millis() + 5000; }   // back on Wi-Fi: send it shortly
-  if (recState == RS_IDLE && recPending() && wsUp && mode == M_READY && !held && uiRec.state == UI_RECS_OFF && recAutoAt && millis() > recAutoAt) {
+  if (recState == RS_IDLE && recPending() && wsUp && !onPhone && mode == M_READY && !held && uiRec.state == UI_RECS_OFF && recAutoAt && millis() > recAutoAt) {
     recAutoAt = 0;
     recBeginSend();
   }
@@ -1628,12 +1647,12 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
       wsUp = true;
       wsFailures = 0;
       static String info = String("{\"type\":\"device.info\",\"firmware\":\"") + FIRMWARE_VERSION + "\"}";
-      ws.sendTXT(info.c_str());
+      netText(info.c_str());
       wifiAppMessage("wifi.list", "");                     // the saved networks' names, so the app can show them (and knows this watch can take new ones)
       for (int k = 1; k <= 11; k++) {
         if (pendSetting[k] == PEND_NONE || !settingKey(k)) continue;
         String m = String("{\"type\":\"device.setting\",\"key\":\"") + settingKey(k) + "\",\"value\":" + pendSetting[k] + "}";
-        ws.sendTXT(m.c_str()); pendSetting[k] = PEND_NONE;
+        netText(m.c_str()); pendSetting[k] = PEND_NONE;
       }
       setMode(M_READY);
       break;
@@ -1906,7 +1925,7 @@ static void wifiAppMessage(const String &kind, const String &text) {
   static char out[512];
   String now = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : String("");
   wlReport(wifiList, id.c_str(), ok, now.c_str(), out, sizeof(out));
-  if (wsUp) ws.sendTXT(out);
+  if (wsUp) netText(out);
 }
 static void wifiForget() {
   wlClear(wifiList);
@@ -2236,6 +2255,7 @@ static int wifiSetupBluetooth() {
   bleStatusChar = nullptr;
   BLEDevice::deinit(result == SETUP_DONE);                 // done: the memory goes back to the program (TLS needs it); a tap: keep it so Bluetooth can start again
   if (result == SETUP_DONE) bleMemoryReleased = true;
+  if (result == SETUP_DONE && phoneKnown) { screenBoot("Restarting"); delay(800); ESP.restart(); }   // a linked phone needs Bluetooth back: a restart returns it
   return result;
 }
 
@@ -2478,12 +2498,13 @@ void setup() {
     if (!key) return;
     if (wsUp) {
       String m = String("{\"type\":\"device.setting\",\"key\":\"") + key + "\",\"value\":" + value + "}";
-      ws.sendTXT(m.c_str());
+      netText(m.c_str());
     } else if (which >= 1 && which <= 11) pendSetting[which] = value;   // not connected (asleep with Wi-Fi off): kept and sent once Neddy is back
   };
   uiOut.action = [](int what) {
     if (what == UI_ACT_RESTART) { screenBoot("Restarting"); delay(400); ESP.restart(); }
     else if (what == UI_ACT_ADDWIFI) wifiAddStart();
+    else if (what == UI_ACT_LINKPHONE) phoneLinkAsked = true;   // (the loop runs it: not from inside the touch handling)
   };
   strncpy(uiInfo.fw, FIRMWARE_VERSION, sizeof(uiInfo.fw) - 1);
   uiInfo.board = BOARD_LABEL;
@@ -2519,6 +2540,7 @@ void setup() {
     }
   }
   wifiLoadSaved();
+  phoneKnown = prefs.isKey("phone");
   wifiAddAsked = prefs.getBool("addwifi", false);
   if (wifiAddAsked) prefs.remove("addwifi");   // once: a crash in the setup doesn't bring it back for ever
   {                                            // the time from before a restart (the chip's clock runs on through it, not through a flat battery)
@@ -2555,6 +2577,12 @@ static void infoLoop() {
   uiInfo.rssi = WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0;
   uiInfo.heapKb = (int)(ESP.getFreeHeap() / 1024);
   uiInfo.wifiSaved = wifiFromSettings ? 0 : wifiList.n;
+  uiInfo.phoneOk = phoneKnown && !phoneRefused && !phoneNoNet && !(bleMemoryReleased && !phoneRunning);   // good news in the accent colour; problems and "Not set up" in grey
+  uiInfo.phoneKnown = phoneKnown;
+  uiPhoneLinked = phoneKnown;
+  uiInfo.phone = onPhone ? "Talking through it" : !phoneKnown ? "Not set up" : (bleMemoryReleased && !phoneRunning) ? "Restart to use" :
+                 phoneRefused ? "Pair it again" : wsUp ? "Linked, on Wi-Fi" : phoneNoNet ? "Can't reach Neddy" :
+                 phoneConnected ? "Linked" : phoneRunning ? "Waiting for phone" : "Linked";
   uiInfo.psramKb = (int)(ESP.getFreePsram() / 1024);
 }
 
@@ -2566,7 +2594,7 @@ static void micPowerLoop() {
 
 // ---- all-day sleep (see napEnabled above)
 // No Wi-Fi in range, and not in the middle of a look: the radio is off anyway, so with the screen dark the watch naps like the all-day sleep.
-static bool awayResting() { return wifiAway && wj == WJ_IDLE && batterySaver; }
+static bool awayResting() { return wifiAway && wj == WJ_IDLE && batterySaver && !phoneRunning; }   // (not while Bluetooth waits for the phone)
 static void napHwDown() {
   if (napHw) return;
   i2s.end();                    // an I2S port that is switched on keeps the processor from sleeping
@@ -2622,7 +2650,7 @@ static void napCheck() {
   }
   if (uiScreenOff) { if (!napDarkSince) napDarkSince = now; } else napDarkSince = 0;
   bool idle = !held && recState == RS_IDLE && uiRec.state == UI_RECS_OFF && mode == M_READY && wsUp && !plugged && batterySaver && napEnabled && !uiTouchTalk && problemUntil == 0 && pendingDo == DO_NONE;
-  if (napDarkSince && idle && now - napDarkSince >= NAP_WIFI_OFF_AFTER_MS) napSleepWifi();
+  if (napDarkSince && idle && !onPhone && now - napDarkSince >= NAP_WIFI_OFF_AFTER_MS) napSleepWifi();   // (on the phone: Wi-Fi is already off)
 }
 // With Wi-Fi off and the screen dark the processor sleeps between 100 ms naps (a BOOT press wakes it at once). Returns true if it slept.
 static bool napSleep() {
@@ -2650,8 +2678,372 @@ static void problemTurn() {
   }
 }
 
+// ---------------------------------------------------------------- Phone link (docs/WATCH-BLUETOOTH-PLAN.md)
+// With no Wi-Fi that reaches Neddy, the watch talks to Neddy through the "Neddy watch link" app on the person's Android phone: the app holds
+// a Bluetooth link to the watch and the same websocket the watch opens on Wi-Fi (with the watch's own token, which the watch hands over
+// only on the encrypted, bonded link). Messages travel as neddy_link.h packets; sound as 20 ms ADPCM blocks (the app turns them into the
+// 16-bit sound the server expects). One phone is remembered ("phone" in the watch's memory); a new one can pair only while
+// Info > Phone > LINK A PHONE is open, by typing the six-digit code the watch shows.
+#define PHONE_SERVICE "4e656464-7900-4c69-6e6b-000000000001"
+#define PHONE_TO_PHONE "4e656464-7900-4c69-6e6b-000000000002"
+#define PHONE_TO_WATCH "4e656464-7900-4c69-6e6b-000000000003"
+static volatile uint16_t phoneConnId = 0;
+static volatile int phoneRoom = 20;              // bytes one packet may carry (the agreed MTU - 3)
+static volatile bool phoneAuthDone = false, phoneAuthOk = false;
+static volatile uint32_t phonePasskey = 0;
+static volatile bool phonePasskeyNew = false;
+static uint8_t phonePeer[6];                     // the address of the phone that just authenticated
+static bool phonePairing = false;                // LINK A PHONE is open: a new phone may pair
+static bool phoneSentToken = false;
+static BLECharacteristic *phoneTx = nullptr;
+static BLE2902 *phoneCccd = nullptr;
+static MessageBufferHandle_t phoneInbox = nullptr;
+static LinkSplitter phoneSplit = { 0 };
+static LinkJoiner phoneJoin;
+static RecAdpcm phoneEnc = { 0, 0 };
+static int16_t phoneMic[LINK_BLOCK_SAMPLES];
+static int phoneMicFill = 0;
+static unsigned long phoneLostAt = 0;
+static bool phoneAppReady = false;               // the app has said it's listening on this connection
+static unsigned long phoneWifiLookAt = 0;        // when the watch last looked for Wi-Fi while on the phone
+static unsigned long phoneWifiEvery = 300000UL;  // how often it looks (doubles when a return to Wi-Fi came to nothing, up to an hour)
+static bool phoneBackTried = false;              // it left the phone for a Wi-Fi it saw; cleared once Neddy answers over Wi-Fi
+static bool phoneScanning = false;               // a look for Wi-Fi is running (in the background)
+static unsigned long noNeddySince = 0;           // since when Neddy hasn't been reachable over Wi-Fi (0: it is)
+static unsigned long phoneGraceMs = 15000UL;     // how long without Neddy over Wi-Fi before the phone takes over (45 s after a return to Wi-Fi)
+static bool phoneCodeShown = false;              // LINK A PHONE showed a code this time (so a link without one isn't counted as new)
+static unsigned long phoneNagAt = 0;             // when the "open LINK A PHONE first" screen was last shown
+// How long without Neddy over Wi-Fi before the phone takes over: 45 s on a Wi-Fi that's joined (it may only be slow, or a sign-in page)
+// and after a return to Wi-Fi; 15 s with no Wi-Fi at all.
+static bool wifiReachedForGrace();
+static unsigned long phoneGraceNow() {
+  if (WiFi.status() != WL_CONNECTED) return phoneGraceMs;
+  return wifiReachedForGrace() ? 120000UL : 45000UL;     // a Wi-Fi that reached Neddy before is probably only a blip (a deploy): wait longer
+}
+
+class NeddyPhoneServerCb : public BLEServerCallbacks {
+  void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { phoneConnId = param->connect.conn_id; phoneConnected = true; }
+  void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { if (param->disconnect.conn_id == phoneConnId) { phoneConnected = false; phoneAuthOk = false; } BLEDevice::startAdvertising(); }
+  void onMtuChanged(BLEServer *, esp_ble_gatts_cb_param_t *param) override { int r = (int)param->mtu.mtu - 3; phoneRoom = r < 20 ? 20 : r > 512 ? 512 : r; }
+};
+class NeddyPhoneWriteCb : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) override {    // (Bluetooth's own task: the packet waits in the inbox for the loop)
+    auto v = c->getValue();
+    if (phoneInbox && v.length() && v.length() <= 512) xMessageBufferSend(phoneInbox, v.c_str(), v.length(), 0);
+  }
+};
+class NeddyPhoneSecurityCb : public BLESecurityCallbacks {
+  uint32_t onPassKeyRequest() override { return 0; }
+  void onPassKeyNotify(uint32_t key) override { phonePasskey = key; phonePasskeyNew = true; }
+  bool onSecurityRequest() override { return true; }
+  bool onConfirmPIN(uint32_t) override { return phonePairing; }
+  void onAuthenticationComplete(esp_ble_auth_cmpl_t d) override {
+    memcpy(phonePeer, d.bd_addr, 6);
+    phoneAuthOk = d.success;
+    phoneAuthDone = true;
+  }
+};
+
+// Starts the Bluetooth service (once per start of the watch). False when it can't: the Wi-Fi setup by Bluetooth gave its memory back.
+static bool phoneStart() {
+  if (phoneRunning) return true;
+  if (bleMemoryReleased) return false;
+  if (!phoneInbox) phoneInbox = xMessageBufferCreate(6144);
+  linkJoinReset(phoneJoin);
+  char name[24];
+  snprintf(name, sizeof(name), "Neddy %s", deviceName.length() ? deviceName.c_str() : "watch");
+  BLEDevice::init(name);
+  BLEDevice::setMTU(517);
+  BLEDevice::setSecurityCallbacks(new NeddyPhoneSecurityCb());
+  BLESecurity::setAuthenticationMode(true, true, true);   // bonded, protected from a listener in the middle, LE secure connections
+  BLESecurity::setCapability(ESP_IO_CAP_OUT);              // the watch shows a code; the phone types it
+  BLESecurity::setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+  BLESecurity::setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+  BLESecurity::setPassKey(false);                          // a random code (never the library's fixed 123456)...
+  BLESecurity::regenPassKeyOnConnect(true);                // ...and a fresh one for every pairing
+  BLEServer *server = BLEDevice::createServer();
+  if (!server) return false;
+  server->setCallbacks(new NeddyPhoneServerCb());
+  BLEService *svc = server->createService(PHONE_SERVICE);
+  phoneTx = svc->createCharacteristic(PHONE_TO_PHONE, BLECharacteristic::PROPERTY_NOTIFY);
+  phoneTx->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
+  phoneCccd = new BLE2902();
+  phoneCccd->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);   // turning notifications on needs the encrypted link
+  phoneTx->addDescriptor(phoneCccd);
+  BLECharacteristic *rx = svc->createCharacteristic(PHONE_TO_WATCH, BLECharacteristic::PROPERTY_WRITE_NR);
+  rx->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
+  rx->setCallbacks(new NeddyPhoneWriteCb());
+  svc->start();
+  BLEAdvertising *adv = BLEDevice::getAdvertising();
+  adv->addServiceUUID(PHONE_SERVICE);
+  adv->setScanResponse(true);
+  BLEDevice::startAdvertising();
+  phoneRunning = true;
+  LOGLN("[phone] Bluetooth link waiting");
+  return true;
+}
+
+static void phoneSend(char type, const uint8_t *msg, int length) {
+  if (!phoneConnected || !phoneTx || !phoneCccd || !phoneCccd->getNotifications()) return;
+  linkSplit(phoneSplit, type, msg, length, phoneRoom, [](const uint8_t *p, int n) {
+    phoneTx->setValue(p, n);
+    phoneTx->notify();
+    return true;
+  });
+}
+static void phoneControl(const String &json) { phoneSend('C', (const uint8_t *)json.c_str(), json.length()); }
+
+static void netText(const char *text) {
+  if (onPhone) phoneSend('T', (const uint8_t *)text, strlen(text));
+  else ws.sendTXT(text);
+}
+static void netAudio(const int16_t *mono, size_t frames) {
+  if (!onPhone) { ws.sendBIN((uint8_t *)mono, frames * 2); return; }
+  for (size_t i = 0; i < frames; i++) {                     // whole 20 ms blocks to the phone
+    phoneMic[phoneMicFill++] = mono[i];
+    if (phoneMicFill == LINK_BLOCK_SAMPLES) {
+      uint8_t block[LINK_BLOCK_BYTES];
+      linkEncodeBlock(phoneEnc, phoneMic, block);
+      phoneSend('A', block, LINK_BLOCK_BYTES);
+      phoneMicFill = 0;
+    }
+  }
+}
+
+// Leaving the phone: back to looking for Wi-Fi. `giveBack`: tell the app to close its connection and forget the token (the watch is
+// taking over itself), so no retry of the app's takes Neddy's connection back from the watch.
+static void phoneDrop(const char *why, bool giveBack) {
+  if (onPhone) {
+    onPhone = false;
+    phoneLostAt = millis();
+    LOGF("[phone] link to Neddy lost (%s)\n", why);
+    onSocket(WStype_DISCONNECTED, nullptr, 0);
+    WiFi.mode(WIFI_STA);                                   // look for Wi-Fi again
+    wj = WJ_IDLE; wjQuick = true;
+    noNeddySince = millis();                               // Wi-Fi gets its turn before the phone may take over again
+    if (phoneScanning) { WiFi.scanDelete(); phoneScanning = false; }
+    if (giveBack) wjNext = 0;                              // join at once (no back-off left over from before)
+  }
+  if (giveBack && phoneSentToken && phoneConnected) phoneControl("{\"c\":\"bye\"}");
+  if (giveBack) phoneSentToken = false;
+}
+
+// A name for JSON: quotes and backslashes would break the message the app reads.
+static String phoneJsonSafe(const String &s) {
+  String out;
+  for (size_t i = 0; i < s.length() && out.length() < 40; i++) { char ch = s[i]; if (ch == '"' || ch == '\\' || (uint8_t)ch < 0x20) continue; out += ch; }
+  return out;
+}
+
+static void phoneMessage(char type, uint8_t *msg, int length) {
+  if (type == 'A') {
+    static int16_t pcm[LINK_BLOCK_SAMPLES];
+    if (onPhone && linkDecodeBlock(msg, length, pcm)) onSocket(WStype_BIN, (uint8_t *)pcm, sizeof(pcm));
+    return;
+  }
+  static char text[LINK_MAX_MESSAGE + 1];
+  memcpy(text, msg, length);
+  text[length] = 0;
+  if (type == 'T') { if (onPhone) onSocket(WStype_TEXT, (uint8_t *)text, length); return; }
+  String body(text);
+  String c = jsonString(body, "c");
+  if (c == "phone") {                                       // the app is listening (a new connection): the token goes once Wi-Fi can't reach Neddy
+    phoneAppReady = true;
+    phoneSentToken = false;
+  } else if (c == "forget") {                              // the app forgot this watch: the watch forgets the phone too
+    uint8_t known[6];
+    if (prefs.getBytes("phone", known, 6) == 6) esp_ble_remove_bond_device(known);
+    prefs.remove("phone");
+    phoneKnown = false;
+    phoneDrop("the phone forgot the watch", false);
+    phoneSentToken = false;
+    LOGLN("[phone] the app forgot this watch");
+  } else if (c == "server") {
+    bool up = body.indexOf("\"up\":true") >= 0;
+    if (up) {
+      phoneNoNet = false;
+      if (!onPhone && (!phoneSentToken || wsUp)) {           // the watch didn't ask (or reaches Neddy itself): the app stands down
+        phoneControl("{\"c\":\"bye\"}");
+        phoneSentToken = false;
+      } else if (!onPhone) {                                // the watch asked, and Neddy isn't reachable over Wi-Fi (none, or one that joins but goes nowhere)
+        if (socketStarted) ws.disconnect();
+        socketStarted = false;
+        WiFi.disconnect(true, false);                       // the phone carries the link: Wi-Fi off (battery, and the memory Bluetooth needs)
+        WiFi.mode(WIFI_OFF);
+        onPhone = true;
+        phoneWifiLookAt = millis();
+        phoneMicFill = 0; phoneEnc = { 0, 0 };
+        LOGLN("[phone] talking to Neddy through the phone");
+        onSocket(WStype_CONNECTED, nullptr, 0);
+        uiSetNet(UI_NET_OK);
+      }
+    } else if (body.indexOf("\"refused\":true") >= 0) {     // Neddy doesn't know this watch any more: say so, and stop handing the token over
+      phoneRefused = true;
+      phoneDrop("Neddy refused the watch", false);
+      screenProblem("Neddy won't let me in", "I may have been removed from your devices. Unplug me, hold the " BTN_TALK " while plugging back in, keep holding for two seconds, then pair again.");
+      mode = M_PROBLEM;
+      problemUntil = millis() + 15000;
+    } else {                                                // the phone can't reach Neddy (no internet, or Neddy restarting): Wi-Fi again meanwhile; the app keeps trying
+      if (!wsUp) phoneNoNet = true;                         // (not when the watch itself is back on Wi-Fi: that "up:false" is only the app standing down)
+      phoneDrop("the phone has no internet", false);
+    }
+  }
+}
+
+// Linking a phone: LINK A PHONE on the watch, Find my watch in the app, the code typed on the phone. The big button goes back.
+static int phoneLinkRun() {
+  if (!phoneStart()) { uiPhoneScreen(UI_PHONE_NOBT, ""); delay(6000); mode = M_BOOT; setMode(wsUp ? M_READY : M_LINK); return 0; }
+  if (onPhone) phoneDrop("linking a phone", true);          // (the loop stops reading the phone while this screen is up)
+  phonePairing = true;
+  phoneAuthDone = false; phonePasskeyNew = false; phoneCodeShown = false;
+  int stage = UI_PHONE_WAIT;
+  uiPhoneScreen(stage, "");
+  unsigned long started = millis();
+  int result = 0;
+  bool timedOut = true;
+  while (millis() - started < 180000UL) {
+    static unsigned long dotAt = 0;
+    static int dots = 0;
+    if (stage == UI_PHONE_WAIT && millis() - dotAt > 500) { dotAt = millis(); uiPhoneWaiting(++dots); }
+    if (phonePasskeyNew) {
+      phoneCodeShown = true;
+      stage = UI_PHONE_CODE;
+      phonePasskeyNew = false;
+      char code[8]; snprintf(code, sizeof(code), "%06lu", (unsigned long)phonePasskey);
+      uiPhoneScreen(UI_PHONE_CODE, code);
+    }
+    if (phoneAuthDone) {
+      phoneAuthDone = false;
+      if (phoneAuthOk && !phoneCodeShown) continue;          // the linked phone reconnecting by itself: not a new link
+      if (phoneAuthOk) {
+        // One phone: every other bond goes (a phone linked before can't come back without LINK A PHONE).
+        int n = esp_ble_get_bond_device_num();
+        if (n > 0) {
+          esp_ble_bond_dev_t *list = (esp_ble_bond_dev_t *)malloc(sizeof(esp_ble_bond_dev_t) * n);
+          if (list && esp_ble_get_bond_device_list(&n, list) == ESP_OK)
+            for (int i = 0; i < n; i++) if (memcmp(list[i].bd_addr, phonePeer, 6) != 0) esp_ble_remove_bond_device(list[i].bd_addr);
+          free(list);
+        }
+        prefs.putBytes("phone", phonePeer, 6);
+        phoneKnown = true;
+        phoneRefused = false;
+        uiPhoneScreen(UI_PHONE_DONE, "");
+        result = 1;
+        delay(3500);
+        timedOut = false;
+        break;
+      }
+      uiPhoneScreen(UI_PHONE_FAIL, "");
+      delay(4000);
+      stage = UI_PHONE_WAIT;
+      uiPhoneScreen(UI_PHONE_WAIT, "");
+    }
+    if (setupBackPressed()) { timedOut = false; break; }   // the big button: back
+    delay(20);
+  }
+  phonePairing = false;
+  if (timedOut) { uiPhoneScreen(UI_PHONE_TIMEOUT, ""); delay(4000); }
+  mode = M_BOOT;
+  setMode(wsUp ? M_READY : M_LINK);
+  return result;
+}
+
+// Every turn: packets from the phone, a code asked for outside LINK A PHONE, losing the link, Wi-Fi coming back, and when to hand over.
+// A new phone can only pair while LINK A PHONE shows the code (it's random and shown only there), so outside it any phone that finishes
+// encryption is the linked one coming back (phones change their Bluetooth address now and then, so addresses aren't compared).
+static void phoneTurn() {
+  // Since when Neddy hasn't answered over Wi-Fi: counted every turn (even before Bluetooth runs), from the moment it was lost.
+  if (wsUp && !onPhone) {
+    noNeddySince = 0; phoneNoNet = false; phoneRefused = false;   // Neddy answers over Wi-Fi: the token is good, and a return to Wi-Fi worked
+    phoneGraceMs = 15000UL;
+    if (phoneBackTried) { phoneBackTried = false; phoneWifiEvery = 300000UL; }
+  } else if (!noNeddySince) noNeddySince = millis();
+  if (!phoneRunning) return;
+  if (phonePasskeyNew && !phonePairing) {                   // a phone wants to pair but LINK A PHONE isn't open: say where to go, and turn it away
+    phonePasskeyNew = false;
+    BLEDevice::getServer()->disconnect(phoneConnId);
+    if ((phoneNagAt == 0 || millis() - phoneNagAt > 300000UL) && mode != M_LISTEN && mode != M_THINK && mode != M_SPEAK && !held) {
+      phoneNagAt = millis();
+      screenProblem("Link a phone", "To link a phone, open Info > Phone and tap LINK A PHONE first.");
+      mode = M_PROBLEM;
+      problemUntil = millis() + 6000;
+    }
+    LOGLN("[phone] a phone asked to pair outside LINK A PHONE");
+  }
+  if (phoneAuthDone && !phonePairing) {
+    phoneAuthDone = false;
+    if (!phoneAuthOk) { BLEDevice::getServer()->disconnect(phoneConnId); LOGLN("[phone] encryption failed: turned away"); }
+  }
+  if (!phoneConnected) { phoneAppReady = false; phoneNoNet = false; if (onPhone || phoneSentToken) { phoneDrop("out of reach", false); phoneSentToken = false; } return; }
+  static uint8_t packet[520];
+  for (int i = 0; i < 16; i++) {                            // a few packets a turn, so sound keeps flowing without starving the loop
+    size_t n = xMessageBufferReceive(phoneInbox, packet, sizeof(packet), 0);
+    if (n == 0) break;
+    if (linkFeed(phoneJoin, packet, (int)n)) phoneMessage(phoneJoin.type, phoneJoin.msg, phoneJoin.want);
+  }
+  // On the phone, Wi-Fi first still: now and then (every 5 minutes, every minute while a recording waits) a quick look for a saved
+  // Wi-Fi; if one is near, the phone gets "bye" and the watch joins it. Never while talking.
+  // (In the background, so the screen and buttons never freeze; a return that comes to nothing makes the next look wait twice as long.)
+  if (onPhone && !phoneScanning && !held && mode == M_READY && recState == RS_IDLE &&
+      millis() - phoneWifiLookAt > (recPending() ? (phoneWifiEvery < 60000UL ? phoneWifiEvery : 60000UL * (phoneWifiEvery / 300000UL)) : phoneWifiEvery)) {
+    phoneWifiLookAt = millis();
+    WiFi.mode(WIFI_STA);
+    WiFi.scanNetworks(true, true);
+    phoneScanning = true;
+  }
+  if (phoneScanning && !onPhone) { WiFi.scanDelete(); phoneScanning = false; }
+  if (phoneScanning) {
+    int found = WiFi.scanComplete();
+    if (found == WIFI_SCAN_RUNNING && millis() - phoneWifiLookAt < 15000UL) return;
+    phoneScanning = false;
+    static const char *seen[24]; static int rssi[24]; static String names[24];
+    int n = 0;
+    for (int i = 0; i < found && n < 24; i++) { names[n] = WiFi.SSID(i); seen[n] = names[n].c_str(); rssi[n] = WiFi.RSSI(i); n++; }
+    int near = found > 0 ? wlInRange(wifiList, seen, n) : 0;
+    WiFi.scanDelete();
+    if (near > 0 && onPhone && (held || mode != M_READY || recState != RS_IDLE)) {
+      phoneWifiLookAt = millis() - phoneWifiEvery + 30000UL;   // busy (Neddy answering): look again in half a minute
+      return;
+    }
+    if (near > 0 && onPhone) {
+      LOGLN("[phone] a saved Wi-Fi is near: back to Wi-Fi");
+      phoneBackTried = true;
+      phoneGraceMs = 45000UL;                                // the time a Wi-Fi gets to reach Neddy (a sign-in page never does)
+      phoneDrop("Wi-Fi is back", true);
+      return;
+    }
+    if (onPhone) WiFi.mode(WIFI_OFF);
+  }
+  // Wi-Fi first: the phone carries the link only after about 15 s with no Neddy over Wi-Fi (two connections for one watch would
+  // keep replacing each other on the server). Then the app gets who we are, where Neddy is, and the token (once per connection).
+  if (wsUp && !onPhone && phoneSentToken) { phoneControl("{\"c\":\"bye\"}"); phoneSentToken = false; }
+  // A Wi-Fi that joins but never reaches Neddy (a sign-in page, a hotspot with no data, the internet down at home) gets 45 s.
+  if (phoneAppReady && !phoneSentToken && !phoneRefused && deviceToken.length() && !onPhone && !wsUp && noNeddySince &&
+      millis() - noNeddySince > phoneGraceNow() && recState != RS_SEND && recState != RS_REC) {
+    if (phoneBackTried) {                                    // that Wi-Fi didn't reach Neddy: look less often (up to once an hour)
+      phoneBackTried = false;
+      phoneWifiEvery = phoneWifiEvery >= 1800000UL ? 3600000UL : phoneWifiEvery * 2;
+    }
+    phoneGraceMs = 15000UL;
+    phoneControl(String("{\"c\":\"hello\",\"server\":\"") + NEDDY_SERVER + "\",\"name\":\"" + phoneJsonSafe(deviceName) + "\",\"fw\":\"" + FIRMWARE_VERSION + "\"}");
+    phoneControl(String("{\"c\":\"token\",\"t\":\"") + deviceToken + "\"}");
+    phoneSentToken = true;
+    LOGLN("[phone] no Wi-Fi to Neddy: asking the phone to carry the link");
+  }
+}
+
+static bool wifiReachedForGrace() { return wifiReached; }
+
 // One turn of the link to Neddy: Wi-Fi, pairing and the connection. Returns false when this turn of the loop should end here.
 static bool linkTurn() {
+  // 0. The phone, when it carries the link (Wi-Fi is off meanwhile; it comes back if the phone goes)
+  phoneTurn();
+  if (onPhone) {
+    if (recState == RS_SEND) { phoneDrop("a recording to send over Wi-Fi", true); return true; }   // recordings go over Wi-Fi (not through the phone yet)
+    uiSetNet(UI_NET_OK);
+    problemTurn();
+    return true;
+  }
   // 1. Wi-Fi
   if (WiFi.status() != WL_CONNECTED || wj != WJ_IDLE || wifiAway || !wifiEverJoined) {
     wsUp = false;
@@ -2670,7 +3062,9 @@ static bool linkTurn() {
         delay(20);
         return false;
       }
-      // Not joined: the watch carries on without Wi-Fi (menu, clock, Record). The screen says so; talking waits for Wi-Fi.
+      // Not joined: the watch carries on without Wi-Fi (menu, clock, Record). The screen says so; talking waits for Wi-Fi, or for the
+      // linked phone (its Bluetooth service starts here, so the app can find the watch).
+      if (phoneKnown && !phoneRunning) phoneStart();
       uiSetNet(wifiAway ? UI_NET_NONE : UI_NET_LOOKING);
       if (mode != M_PROBLEM) setMode(M_LINK);
       problemTurn();
@@ -2681,6 +3075,8 @@ static bool linkTurn() {
   }
   // Joined, but Neddy never answered in 45 s (a café's sign-in page, a hotspot with its mobile data off): if another saved Wi-Fi is around, try that
   // instead (at most once every 10 minutes, so a short outage of Neddy's own doesn't make it hop about).
+  // A Wi-Fi that joined but hasn't reached Neddy for half a minute: the linked phone's Bluetooth service starts, so the phone can take over.
+  if (!wsUp && phoneKnown && !phoneRunning && noNeddySince && millis() - noNeddySince > 30000UL && recState != RS_SEND) phoneStart();
   if (wsUp) wifiReached = true;
   else if (!wifiReached && wifiJoinedAt && millis() - wifiJoinedAt > 45000UL && wifiList.n > 1 && recState != RS_SEND &&
            (wjLastHop == 0 || millis() - wjLastHop > 600000UL) && deviceToken.length()) {
@@ -2739,6 +3135,7 @@ void loop() {
   // 1-3. Wi-Fi, pairing and the connection to Neddy (skipped while the watch sleeps with Wi-Fi off)
   step("sleep check");
   napCheck();
+  if (phoneLinkAsked) { phoneLinkAsked = false; step("phone link"); phoneLinkRun(); return; }
   if (!napWifiOff && !linkTurn()) return;
 
   // 4. The touch screen and the button: holding Neddy (or a double tap) counts as holding the button
@@ -2768,10 +3165,21 @@ void loop() {
       blockedPrev = 0;
     } else {
       blockedWhy = wsUp ? 'P' : 'L';
-      if (!blockedPrev && !wsUp && uiNet != UI_NET_OK) {   // the first moment of a press with no Wi-Fi: say why, and look again at once
+      const bool phoneSays = phoneKnown && (phoneNoNet || (phoneConnected && phoneAppReady && deviceToken.length() && !phoneRefused));
+      if (!blockedPrev && !wsUp && (uiNet != UI_NET_OK || phoneSays)) {   // the first moment of a press with no Neddy: say why, and look again at once
         wjNext = 0; wjWide = true;
-        uiShowFact(millis(), "No Wi-Fi", uiNet == UI_NET_NONE ? "Can't talk yet" : "Wait", uiNet == UI_NET_NONE ? "I need Wi-Fi to talk." : "Looking for Wi-Fi...",
-                   uiNet == UI_NET_NONE ? "Looking again now" : "", 0);
+        if (phoneKnown && phoneNoNet)
+          uiShowFact(millis(), "No Wi-Fi", "Can't talk yet", "Your phone can't reach Neddy.", "Looking for Wi-Fi now", 0);
+        else if (phoneKnown && phoneConnected && phoneAppReady && deviceToken.length() && !phoneRefused)
+        {
+          unsigned long gone = noNeddySince ? millis() - noNeddySince : 0, grace = phoneGraceNow();
+          unsigned long n = gone < grace ? (grace - gone) / 1000 + 1 : 1;
+          char left[24]; snprintf(left, sizeof(left), n == 1 ? "About 1 second" : "About %lu seconds", n);
+          uiShowFact(millis(), "No Wi-Fi", "Wait", "Switching to your phone...", left, 0);
+        }
+        else
+          uiShowFact(millis(), "No Wi-Fi", uiNet == UI_NET_NONE ? "Can't talk yet" : "Wait", uiNet == UI_NET_NONE ? (phoneKnown ? "I need Wi-Fi or your phone." : "I need Wi-Fi to talk.") : "Looking for Wi-Fi...",
+                     uiNet == UI_NET_NONE ? "Looking again now" : "", 0);
       }
       unsigned long t = millis();
       if (blockedPrev) blockedMs += t - blockedPrev;
