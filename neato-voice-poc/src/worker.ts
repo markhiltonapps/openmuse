@@ -117,6 +117,10 @@ async function mintToken(request: Request, env: Env): Promise<Response> {
   const text = await response.text();
   if (!response.ok) {
     console.error("session-tokens refused", response.status, text);
+    const refusal = safeJson(text) as { detail?: unknown; code?: unknown } | string;
+    if (response.status === 429 && typeof refusal === "object" && refusal.code === "credits_spent") {
+      return json({ error: "Nuance's credits for today are used up. They renew at midnight UTC." }, 429);
+    }
     return json({ error: `Nuance refused the token (${response.status}).`, detail: safeJson(text) }, 502);
   }
   const minted = JSON.parse(text) as { token: string; warnings?: unknown[] };
