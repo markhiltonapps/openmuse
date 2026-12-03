@@ -38,7 +38,7 @@ API mode follows Votel's published API (`GET /api/scheduling/bookings/availabili
 
 ### Tavus notes
 
-- **Setup is automatic.** On the first Tavus call after a deploy, the Worker creates the three booking tools in your Tavus account (or updates tools with the same names) and a PAL named like `Neato Mira POC (link) 1a2b3c4d5e` from `persona.ts`, then reuses it. After you edit `persona.ts`, the next call makes a new PAL; delete old ones in Tavus's PAL Maker if you like.
+- **Setup is automatic.** On the first Tavus call after a deploy, the Worker creates the three booking tools in your Tavus account (or updates tools with the same names) and a PAL named like `Neato Mira POC link 1a2b3c4d5e` from `persona.ts`, then reuses it. After you edit `persona.ts`, the next call makes a new PAL; delete old ones in Tavus's PAL Maker if you like.
 - **The face** is Tavus's stock face "Joyce" (`r4b03c679d42`). To try another, pick one in the PAL Maker's Face Library and set a `TAVUS_FACE_ID` variable. If your plan can't use a face, the call fails with a 400 from Tavus.
 - **The AI** is Tavus's default LLM. To try another, set `TAVUS_LLM_MODEL` (for example `tavus-gpt-sol`).
 - **The voice** is the face's own. To change it, set `TAVUS_VOICE_ID` to a Tavus voice ID (`v…`).

@@ -181,13 +181,15 @@ async function findOrCreatePal(
     layers: Record<string, unknown>;
   },
 ): Promise<string> {
-  const palName = `Neato ${PERSONA_NAME} POC (${mode}) ${(await sha256(JSON.stringify(settings))).slice(0, 10)}`;
+  // Letters, digits and spaces only: Tavus drops other characters from names,
+  // and a changed name would no longer match on the next lookup.
+  const palName = `Neato ${PERSONA_NAME} POC ${mode} ${(await sha256(JSON.stringify(settings))).slice(0, 10)}`;
 
   for (let page = 1; page <= 10; page++) {
     const list = (await tavus(env, `/v2/pals?pal_type=user&limit=100&page=${page}`)) as {
       data?: { pal_id: string; pal_name: string }[];
     };
-    const found = list.data?.find((p) => p.pal_name === palName);
+    const found = list.data?.find((p) => sameName(p.pal_name, palName));
     if (found) return found.pal_id;
     if (!list.data || list.data.length < 100) break;
   }
@@ -253,6 +255,12 @@ async function tavus(
     throw new TavusError(`Tavus refused ${init.method ?? "GET"} ${path.split("?")[0]} (${response.status}).`, response.status, parse(text));
   }
   return text ? parse(text) : {};
+}
+
+/** Compares names the way Tavus stores them: letters and digits only, any case. */
+function sameName(a: string | undefined, b: string): boolean {
+  const simple = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return a !== undefined && simple(a) === simple(b);
 }
 
 function parse(text: string): unknown {
