@@ -1,0 +1,16 @@
+{
+  // The page (browser). The Worker has its own config: tsconfig.worker.json.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src/main.ts", "src/persona.ts", "vite.config.ts"]
+}

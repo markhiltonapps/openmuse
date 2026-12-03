@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "neato-voice-poc",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // The Worker answers /api/*; everything else is served from ./dist for free.
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": { "enabled": true },
+  "vars": {
+    "VOTEL_BASE_URL": "https://agency.neatoventures.com",
+    "VOTEL_BOOKING_CONFIG_ID": "68fc7813-adcb-4142-b44a-09a187f79f44"
+  }
+  // Secrets (never in this file):
+  //   NUANCE_API_KEY  required  wrangler secret put NUANCE_API_KEY
+  //   VOTEL_API_KEY   optional  wrangler secret put VOTEL_API_KEY
+}

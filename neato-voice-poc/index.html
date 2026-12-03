@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Talk to Neato Ventures</title>
+    <meta name="description" content="Talk face to face with Nova, the Neato Ventures AI sales rep." />
+    <meta name="robots" content="noindex" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="top">
+        <span class="brand">Neato Ventures</span>
+        <span class="tag">Proof of concept</span>
+      </header>
+
+      <section class="stage">
+        <div class="frame" id="frame" data-state="idle">
+          <video id="avatar-video" autoplay playsinline></video>
+          <audio id="avatar-audio" autoplay></audio>
+          <div class="cover" id="cover">
+            <p class="cover-title">Talk to Nova</p>
+            <p class="cover-sub" id="status">Ask about our AI receptionist, Realtor QR, the Sona wearable, or a custom build.</p>
+          </div>
+          <span class="speaking" id="speaking" hidden>Nova is speaking</span>
+        </div>
+
+        <div class="controls">
+          <button id="start" class="primary" type="button">Start talking</button>
+          <button id="mute" type="button" hidden>Mute mic</button>
+          <button id="hang-up" type="button" hidden>Hang up</button>
+        </div>
+        <p class="fine">Uses your microphone only during the call. You're talking with an AI.</p>
+
+        <aside class="booking" id="booking" hidden>
+          <p>Pick a time for a free 30-minute discovery call:</p>
+          <a id="booking-link" href="#" target="_blank" rel="noopener">Open the booking page</a>
+        </aside>
+      </section>
+
+      <section class="log">
+        <h2>Transcript</h2>
+        <ol id="transcript" aria-live="polite"></ol>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

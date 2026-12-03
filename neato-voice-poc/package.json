@@ -1,0 +1,21 @@
+{
+  "name": "neato-voice-poc",
+  "private": true,
+  "type": "module",
+  "description": "Voice and video sales rep for Neato Ventures, on Nuance Live, deployed as a Cloudflare Worker.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build && wrangler dev",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
+    "deploy": "vite build && wrangler deploy"
+  },
+  "dependencies": {
+    "@nuancelabs/js-sdk": "^0.42.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "wrangler": "^4.170.0"
+  }
+}
