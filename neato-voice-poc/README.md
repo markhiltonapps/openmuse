@@ -28,6 +28,7 @@ API mode follows Votel's published API (`GET /api/scheduling/bookings/availabili
 ### Nuance policy notes
 
 - The knowledge base has **no phone numbers** in it. Nuance can end a session when the persona or a tool result contains a non-emergency phone number. Keep it that way when you edit `persona.ts`.
+- Nova uses the photorealistic `mira` persona. To switch, set a `NUANCE_PERSONA_ID` variable to `sam` (illustrated) or `sonia` (3D-animated). Nuance overlays a small "AI" mark on every persona.
 - The visitor's camera is off (`video.input.camera: false`). Only the microphone is used.
 - Calls are capped at 10 minutes on the page. Nuance also applies your account's limits.
 

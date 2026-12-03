@@ -18,7 +18,7 @@ interface Env {
   /** Secret: the nk_… key from platform.nuancelabs.ai. */
   NUANCE_API_KEY?: string;
   NUANCE_API_URL?: string;
-  /** Optional: a face and voice from Nuance's persona list. */
+  /** Optional: overrides the persona's face and voice (mira, sam or sonia). */
   NUANCE_PERSONA_ID?: string;
   /** Secret, optional: a Votel sk_… key. Without it the rep shows the booking page instead. */
   VOTEL_API_KEY?: string;
@@ -30,6 +30,7 @@ interface Env {
 const DEFAULT_NUANCE_API = "https://api.nuancelabs.ai";
 const DEFAULT_VOTEL_BASE = "https://agency.neatoventures.com";
 const DISCOVERY_CALL_MINUTES = 30;
+const DEFAULT_PERSONA_ID = "mira";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -87,8 +88,11 @@ async function mintToken(request: Request, env: Env): Promise<Response> {
       },
       body: JSON.stringify({
         interface: "nuance_live",
-        ...(env.NUANCE_PERSONA_ID ? { persona_id: env.NUANCE_PERSONA_ID } : {}),
-        personality: { system_prompt: SYSTEM_PROMPT },
+        personality: {
+          // The face and voice: "mira" (photorealistic), "sam" (illustrated) or "sonia" (3D-animated).
+          persona_id: env.NUANCE_PERSONA_ID ?? DEFAULT_PERSONA_ID,
+          system_prompt: SYSTEM_PROMPT,
+        },
         interface_setup: {
           delegation: {
             type: "responses",
