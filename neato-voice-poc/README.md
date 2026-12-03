@@ -1,6 +1,6 @@
 # Neato Ventures voice sales rep (POC)
 
-A face-to-face AI sales rep for neatoventures.com, built on [Nuance Live](https://docs.nuancelabs.ai/) and deployed as a Cloudflare Worker. Visitors press **Start talking** and chat with "Nova" about Neato's products. Nova can steer an interested business owner to the free 30-minute discovery call.
+A face-to-face AI sales rep for neatoventures.com, built on [Nuance Live](https://docs.nuancelabs.ai/) and deployed as a Cloudflare Worker. Visitors press **Start talking** and chat with "Mira" about Neato's products. Mira can steer an interested business owner to the free 30-minute discovery call.
 
 ![The page before a call](docs/screenshot.png)
 
@@ -12,13 +12,13 @@ browser ──(single-use token)─────► Nuance ──► LiveKit room
 persona's backend ──tool call──► browser ──► Worker ──(VOTEL_API_KEY)──► Votel booking API
 ```
 
-- `src/persona.ts` holds Nova's prompt (kept short, as Nuance requires), the full product knowledge base (sent as the backend's instructions) and the tool definitions. Edit this file to change what Nova says.
+- `src/persona.ts` holds Mira's prompt (kept short, as Nuance requires), the full product knowledge base (sent as the backend's instructions) and the tool definitions. Edit this file to change what Mira says.
 - `src/worker.ts` keeps the API keys server-side, mints tokens and proxies booking calls. It accepts requests only from its own page and applies a best-effort rate limit per IP.
 - `src/main.ts` runs the call with `@nuancelabs/js-sdk`, shows the transcript and runs the tools.
 
 ### Booking: two modes
 
-| Mode | When | What Nova does |
+| Mode | When | What Mira does |
 | --- | --- | --- |
 | `link` | No `VOTEL_API_KEY` set | Shows the Votel booking page link on screen. |
 | `api` | `VOTEL_API_KEY` set | Checks open times and books the "Neato Ventures Discovery Call" in Votel itself, after reading the booking back and getting a clear yes. |
@@ -28,7 +28,7 @@ API mode follows Votel's published API (`GET /api/scheduling/bookings/availabili
 ### Nuance policy notes
 
 - The knowledge base has **no phone numbers** in it. Nuance can end a session when the persona or a tool result contains a non-emergency phone number. Keep it that way when you edit `persona.ts`.
-- Nova uses the photorealistic `mira` persona. To switch, set a `NUANCE_PERSONA_ID` variable to `sam` (illustrated) or `sonia` (3D-animated). Nuance overlays a small "AI" mark on every persona.
+- Mira uses the photorealistic `mira` persona. To switch, set a `NUANCE_PERSONA_ID` variable to `sam` (illustrated) or `sonia` (3D-animated). Nuance overlays a small "AI" mark on every persona.
 - The visitor's camera is off (`video.input.camera: false`). Only the microphone is used.
 - Calls are capped at 10 minutes on the page. Nuance also applies your account's limits.
 
@@ -49,6 +49,8 @@ npx wrangler secret put NUANCE_API_KEY
 npx wrangler secret put VOTEL_API_KEY    # optional, enables api booking mode
 npm run deploy
 ```
+
+Add keys as **Secrets** (with `wrangler secret put` or in the dashboard as type *Secret*), never as plain-text variables: secrets survive every deploy and stay hidden.
 
 It deploys as a Worker with static assets: `https://neato-voice-poc.<your-subdomain>.workers.dev`.
 

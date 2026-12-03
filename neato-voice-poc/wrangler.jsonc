@@ -10,6 +10,8 @@
     "run_worker_first": ["/api/*"]
   },
   "observability": { "enabled": true },
+  // Keep variables added in the Cloudflare dashboard when deploying from here.
+  "keep_vars": true,
   "vars": {
     "VOTEL_BASE_URL": "https://agency.neatoventures.com",
     "VOTEL_BOOKING_CONFIG_ID": "68fc7813-adcb-4142-b44a-09a187f79f44"
