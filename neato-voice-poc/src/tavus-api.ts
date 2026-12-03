@@ -17,10 +17,16 @@ import {
 export interface TavusEnv {
   /** Secret: the API key from platform.tavus.io (PAL Maker → API keys). */
   TAVUS_API_KEY?: string;
-  /** Optional: use a PAL you built yourself in Tavus instead of the generated one. */
+  /**
+   * Optional: use a PAL you manage in Tavus's PAL Maker (its face, voice and
+   * prompt) instead of the generated one. The booking tools are attached to it
+   * automatically.
+   */
   TAVUS_PAL_ID?: string;
   /** Optional: a different stock or custom face for the generated PAL. */
   TAVUS_FACE_ID?: string;
+  /** Optional: a Tavus voice (v…) for the generated PAL. */
+  TAVUS_VOICE_ID?: string;
   /** Optional: the PAL's LLM, such as tavus-gpt-sol. Unset uses Tavus's default. */
   TAVUS_LLM_MODEL?: string;
 }
@@ -50,7 +56,9 @@ export async function startConversation(
   env: TavusEnv,
   options: { mode: BookingMode; today: string; visitorId: string },
 ): Promise<StartedConversation> {
-  const palId = env.TAVUS_PAL_ID ?? (await generatedPal(env, options.mode));
+  const palId = env.TAVUS_PAL_ID
+    ? await yourPal(env, env.TAVUS_PAL_ID.trim(), options.mode)
+    : await generatedPal(env, options.mode);
   const created = (await tavus(env, "/v2/conversations", {
     method: "POST",
     body: {
@@ -84,6 +92,39 @@ export async function endConversation(env: TavusEnv, conversationId: string): Pr
 
 // --- PAL setup ----------------------------------------------------------------
 
+// Per Worker instance: PALs from TAVUS_PAL_ID whose tools are already attached.
+const readyPals = new Map<string, Promise<string>>();
+
+/** A PAL you manage in Tavus: attach any booking tools it's missing, then use it. */
+function yourPal(env: TavusEnv, palId: string, mode: BookingMode): Promise<string> {
+  const key = `${palId}:${mode}`;
+  let pending = readyPals.get(key);
+  if (!pending) {
+    pending = attachMissingTools(env, palId, mode)
+      .then(() => palId)
+      .catch((error) => {
+        readyPals.delete(key);
+        throw error;
+      });
+    readyPals.set(key, pending);
+  }
+  return pending;
+}
+
+async function attachMissingTools(env: TavusEnv, palId: string, mode: BookingMode): Promise<void> {
+  const attached = (await tavus(env, `/v2/pals/${encodeURIComponent(palId)}/tools`)) as {
+    data?: { name: string }[];
+  };
+  const names = new Set((attached.data ?? []).map((t) => t.name));
+  const missing = tavusToolsFor(mode).filter((tool) => !names.has(tool.name));
+  if (!missing.length) return;
+  const toolIds = await Promise.all(missing.map((tool) => upsertTool(env, tool)));
+  await tavus(env, `/v2/pals/${encodeURIComponent(palId)}/tools`, {
+    method: "POST",
+    body: { tool_ids: toolIds },
+  });
+}
+
 // Per Worker instance, so concurrent first calls share one setup.
 const pals = new Map<string, Promise<string>>();
 
@@ -95,6 +136,7 @@ function palLayers(env: TavusEnv): Record<string, unknown> {
       // A little more variety in wording than the default.
       extra_body: { temperature: 0.8 },
     },
+    ...(env.TAVUS_VOICE_ID ? { tts: { voice_id: env.TAVUS_VOICE_ID } } : {}),
     // Perception stays on (Tavus's default, Raven): even with the camera off it
     // hears the visitor's tone, and the face's expressions follow it.
     conversational_flow: {
