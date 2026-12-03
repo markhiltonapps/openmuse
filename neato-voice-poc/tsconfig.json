@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src/main.ts", "src/persona.ts", "vite.config.ts"]
+  "include": ["src/main.ts", "src/tavus-call.ts", "src/persona.ts", "vite.config.ts"]
 }

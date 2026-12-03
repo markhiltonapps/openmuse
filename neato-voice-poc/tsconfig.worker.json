@@ -4,5 +4,5 @@
     "lib": ["ES2022"],
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["src/worker.ts", "src/persona.ts"]
+  "include": ["src/worker.ts", "src/tavus-api.ts", "src/persona.ts"]
 }

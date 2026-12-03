@@ -1,6 +1,8 @@
 // Cloudflare Worker: serves the page and holds the secrets.
 //
 //   POST /api/nuance-token   mints a single-use Nuance Live session token
+//   POST /api/tavus-conversation  starts a Tavus CVI conversation (private room)
+//   POST /api/tavus-end      ends that Tavus conversation
 //   GET  /api/availability   open discovery-call times from Votel (api mode)
 //   POST /api/book           books a discovery call in Votel (api mode)
 //
@@ -12,8 +14,9 @@ import {
   backendInstructions,
   toolsFor,
 } from "./persona";
+import { TavusError, type TavusEnv, endConversation, startConversation } from "./tavus-api";
 
-interface Env {
+interface Env extends TavusEnv {
   ASSETS: Fetcher;
   /** Secret: the nk_… key from platform.nuancelabs.ai. */
   NUANCE_API_KEY?: string;
@@ -45,6 +48,13 @@ export default {
         if (!allow(request, "token", 20)) return tooMany();
         return await mintToken(request, env);
       }
+      if (url.pathname === "/api/tavus-conversation" && request.method === "POST") {
+        if (!allow(request, "token", 20)) return tooMany();
+        return await tavusConversation(request, env);
+      }
+      if (url.pathname === "/api/tavus-end" && request.method === "POST") {
+        return await tavusEnd(request, env);
+      }
       if (url.pathname === "/api/availability" && request.method === "GET") {
         if (!allow(request, "votel", 60)) return tooMany();
         return await availability(url, env);
@@ -67,15 +77,7 @@ async function mintToken(request: Request, env: Env): Promise<Response> {
   if (!env.NUANCE_API_KEY) {
     return json({ error: "NUANCE_API_KEY is not set on the server." }, 503);
   }
-  const body = (await request.json().catch(() => ({}))) as {
-    visitorId?: unknown;
-    timezone?: unknown;
-  };
-  const visitorId =
-    typeof body.visitorId === "string" && /^[A-Za-z0-9_.:-]{8,64}$/.test(body.visitorId)
-      ? body.visitorId
-      : crypto.randomUUID();
-  const timezone = validTimezone(body.timezone) ?? "America/Chicago";
+  const { visitorId, timezone } = await visitor(request);
   const mode = bookingMode(env);
 
   const response = await fetch(
@@ -120,6 +122,55 @@ async function mintToken(request: Request, env: Env): Promise<Response> {
   const minted = JSON.parse(text) as { token: string; warnings?: unknown[] };
   if (minted.warnings?.length) console.warn("session-tokens warnings", minted.warnings);
   return json({ token: minted.token, bookingMode: mode });
+}
+
+// --- Tavus ------------------------------------------------------------------------
+
+async function tavusConversation(request: Request, env: Env): Promise<Response> {
+  if (!env.TAVUS_API_KEY) {
+    return json({ error: "TAVUS_API_KEY is not set on the server." }, 503);
+  }
+  const { visitorId, timezone } = await visitor(request);
+  const mode = bookingMode(env);
+  try {
+    const started = await startConversation(env, {
+      mode,
+      today: todayLabel(timezone),
+      visitorId,
+    });
+    return json({ ...started, bookingMode: mode });
+  } catch (error) {
+    if (error instanceof TavusError) {
+      return json({ error: error.message, detail: error.detail }, error.status === 429 ? 429 : 502);
+    }
+    throw error;
+  }
+}
+
+async function tavusEnd(request: Request, env: Env): Promise<Response> {
+  const body = (await request.json().catch(() => ({}))) as { conversationId?: unknown };
+  const id = typeof body.conversationId === "string" ? body.conversationId : "";
+  if (!env.TAVUS_API_KEY || !/^c[0-9a-z]{4,40}$/i.test(id)) return json({ ended: false }, 400);
+  try {
+    await endConversation(env, id);
+  } catch (error) {
+    if (!(error instanceof TavusError)) throw error;
+    // Already ended, or not ours: nothing more to do.
+  }
+  return json({ ended: true });
+}
+
+/** The visitor's id and time zone from the page's request body. */
+async function visitor(request: Request): Promise<{ visitorId: string; timezone: string }> {
+  const body = (await request.json().catch(() => ({}))) as {
+    visitorId?: unknown;
+    timezone?: unknown;
+  };
+  const visitorId =
+    typeof body.visitorId === "string" && /^[A-Za-z0-9_.:-]{8,64}$/.test(body.visitorId)
+      ? body.visitorId
+      : crypto.randomUUID();
+  return { visitorId, timezone: validTimezone(body.timezone) ?? "America/Chicago" };
 }
 
 // --- Votel booking ---------------------------------------------------------
@@ -176,8 +227,8 @@ async function book(request: Request, env: Env): Promise<Response> {
       client_email: email,
       save_contact: true,
       ...(slot.staffUserId ? { staff_user_id: slot.staffUserId } : {}),
-      internal_notes: "Booked by the Nuance voice sales rep POC.",
-      metadata: { source: "nuance-voice-poc" },
+      internal_notes: "Booked by the Neato voice sales rep POC.",
+      metadata: { source: "neato-voice-poc" },
     }),
   });
   if (!response.ok) {

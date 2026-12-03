@@ -1,5 +1,6 @@
-// The page: starts the conversation, shows the persona and the transcript,
-// and runs the tools the persona's backend calls.
+// The page: starts the conversation on the chosen vendor (Nuance Labs or
+// Tavus), shows the persona and the transcript, and runs the tools the persona
+// calls. Both vendors share the transcript, the controls and the tools.
 
 import {
   ActiveSessionError,
@@ -9,11 +10,11 @@ import {
   JoinTimeoutError,
   MediaAccessError,
   PolicyCurfewError,
-  type ToolCall,
   type ToolOutput,
   WebRTCUnavailableError,
 } from "@nuancelabs/js-sdk";
 import { PERSONA_NAME } from "./persona";
+import { TavusCall } from "./tavus-call";
 
 const BOOKING_PAGE_URL =
   "https://agency.neatoventures.com/book/neato-demo-call-30-min";
@@ -30,7 +31,35 @@ const hangUpButton = $<HTMLButtonElement>("hang-up");
 const transcript = $<HTMLOListElement>("transcript");
 const booking = $<HTMLElement>("booking");
 const bookingLink = $<HTMLAnchorElement>("booking-link");
+const vendorPicker = $<HTMLFieldSetElement>("vendor");
+const vendorLabel = $<HTMLSpanElement>("vendor-label");
 bookingLink.href = BOOKING_PAGE_URL;
+
+// --- Vendor --------------------------------------------------------------------
+
+type Vendor = "nuance" | "tavus";
+const VENDOR_NAMES: Record<Vendor, string> = { nuance: "Nuance Labs", tavus: "Tavus" };
+const VENDOR_KEY = "neato-voice-vendor";
+
+let vendor: Vendor = (() => {
+  const asked = new URLSearchParams(location.search).get("vendor") ?? localStorage.getItem(VENDOR_KEY);
+  return asked === "tavus" ? "tavus" : "nuance";
+})();
+showVendor();
+
+vendorPicker.addEventListener("change", (event) => {
+  const value = (event.target as HTMLInputElement).value;
+  vendor = value === "tavus" ? "tavus" : "nuance";
+  localStorage.setItem(VENDOR_KEY, vendor);
+  showVendor();
+});
+
+function showVendor() {
+  for (const input of vendorPicker.querySelectorAll<HTMLInputElement>("input")) {
+    input.checked = input.value === vendor;
+  }
+  vendorLabel.textContent = VENDOR_NAMES[vendor];
+}
 
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const visitorId = (() => {
@@ -168,13 +197,14 @@ function scrollLog() {
 // --- Tools ------------------------------------------------------------------------
 
 conversation.onToolCall(async (call) => {
-  await conversation.sendToolResult(call.callId, await runTool(call));
+  const output = await runTool(call.name, call.arguments ?? {});
+  await conversation.sendToolResult(call.callId, output as ToolOutput);
 });
 
-async function runTool(call: ToolCall): Promise<ToolOutput> {
-  const args = call.arguments ?? {};
+/** Runs a tool for either vendor. Results stay small: Tavus caps messages at 4 KB. */
+async function runTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   try {
-    switch (call.name) {
+    switch (name) {
       case "get_available_times": {
         if (typeof args.date !== "string") return fail("Which day? I need a date.");
         const query = new URLSearchParams({ date: args.date, timezone });
@@ -198,10 +228,10 @@ async function runTool(call: ToolCall): Promise<ToolOutput> {
         booking.scrollIntoView({ behavior: "smooth", block: "nearest" });
         return { shown: true, note: "The booking page link is now on the visitor's screen." };
       default:
-        return fail(`I can't run ${call.name}.`);
+        return fail(`I can't run ${name}.`);
     }
   } catch {
-    return fail(`${call.name} didn't answer.`);
+    return fail(`${name} didn't answer.`);
   }
 }
 
@@ -216,6 +246,32 @@ function fail(message: string): { error: { message: string } } {
   return { error: { message } };
 }
 
+// --- Tavus -------------------------------------------------------------------------
+
+const tavus = new TavusCall({
+  video,
+  audio,
+  onStatus: setStatus,
+  onPresented: () => {
+    frame.dataset.state = "presented";
+  },
+  onSpeaking: (on) => {
+    speaking.hidden = !on;
+  },
+  onLine: (who, text) => {
+    addLine(who, text);
+  },
+  onTool: runTool,
+  onEnded: (message) => {
+    addLine("system", message);
+    frame.dataset.state = "disconnected";
+    setLive(false);
+    setStatus("Call ended. Start again any time.");
+  },
+});
+
+window.addEventListener("pagehide", () => tavus.endOnUnload());
+
 // --- Controls -------------------------------------------------------------------
 
 startButton.addEventListener("click", async () => {
@@ -223,10 +279,17 @@ startButton.addEventListener("click", async () => {
   booking.hidden = true;
   muted = false;
   muteButton.textContent = "Mute mic";
+  addLine("system", `Calling ${PERSONA_NAME} on ${VENDOR_NAMES[vendor]}.`);
   try {
-    await conversation.connect();
+    if (vendor === "tavus") {
+      setLive(true);
+      frame.dataset.state = "connecting";
+      await tavus.start({ visitorId, timezone });
+    } else {
+      await conversation.connect();
+    }
   } catch (error) {
-    console.error(error, conversation.lastJoin);
+    console.error(error, vendor === "nuance" ? conversation.lastJoin : undefined);
     setLive(false);
     frame.dataset.state = "failed";
     setStatus(startError(error));
@@ -234,13 +297,15 @@ startButton.addEventListener("click", async () => {
 });
 
 hangUpButton.addEventListener("click", () => {
-  void conversation.disconnect();
+  if (tavus.live) void tavus.stop();
+  else void conversation.disconnect();
 });
 
 let muted = false;
 muteButton.addEventListener("click", async () => {
   muted = !muted;
-  if (muted) await conversation.user.muteAudio();
+  if (tavus.live) await tavus.setMuted(muted);
+  else if (muted) await conversation.user.muteAudio();
   else await conversation.user.unmuteAudio();
   muteButton.textContent = muted ? "Unmute mic" : "Mute mic";
 });
@@ -249,6 +314,7 @@ function setLive(live: boolean) {
   startButton.hidden = live;
   muteButton.hidden = !live;
   hangUpButton.hidden = !live;
+  vendorPicker.disabled = live;
 }
 
 function setStatus(text: string) {

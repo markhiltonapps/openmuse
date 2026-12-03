@@ -10,6 +10,7 @@
     "deploy": "vite build && wrangler deploy"
   },
   "dependencies": {
+    "@daily-co/daily-js": "^0.95.0",
     "@nuancelabs/js-sdk": "^0.42.0"
   },
   "devDependencies": {

@@ -51,6 +51,7 @@ body { margin: 0; }
   transition: opacity 0.4s ease;
 }
 .cover-title { margin: 0; font-size: 1.6rem; font-weight: 700; }
+.cover-vendor { margin: 0; font-size: 0.85rem; color: #8fd3c8; letter-spacing: 0.02em; }
 .cover-sub { margin: 0; max-width: 32ch; color: #b9c2bf; line-height: 1.4; }
 .frame[data-state="presented"] .cover { opacity: 0; pointer-events: none; }
 
@@ -59,6 +60,24 @@ body { margin: 0; }
   font-size: 0.75rem; color: #fff; background: rgb(15 118 110 / 0.85);
   padding: 4px 10px; border-radius: 999px;
 }
+
+.vendor {
+  display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px;
+  border: 1px solid var(--line); border-radius: 12px; background: #fff;
+}
+.vendor legend {
+  float: left; margin: 0 6px 0 8px; padding: 0;
+  font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+}
+.vendor label {
+  flex: 1; text-align: center; cursor: pointer; font-weight: 600; font-size: 0.9rem;
+  padding: 8px 10px; border-radius: 9px; color: var(--muted);
+}
+.vendor input { position: absolute; opacity: 0; pointer-events: none; }
+.vendor label:has(input:checked) { background: var(--accent); color: var(--accent-ink); }
+.vendor label:has(input:focus-visible) { outline: 3px solid rgb(15 118 110 / 0.35); outline-offset: 1px; }
+.vendor:disabled { opacity: 0.6; }
+.vendor:disabled label { cursor: not-allowed; }
 
 .controls { display: flex; gap: 10px; }
 button {

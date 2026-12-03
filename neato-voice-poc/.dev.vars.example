@@ -1,4 +1,6 @@
 # Copy to .dev.vars for local development with `npm run dev`. Never commit .dev.vars.
 NUANCE_API_KEY=nk_your_key_here
+# For the Tavus option on the page.
+TAVUS_API_KEY=your_tavus_key_here
 # Optional: lets the rep check times and book the discovery call itself.
 # VOTEL_API_KEY=sk_your_key_here

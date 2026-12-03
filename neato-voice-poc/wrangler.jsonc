@@ -18,5 +18,7 @@
   }
   // Secrets (never in this file):
   //   NUANCE_API_KEY  required  wrangler secret put NUANCE_API_KEY
+  //   TAVUS_API_KEY   for the Tavus option  wrangler secret put TAVUS_API_KEY
   //   VOTEL_API_KEY   optional  wrangler secret put VOTEL_API_KEY
+  // Optional plain variables for Tavus: TAVUS_FACE_ID, TAVUS_LLM_MODEL, TAVUS_PAL_ID.
 }
