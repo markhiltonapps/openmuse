@@ -44,7 +44,8 @@ API mode follows Votel's published API (`GET /api/scheduling/bookings/availabili
 - **Your own PAL:** set `TAVUS_PAL_ID` to use a PAL you built in Tavus instead. Attach the tools yourself in that case, or Mira can't book.
 - Tavus has one AI per call, so its prompt holds the whole knowledge base (about 2,500 tokens, under Tavus's 5,000-token guidance). Nuance splits it between the face's short prompt and a backend.
 - Each call is a private room (meeting token, two participants), capped at 10 minutes. It ends on Tavus's side when the visitor hangs up or closes the tab, or 10 seconds after they leave.
-- The visitor's camera stays off and Tavus's perception layer is off.
+- **Tuned for energy:** Tavus faces act out the prompt's mood, so the Tavus prompt adds an "upbeat, quick, enthusiastic" line. Mira answers with low turn-taking patience (quicker replies, may sometimes jump into a long pause), speaks up after a short silence (`idle_engagement: eager`), uses LLM temperature 0.8, and keeps Tavus's perception on so her expressions follow the visitor's tone. These live in `palLayers()` in `src/tavus-api.ts`.
+- The visitor's camera stays off.
 
 ## Run locally
 

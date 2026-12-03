@@ -87,6 +87,26 @@ export async function endConversation(env: TavusEnv, conversationId: string): Pr
 // Per Worker instance, so concurrent first calls share one setup.
 const pals = new Map<string, Promise<string>>();
 
+/** How the PAL listens, thinks and takes turns. Tuned for a lively sales chat. */
+function palLayers(env: TavusEnv): Record<string, unknown> {
+  return {
+    llm: {
+      ...(env.TAVUS_LLM_MODEL ? { model: env.TAVUS_LLM_MODEL } : {}),
+      // A little more variety in wording than the default.
+      extra_body: { temperature: 0.8 },
+    },
+    // Perception stays on (Tavus's default, Raven): even with the camera off it
+    // hears the visitor's tone, and the face's expressions follow it.
+    conversational_flow: {
+      turn_detection_model: "sparrow-2",
+      // Answer quickly instead of waiting out every pause.
+      turn_taking_patience: "low",
+      // Speak up after a short silence, as Tavus suggests for sales.
+      idle_engagement: "eager",
+    },
+  };
+}
+
 function generatedPal(env: TavusEnv, mode: BookingMode): Promise<string> {
   const faceId = env.TAVUS_FACE_ID ?? DEFAULT_FACE_ID;
   const settings = {
@@ -94,7 +114,7 @@ function generatedPal(env: TavusEnv, mode: BookingMode): Promise<string> {
     greeting: TAVUS_GREETING,
     tools: tavusToolsFor(mode),
     faceId,
-    model: env.TAVUS_LLM_MODEL ?? "",
+    layers: palLayers(env),
   };
   const key = JSON.stringify(settings);
   let pending = pals.get(key);
@@ -111,7 +131,13 @@ function generatedPal(env: TavusEnv, mode: BookingMode): Promise<string> {
 async function findOrCreatePal(
   env: TavusEnv,
   mode: BookingMode,
-  settings: { prompt: string; greeting: string; tools: TavusTool[]; faceId: string; model: string },
+  settings: {
+    prompt: string;
+    greeting: string;
+    tools: TavusTool[];
+    faceId: string;
+    layers: Record<string, unknown>;
+  },
 ): Promise<string> {
   const palName = `Neato ${PERSONA_NAME} POC (${mode}) ${(await sha256(JSON.stringify(settings))).slice(0, 10)}`;
 
@@ -133,11 +159,7 @@ async function findOrCreatePal(
       greeting: settings.greeting,
       default_face_id: settings.faceId,
       pipeline_mode: "full",
-      layers: {
-        ...(settings.model ? { llm: { model: settings.model } } : {}),
-        // The visitor's camera stays off, so there is nothing to perceive.
-        perception: { perception_model: "off" },
-      },
+      layers: settings.layers,
     },
   })) as { pal_id: string };
 

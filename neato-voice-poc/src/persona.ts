@@ -187,12 +187,17 @@ export function toolsFor(bookingMode: BookingMode): ToolDefinition[] {
 
 export const TAVUS_GREETING = `Hi, I'm ${PERSONA_NAME} with Neato Ventures. What kind of business do you run?`;
 
+// Tavus faces act out the prompt's mood, so Mira's energy is spelled out here.
+// (Nuance's "mira" face is animated on its own, so its prompt can stay calmer.)
+const TAVUS_ENERGY = `Bring real energy. You're upbeat, quick and genuinely excited to be here, and you light up when someone tells you about their business. Smile in your voice, react with enthusiasm to what they say, and keep the pace brisk. Lively, never pushy.`;
+
 const TAVUS_RULES = `Answer only from the facts below and your tools' results. Never invent prices, features, dates, customers or results; if the facts don't cover something, say so. Don't read out phone numbers or email addresses; point people to booking a call, or to the contact page at neatoventures.com. When you start a tool, say what you're doing, like "Let me check that", never that it's done before the result comes back.`;
 
 /** The PAL's whole prompt. Today's date arrives per call as conversational context. */
 export function tavusSystemPrompt(bookingMode: BookingMode): string {
   return [
     OPENING,
+    TAVUS_ENERGY,
     SPEAKING,
     SELLING,
     TAVUS_RULES,
