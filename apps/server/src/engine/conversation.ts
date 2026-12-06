@@ -906,6 +906,7 @@ export class ConversationAgent extends AbstractAgent {
         ...(this.service.devices
           ? deviceToolSpecs(this.service.devices, this.owner, {
               talkReady: this.service.devicesTalkReady,
+              ...(this.service.wristNotices ? { notices: this.service.wristNotices } : {}),
             })
           : []),
         ...peopleToolSpecs(this.service.people, this.owner),

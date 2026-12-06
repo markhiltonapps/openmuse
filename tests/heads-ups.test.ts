@@ -195,6 +195,35 @@ test("Not useful closes it and stops that kind; the others carry on", async () =
   assert.equal((await headsUps.current("me")).kinds.find((k) => k.kind === "leave_for")?.on, false);
 });
 
+test("Not useful from the watch: the first just closes it, the second in two weeks stops that kind; the watch hears of each answer", async () => {
+  const { headsUps, at: move } = await setUp("2026-10-22T17:10:00Z");
+  const handled: string[] = [];
+  headsUps.onHandled((_owner, id) => handled.push(id));
+  await headsUps.due();
+  const first = (await headsUps.current("me")).open[0];
+  assert.ok(first);
+  assert.equal(await headsUps.canSnooze("me", first.id), true, "Later would bring it back");
+  const once = await headsUps.notUseful("me", first.id);
+  assert.equal(once.muted, false);
+  assert.notEqual(
+    (await headsUps.settings("me")).kinds.leave_for,
+    false,
+    "one Not useful doesn't stop the kind",
+  );
+  assert.equal((await headsUps.current("me")).open.length, 0, "but this one is closed");
+  assert.deepEqual(handled, [first.id]);
+  move("2026-10-23T17:10:00Z");
+  const twice = await headsUps.notUseful("me", first.id);
+  assert.equal(twice.muted, true);
+  assert.equal(
+    (await headsUps.settings("me")).kinds.leave_for,
+    false,
+    "the second in two weeks stops it",
+  );
+  await headsUps.snooze("me", first.id);
+  assert.equal(await headsUps.canSnooze("me", first.id), false, "no second Later");
+});
+
 test("later: a snoozed heads-up comes back once, then it's done", async () => {
   const { headsUps, sent, at: move } = await setUp("2026-10-22T17:10:00Z");
   await headsUps.due();

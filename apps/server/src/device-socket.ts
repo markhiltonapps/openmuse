@@ -1,16 +1,22 @@
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
-import { type DeviceCard, deviceWire } from "../../../packages/domain/src/device-card.ts";
+import {
+  type DeviceCard,
+  deviceWire,
+  plainForDevice,
+} from "../../../packages/domain/src/device-card.ts";
 import {
   type Device,
   type DeviceSettings,
   type Devices,
   DOUBLE_PRESS,
+  settingsOf,
   WATCH_ACCENTS,
 } from "./devices.ts";
 import { AppError } from "./errors.ts";
 import type { SocketLike } from "./voice-live.ts";
+import { type WristAction, type WristNotices, wireId } from "./wrist-notices.ts";
 
 /** What the bridge needs of the voice (our own voice service's LiveVoice). */
 export interface DeviceVoice {
@@ -62,6 +68,7 @@ const FROM_DEVICE = new Set([
   "device.setting",
   "wifi.saved",
   "device.status",
+  "device.notice",
 ]);
 const ANIMATION_LEVELS = ["saver", "normal", "smooth"] as const;
 const FACES = ["info", "analog", "neon", "neddy"] as const;
@@ -103,6 +110,10 @@ interface Connection {
   idleAt: number;
   /** Wi-Fi changes sent from the app, waiting for the watch's answer, by request id. */
   wifiAsks: Map<string, (answer: WifiChange) => void>;
+  /** The wrist notice on this watch's screen now (the id it saw), until the person answers it. */
+  noticeOn?: string;
+  /** No new notice before this (a "Turned off" card is being read). */
+  noticeHoldUntil?: number;
 }
 
 function frameBytes(data: RawData): Uint8Array {
@@ -137,10 +148,27 @@ export class DeviceBridge {
       owner: string,
       device: Device,
     ) => Promise<Record<string, unknown> | undefined>,
+    /** Heads-ups on the wrist: what Neddy said first, kept for the watch until answered. */
+    private readonly notices?: WristNotices,
   ) {
+    notices?.onWaiting((owner) => {
+      for (const connection of this.connections.values())
+        if (connection.owner === owner) void this.offerNotice(connection);
+    });
+    // Answered anywhere (a watch, a voice, a heads-up in the app): every watch showing it drops it, and gets the next.
+    notices?.onCleared((owner, wire) => {
+      for (const connection of this.connections.values()) {
+        if (connection.owner !== owner || connection.noticeOn !== wire) continue;
+        connection.noticeOn = undefined;
+        this.sendText(connection, { type: "notice.clear", id: wire });
+        void this.offerNotice(connection);
+      }
+    });
     devices.onSettingsChanged((deviceId) => {
       const connection = this.connections.get(deviceId);
       if (connection) void this.pushIdle(connection);
+      // Notices just turned off (or back on) for this watch: take its card off, or show what's waiting.
+      if (connection) void this.tidyNotices(connection);
     });
     devices.onAction((deviceId, action) => {
       const connection = this.connections.get(deviceId);
@@ -171,7 +199,10 @@ export class DeviceBridge {
           this.drop(connection, 4408, "no answer");
           continue;
         }
-        if (this.now() - connection.idleAt >= IDLE_EVERY_MS) void this.pushIdle(connection);
+        if (this.now() - connection.idleAt >= IDLE_EVERY_MS) {
+          void this.pushIdle(connection);
+          void this.tidyNotices(connection);
+        }
         connection.alive = false;
         try {
           connection.ws.ping();
@@ -236,6 +267,9 @@ export class DeviceBridge {
     });
     void this.devices.touch(owner, device).catch(() => undefined);
     void this.pushIdle(connection);
+    // What Neddy said while the watch slept (Wi-Fi off) shows now that it's awake, and anything it still
+    // shows from before that was answered elsewhere or ran out meanwhile goes (notice.sync names the current one).
+    void this.syncNotice(connection);
     ws.on("pong", () => {
       connection.alive = true;
     });
@@ -256,6 +290,131 @@ export class DeviceBridge {
       this.gone(connection);
     });
     ws.on("error", () => this.gone(connection));
+  }
+
+  /** On connecting: tells the watch which notice is current ("" for none), so a stale one goes, then offers it. */
+  private async syncNotice(connection: Connection) {
+    if (!this.notices) return;
+    try {
+      const notice = await this.notices.next(connection.owner);
+      const on = notice && (await this.noticesOn(connection)) ? wireId(notice) : "";
+      if (this.connections.get(connection.device.id) !== connection) return;
+      this.sendText(connection, { type: "notice.sync", id: on });
+    } catch {
+      // Best effort.
+    }
+    void this.offerNotice(connection);
+  }
+  /** The watch's own switches (Notices on, its chime), read fresh: the person may have just changed them. */
+  private async noticeSettings(connection: Connection) {
+    const device = await this.devices
+      .get(connection.owner, connection.device.id)
+      .catch(() => undefined);
+    return settingsOf(device ?? connection.device);
+  }
+  private async noticesOn(connection: Connection) {
+    return (await this.noticeSettings(connection)).notices;
+  }
+  /**
+   * Shows the next wrist notice on this watch, unless it's in a conversation (it waits until the call
+   * ends), already showing one (one at a time; the next comes after an answer), or has notices off. Never throws.
+   */
+  private async offerNotice(connection: Connection) {
+    if (!this.notices || connection.noticeOn) return;
+    if (connection.call && !connection.call.ended) return;
+    if (connection.noticeHoldUntil && this.now() < connection.noticeHoldUntil) return;
+    try {
+      const settings = await this.noticeSettings(connection);
+      if (!settings.notices) return;
+      const notice = await this.notices.next(connection.owner);
+      if (
+        !notice ||
+        connection.noticeOn ||
+        this.connections.get(connection.device.id) !== connection
+      )
+        return;
+      connection.noticeOn = wireId(notice);
+      const first = await this.notices.shown(connection.owner, notice.id);
+      const card = await this.notices.card(connection.owner, notice, first, settings.noticeChime);
+      if (this.connections.get(connection.device.id) !== connection) return;
+      this.sendText(connection, card);
+    } catch {
+      // Best effort: the phone and the bell still have it.
+    }
+  }
+  /** The person tapped it away, chose Later or Not useful on a watch: every watch drops it (onCleared), and the next one shows. */
+  private async answerNotice(connection: Connection, wire: string, action: WristAction) {
+    if (!this.notices) return;
+    let answered = false;
+    // Not useful may stop a kind: hold the next notice until that's known, so a "Turned off" card can be read first.
+    if (action === "not_useful") connection.noticeHoldUntil = this.now() + 3000;
+    try {
+      const result = await this.notices.answer(connection.owner, wire, action);
+      answered = Boolean(result);
+      if (result?.stopped && this.connections.get(connection.device.id) === connection) {
+        // Said on the watch, so the watch says what it did (there's no Undo there): six seconds, then the next notice.
+        connection.noticeHoldUntil = this.now() + 6000;
+        this.sendText(connection, {
+          type: "card",
+          ...deviceWire({
+            kind: "fact",
+            label: result.stopped.how === "off" ? "Turned off" : "Paused for now",
+            value: plainForDevice(result.stopped.short, 18),
+            sub:
+              result.stopped.how === "off"
+                ? "Say: turn that heads-up back on"
+                : plainForDevice(`Say: turn ${result.stopped.short.toLowerCase()} back on`, 44),
+          }),
+        });
+      }
+    } catch {
+      // The watch already took it off its screen; a failure here only means it may come back.
+    }
+    if (connection.noticeHoldUntil) {
+      const wait = Math.max(0, connection.noticeHoldUntil - this.now());
+      setTimeout(() => {
+        connection.noticeHoldUntil = undefined;
+        void this.offerNotice(connection);
+      }, wait).unref();
+    }
+    // An answer to one that was already answered (or an earlier round of it): this watch is free for the next.
+    if (!answered && connection.noticeOn === wire) {
+      connection.noticeOn = undefined;
+      void this.offerNotice(connection);
+    }
+  }
+  /**
+   * Every few minutes: expired notices are marked, and a watch whose notice is no longer current (it ran out, or
+   * was answered somewhere this connection didn't hear about) drops it; one put off with Later comes back.
+   */
+  private async tidyNotices(connection: Connection) {
+    if (!this.notices) return;
+    try {
+      await this.notices.expired(connection.owner);
+      const on = connection.noticeOn;
+      if (
+        on &&
+        !(await this.notices.isCurrent(connection.owner, on)) &&
+        connection.noticeOn === on
+      ) {
+        this.sendText(connection, { type: "notice.clear", id: on });
+        connection.noticeOn = undefined;
+      }
+      if (on && connection.noticeOn === on && !(await this.noticesOn(connection))) {
+        this.sendText(connection, { type: "notice.clear", id: on }); // notices were just turned off for this watch
+        connection.noticeOn = undefined;
+        // Not on their watch any more (a call isn't told it is), unless another of their watches still shows it.
+        if (
+          ![...this.connections.values()].some(
+            (other) => other.owner === connection.owner && other.noticeOn === on,
+          )
+        )
+          await this.notices.unshow(connection.owner, on);
+      }
+    } catch {
+      // Best effort.
+    }
+    void this.offerNotice(connection);
   }
 
   /** Sends the idle screen's facts (and settings), fresh. Never throws: a device without them just shows less. */
@@ -295,6 +454,8 @@ export class DeviceBridge {
       rej?: unknown;
       via?: unknown;
       phone?: unknown;
+      id?: unknown;
+      action?: unknown;
     };
     try {
       event = JSON.parse(Buffer.from(bytes).toString("utf8"));
@@ -304,6 +465,13 @@ export class DeviceBridge {
     const type = typeof event.type === "string" ? event.type : "";
     if (!FROM_DEVICE.has(type)) return;
     if (type === "ping") return this.sendText(connection, { type: "pong" });
+    if (type === "device.notice") {
+      const id = typeof event.id === "string" ? event.id.slice(0, 32) : "";
+      const action = event.action;
+      if (id && (action === "dismiss" || action === "later" || action === "not_useful"))
+        void this.answerNotice(connection, id, action);
+      return;
+    }
     if (type === "device.info") {
       if (typeof event.firmware === "string")
         void this.devices
@@ -482,8 +650,10 @@ export class DeviceBridge {
         const data = event.data;
         if (typeof data === "string") {
           try {
-            if ((JSON.parse(data) as { type?: string }).type === "session.closed")
+            if ((JSON.parse(data) as { type?: string }).type === "session.closed") {
               call.ended = true;
+              void this.offerNotice(connection);
+            }
           } catch {
             // Not an event; the device ignores it as well.
           }
@@ -501,6 +671,7 @@ export class DeviceBridge {
           call.ended = true;
           this.sendText(connection, { type: "session.closed", reason: "connection_lost" });
         }
+        void this.offerNotice(connection);
       };
       socket.addEventListener("close", lost);
       socket.addEventListener("error", lost);

@@ -940,3 +940,12 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   the watch took back (close code 4000). Every "go back" has a wait and a back-off, or two radios ping-pong; every refusal needs
   two answers before it's believed (a 503 is not a 401). A Wi-Fi that joins is not a Wi-Fi that works. The usability reviewer
   found a new loop in each of five rounds: walk every state change in both directions before calling a link done.
+
+- **Heads-ups on the wrist (owner, 2026-12-06):** anything a watch shows until it's answered needs an id that changes when it comes
+  back (`wireId`: id plus its Later round), or the watch's "already answered" list swallows the return for good. Every connection
+  is told what is current (`notice.sync`) and every card carries how long it matters (`ttl`), because a watch that slept with its
+  Wi-Fi off never hears a clear. Every answer goes through one place that tells every watch (`onCleared`), including answers made
+  in the app (`HeadsUps.onHandled`). "What's on the watch" for a call has no time window: the card stays until answered. The watch
+  has no Undo, so its Not useful stops a kind only the second time, says so on the watch, and the voice says the kind's real name.
+  Never leave Not useful as the only button: when Later can't come back, the left button is Got it. Sample text in Help pictures
+  must be the server's real wording (a picture once claimed a traffic check that doesn't exist).

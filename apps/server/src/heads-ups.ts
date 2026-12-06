@@ -35,6 +35,9 @@ const SETTINGS = "heads-up-settings";
 const ITEMS = "heads-ups";
 const STATE = "heads-up-state";
 const MINUTE = 60_000;
+const DAY_MS = 24 * 60 * MINUTE;
+/** Not useful from the watch, counted per kind of heads-up (the second in two weeks stops that kind). */
+const NOT_USEFUL = "heads-up-not-useful";
 /** The stretch of the calendar each look covers. */
 const LOOK_AHEAD = 36 * 60 * MINUTE;
 /** Phone notifications a day, by how chatty the person wants Neddy to be. */
@@ -82,7 +85,16 @@ export interface HeadsUpsDeps {
   /** Saves a bell entry and, when `push`, sends a phone notification; false when it was already there. */
   notify: (
     owner: string,
-    note: { id: string; title: string; body: string; key: string; push: boolean },
+    note: {
+      id: string;
+      title: string;
+      body: string;
+      key: string;
+      push: boolean;
+      /** For the watch (heads-ups on the wrist): what can't wait, and when it no longer matters. */
+      urgent?: boolean;
+      expiresAt?: string;
+    },
   ) => Promise<boolean>;
   /**
    * Rough minutes by car from where the phone is now to a calendar address, or undefined when the phone
@@ -280,6 +292,8 @@ export class HeadsUps {
         body: item.body,
         key: `heads-up:${item.id}`,
         push,
+        urgent: candidate.urgency === "now",
+        expiresAt: item.expiresAt,
       });
       await this.db.put(owner, STATE, {
         ...state,
@@ -325,6 +339,8 @@ export class HeadsUps {
           body: item.body,
           key: `heads-up:${item.id}:${item.remindAt}`,
           push,
+          urgent: item.urgency === "now",
+          expiresAt: item.expiresAt,
         })
         .catch((error) => backgroundFailure("snoozed heads-up", error));
       if (push) await this.db.put(owner, STATE, { ...state, day: today, pushed: pushed + 1 });
@@ -374,10 +390,25 @@ export class HeadsUps {
     if (!item) throw new AppError("That heads-up has already been cleared away.", 404);
     return item;
   }
+  private readonly handledListeners = new Set<(owner: string, id: string) => void>();
+  /** Told whenever a heads-up is answered here (Done, Later, Stop these), so the watch can drop it too. */
+  onHandled(listener: (owner: string, id: string) => void) {
+    this.handledListeners.add(listener);
+  }
+  private handled(owner: string, id: string) {
+    for (const listener of this.handledListeners) listener(owner, id);
+  }
   async done(owner: string, id: string) {
     await this.get(owner, id);
     await this.db.compareAndSwap<HeadsUp>(owner, ITEMS, id, {}, { status: "done" });
+    this.handled(owner, id);
     return { ok: true };
+  }
+  /** Whether Later would really bring it back (one Later each, and not past the time it matters). */
+  async canSnooze(owner: string, id: string) {
+    const item = await this.db.get<HeadsUp>(owner, ITEMS, id);
+    if (!item || (item.snoozes ?? 0) >= 1) return false;
+    return this.now() + SNOOZE_MINUTES[item.urgency] * MINUTE < Date.parse(item.expiresAt);
   }
   async snooze(owner: string, id: string) {
     const item = await this.get(owner, id);
@@ -394,6 +425,7 @@ export class HeadsUps {
       {},
       { status: "snoozed", remindAt: remindAt.toISOString(), snoozes: (item.snoozes ?? 0) + 1 },
     );
+    this.handled(owner, id);
     return { remindAt: remindAt.toISOString() };
   }
   /** "Not useful": this one is closed and Neddy stops saying this kind of thing. */
@@ -401,7 +433,27 @@ export class HeadsUps {
     const item = await this.get(owner, id);
     await this.db.compareAndSwap<HeadsUp>(owner, ITEMS, id, {}, { status: "muted" });
     await this.update(owner, { kinds: { [item.kind]: false } });
+    this.handled(owner, id);
     return { kind: item.kind, label: HEADS_UP_KIND_INFO[item.kind].label };
+  }
+  /**
+   * "Not useful" from the watch, where there's no Undo (the app's Stop these has one): this one is closed, and the
+   * second time in two weeks for the same kind, Neddy stops saying that kind (the same as Stop these).
+   */
+  async notUseful(owner: string, id: string) {
+    const item = await this.get(owner, id);
+    const now = this.now();
+    const record = await this.db.get<{ id: string; at: string[] }>(owner, NOT_USEFUL, item.kind);
+    const at = [...(record?.at ?? []), new Date(now).toISOString()].filter(
+      (when) => now - Date.parse(when) < 14 * DAY_MS,
+    );
+    if (at.length >= 2) {
+      await this.db.put(owner, NOT_USEFUL, { id: item.kind, at: [] });
+      return { ...(await this.mute(owner, id)), muted: true as const };
+    }
+    await this.db.put(owner, NOT_USEFUL, { id: item.kind, at });
+    await this.done(owner, id);
+    return { kind: item.kind, label: HEADS_UP_KIND_INFO[item.kind].label, muted: false as const };
   }
 }
 

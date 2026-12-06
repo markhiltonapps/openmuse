@@ -649,6 +649,109 @@ int main() {
     CHECK(uiMenuOn(), "on a board where only the power chip sees the button, its note opens the menu");
     uiClearCard(); uiDoublePress = 0;
   }
+  // ---- Heads-ups on the wrist: a notice card. Tap it: cleared. Later / Not useful: the buttons at its foot. Hold it: ask about it.
+  {
+    static char gotId[16]; static int gotAction = -1;
+    uiOut.notice = [](const char *id, int a) { strncpy(gotId, id, sizeof(gotId) - 1); gotAction = a; };
+    uiClearCard(); uiSetMode(UI_READY); uiIdleOn = false; uiScreenOff = false; uiTouchTalk = false; uiTchLatched = false; pause(200);
+    uiShowNotice(now, "abc123", "Time to leave for SFO", "It's 45 minutes away with traffic.", true);
+    CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE, "a notice shows at once when nothing else is up");
+    finger(UI_NB_LATER_X, UI_NB_SCREEN_Y, 60);
+    CHECK(gotAction == -1 && uiNotice.on, "a tap in its first 600 ms is ignored (the card slid in under the finger)");
+    pause(700);
+    frame();
+    {   // The touch areas are where the buttons are drawn (a round card is drawn on a shifted canvas: easy to get wrong).
+      auto px = [](int x, int y) { return fb[y * UI_W + x]; };
+      uint16_t bg = px(UI_NB_LATER_X, UI_NB_SCREEN_Y - UI_NB_HH - 14);
+      int drawnL = 0, drawnR = 0;
+      for (int dx = -50; dx <= 50; dx += 10) {
+        if (px(UI_NB_LATER_X + dx, UI_NB_SCREEN_Y + 12) != bg) drawnL++;
+        if (px(UI_NB_NOTUSEFUL_X + dx, UI_NB_SCREEN_Y + 12) != bg) drawnR++;
+      }
+      CHECK(drawnL == 11 && drawnR == 11, "the Later and Not useful buttons are drawn where they are touched");
+#if NEDDY_ROUND
+      float r = UI_W / 2.0f;
+      float ex = UI_NB_NOTUSEFUL_X + UI_NB_HW - r, ey = UI_NB_SCREEN_Y + UI_NB_HH - r;
+      CHECK(ex * ex + ey * ey < (r - 10) * (r - 10), "the buttons sit inside the round screen");
+#endif
+    }
+    finger(UI_NB_LATER_X, UI_NB_SCREEN_Y, 60);
+    CHECK(gotAction == UI_NOTICE_LATER && strcmp(gotId, "abc123") == 0 && !uiCard.on && !uiNotice.on, "Later: told, and the card goes");
+    uiShowNotice(now, "n2", "Receipt?", "Add the lunch receipt.", false); pause(700);
+    finger(UI_NB_NOTUSEFUL_X, UI_NB_SCREEN_Y, 60);
+    CHECK(gotAction == UI_NOTICE_NOT_USEFUL && strcmp(gotId, "n2") == 0, "Not useful: the right-hand button");
+    uiShowNotice(now, "n3", "Overlap at 3", "Two meetings at 3 PM.", false); pause(700);
+    finger(UI_CX, NEDDY_ROUND ? 140 : 120, 60);
+    CHECK(gotAction == UI_NOTICE_DISMISS && strcmp(gotId, "n3") == 0 && !uiCard.on, "a tap on the card clears it");
+    // Hold to ask: talking (the card makes way), then it comes back when the conversation ends.
+    gotAction = -1;
+    uiShowNotice(now, "n4", "Promise due", "You said you'd send the deck by 5.", false); pause(700);
+    uiTouch(now, true, UI_CX, NEDDY_ROUND ? 140 : 120); frame(); now += 16;
+    for (int i = 0; i < 40; i++) { uiTouch(now, true, UI_CX, NEDDY_ROUND ? 140 : 120); frame(); now += 16; }
+    CHECK(uiTouchTalk, "holding the card talks (to ask about it)");
+    uiSetMode(UI_LISTEN); frame();
+    uiTouch(now, false, 0, 0); frame(); now += 16;
+    CHECK(!uiTouchTalk && gotAction == -1, "letting go: talking stops, and the notice isn't answered");
+    uiSetMode(UI_THINK); frame(); uiSetMode(UI_SPEAK); frame(); uiSetMode(UI_READY); pause(100);
+    CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE, "after the conversation the notice is back");
+    // It gives way to the idle face like any card, and comes back when the watch is woken.
+    uiIdle.have = true; uiIdle.after = 10;
+    pause(12000);
+    CHECK(!uiCard.on && uiIdleOn, "unanswered, it gives way to the idle face (so the screen can dim and sleep)");
+    finger(UI_CX, UI_CY, 60);
+    pause(100);
+    CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE, "waking the watch brings it back");
+    // Taken back by the server (answered on another watch).
+    uiNoticeClear("n4");
+    CHECK(!uiCard.on && !uiNotice.on, "cleared from the server: gone");
+    // A swipe on a notice doesn't flip to an old card.
+    uiShowNotice(now, "n5", "Gap", "No break between meetings.", false); pause(700);
+    finger(UI_CX + 100, UI_CY - 60, 200, UI_CX - 100, UI_CY - 60);
+    CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE, "a swipe leaves the notice where it is");
+    uiNoticeAct(UI_NOTICE_DISMISS);
+    // Between the two buttons: nothing happens (a near miss mustn't clear it or pick the other one).
+    gotAction = -1;
+    uiShowNotice(now, "n6", "Leave at 5", "Traffic is heavy.", false); pause(700);
+    CHECK(UI_NB_NOTUSEFUL_X - UI_NB_HW - (UI_NB_LATER_X + UI_NB_HW) >= 24, "24 px or more between the two buttons");
+    finger((UI_NB_LATER_X + UI_NB_NOTUSEFUL_X) / 2, UI_NB_SCREEN_Y, 60);
+    CHECK(gotAction == -1 && uiCard.on && uiNotice.on, "a tap between the buttons does nothing");
+    uiNoticeAct(UI_NOTICE_DISMISS);
+    // No Later when it wouldn't come back: that button is Got it (clears it), never Not useful alone.
+    gotAction = -1;
+    uiShowNotice(now, "n7", "Boarding soon", "Gate 42.", true, "Neddy", false); pause(700);
+    frame();
+    {
+      auto px = [](int x, int y) { return fb[y * UI_W + x]; };
+      uint16_t bg = px(UI_NB_LATER_X, UI_NB_SCREEN_Y - UI_NB_HH - 14);
+      CHECK(px(UI_NB_LATER_X - 40, UI_NB_SCREEN_Y + 12) != bg && px(UI_NB_NOTUSEFUL_X - 40, UI_NB_SCREEN_Y + 12) != bg, "both buttons drawn");
+    }
+    finger(UI_NB_LATER_X, UI_NB_SCREEN_Y, 60);
+    CHECK(gotAction == UI_NOTICE_DISMISS && strcmp(gotId, "n7") == 0 && !uiNotice.on, "Got it clears it (it isn't Later)");
+    // The server names the current notice on every connection: any other one here goes (it was answered elsewhere, or expired, while asleep).
+    uiShowNotice(now, "s1", "Old", "From yesterday.", false); pause(700);
+    uiNoticeSync("s1");
+    CHECK(uiNotice.on, "sync naming this notice: it stays");
+    uiNoticeSync("s9");
+    CHECK(!uiNotice.on && !uiCard.on, "sync naming another: this one goes");
+    uiShowNotice(now, "s2", "Old", "From yesterday.", false); pause(700);
+    uiNoticeSync("");
+    CHECK(!uiNotice.on && !uiCard.on, "sync naming none: it goes");
+    // It goes by itself when its time is up, even with no connection.
+    uiShowNotice(now, "t1", "Leave now", "For the 6:40 flight.", true, "Neddy", true, 30); pause(700);
+    pause(20000);
+    CHECK(uiNotice.on, "still there before its time is up");
+    pause(11000);
+    CHECK(!uiNotice.on && !uiCard.on, "gone when its time is up");
+    // The menu over a notice: closing the menu brings the notice back.
+    uiShowNotice(now, "m1", "Receipt?", "Add the lunch receipt.", false); pause(700);
+    uiMenuOpen(now);
+    CHECK(uiCard.on && uiCard.kind == UI_CARD_MENU, "the menu opens over the notice");
+    uiClearCard(); pause(100);
+    CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE, "closing the menu brings the notice back");
+    uiNoticeAct(UI_NOTICE_DISMISS);
+    uiOut.notice = nullptr;
+  }
+
   printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;
 }

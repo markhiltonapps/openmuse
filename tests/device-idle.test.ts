@@ -447,6 +447,8 @@ test("the chat changes a device's idle screen by what's said", async () => {
     screenOffAfter: 0,
     accent: "amber",
     doublePress: "record",
+    notices: true,
+    noticeChime: true,
   });
   assert.equal(seen.length, 1);
   // Asking without changing anything just says how it is; 0 turns the idle screen off; silly numbers are held to the limits.

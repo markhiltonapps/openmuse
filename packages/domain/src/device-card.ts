@@ -113,6 +113,11 @@ export function plainForDevice(text: unknown, max: number): string {
   if (typeof text !== "string") return "";
   const flat = text
     .replace(/°/g, "\uE000")
+    // Typographic quotes and dashes (Neddy's own words are full of ’) as their plain forms, not spaces.
+    .replace(/[\u2018\u2019\u201b\u2032]/g, "'")
+    .replace(/[\u201c\u201d\u201f\u2033]/g, '"')
+    .replace(/[\u2013\u2014\u2212\u00b7\u2022]/g, "-") // dashes, and the "·" / "•" Neddy puts between parts
+    .replace(/\u2026/g, "...")
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^\x20-\x7e\uE000]/g, " ")

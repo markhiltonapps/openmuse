@@ -49,6 +49,7 @@ struct UiOut {
   void (*action)(int what);                // optional: Info > Actions (UI_ACT_* in neddy_shell.h)
   uint16_t *(*scene)(int clip, uint32_t ms);   // optional: a frame of one of Neddy's animated scenes (scFrame in neddy_scene.h), UI_SC_W x UI_SC_H,
                                                // or nullptr; without it the screens show the drawn pictures they always had
+  void (*notice)(const char *id, int action);  // optional: the person answered a notice (UI_NOTICE_* below); the sketch tells Neddy
 };
 static UiOut uiOut;
 #if NEDDY_ROUND
@@ -440,7 +441,28 @@ enum { UI_ICON_SUN, UI_ICON_MOON, UI_ICON_SUN_CLOUD, UI_ICON_PARTLY, UI_ICON_CLO
        UI_ICON_STORM, UI_ICON_SNOW, UI_ICON_FOG, UI_ICON_WIND };
 #define UI_NONE (-9999)
 #define UI_ICON 112
-enum { UI_CARD_WEATHER, UI_CARD_SCORE, UI_CARD_FACT, UI_CARD_LIST, UI_CARD_MENU };
+enum { UI_CARD_WEATHER, UI_CARD_SCORE, UI_CARD_FACT, UI_CARD_LIST, UI_CARD_MENU, UI_CARD_NOTICE };
+// Heads-ups on the wrist: a notice Neddy sent (the server keeps it until it's answered). The card gives way to the clock after
+// the usual quiet (so the screen can dim and sleep), comes back when the watch is woken or a conversation ends, and goes only
+// when the person answers it:
+// a tap clears it, Later puts it off (only offered when it will really come back; otherwise that button is Got it, which
+// clears it), Not useful asks for fewer like it.
+// Holding to talk asks about it. It also goes by itself when its time is up (the server says how long it matters, so a
+// watch that slept with its Wi-Fi off doesn't show yesterday's notice), or when the server says another one is current.
+enum { UI_NOTICE_DISMISS, UI_NOTICE_LATER, UI_NOTICE_NOT_USEFUL };
+struct UiNotice {
+  bool on;
+  char id[16];
+  char title[64];
+  char body[168];
+  char from[24];        // who sent it (the agent's name), shown as "FROM <name>"
+  bool urgent;
+  bool later;           // Later is offered (it will come back)
+  uint32_t until;       // millis() when it stops mattering; 0 = no limit known
+  uint32_t drawnAt;     // when the card last appeared: a tap within 600 ms of that is ignored (it landed on a card that slid in under it)
+};
+static UiNotice uiNotice;
+static bool uiNoticeWant = false;   // show the notice card again at the next chance: it arrived, the watch woke, or a conversation ended
 struct UiCard {
   bool on;
   int kind;
@@ -529,7 +551,11 @@ static int uiHistN = 0, uiHistAt = -1;
 static uint32_t uiRand() { uiRng = uiRng * 1664525u + 1013904223u; return uiRng >> 8; }
 
 static void uiLookup(uint32_t ms, bool on) { if (on != uiLookupOn) { uiLookupOn = on; uiLookupSince = ms; } }
-static void uiClearCard() { if (uiCard.on) { uiCard.on = false; uiAll = true; } }
+static void uiClearCard() {
+  if (!uiCard.on) return;
+  if (uiCard.kind == UI_CARD_MENU && uiNotice.on) uiNoticeWant = true;   // closing the menu brings back the notice it covered
+  uiCard.on = false; uiAll = true;
+}
 // Anything happening (a touch, a press, words, a card) wakes the idle face and restarts the wait for it.
 static int uiBright = 100;                       // the screen's brightness when it is on, 10..100 % (Settings > Brightness, or by voice)
 static int uiFullLevel() { return (uiBright < 10 ? 10 : uiBright > 100 ? 100 : uiBright) * 255 / 100; }
@@ -539,15 +565,16 @@ static bool uiSaver = false;                     // the battery saver is on (the
 static uint32_t uiDimmedAt = 0;                  // when the idle face dimmed
 static void uiActivity(uint32_t ms) {
   uiLastActive = ms;
-  if (uiScreenOff) { uiScreenOff = false; uiScreenOffAuto = false; uiAll = true; if (uiOut.brightness) uiOut.brightness(uiFullLevel()); }
+  if (uiScreenOff) { uiScreenOff = false; uiScreenOffAuto = false; uiAll = true; uiNoticeWant = uiNotice.on; if (uiOut.brightness) uiOut.brightness(uiFullLevel()); }
   if (uiIdleOn) {
-    uiIdleOn = false; uiAll = true;
+    uiIdleOn = false; uiAll = true; uiNoticeWant = uiNotice.on;   // waking the watch brings back a notice still unanswered
     if (uiDimmed) { uiDimmed = false; if (uiOut.brightness) uiOut.brightness(uiFullLevel()); }
   }
 }
 static void uiSetMode(int m) {
   if (m != uiMode) {
     uiActivity(uiNowMs);
+    if (m == UI_READY && (uiMode == UI_LISTEN || uiMode == UI_THINK || uiMode == UI_SPEAK) && uiNotice.on) uiNoticeWant = true;   // after asking about it
     uiMode = m; uiAll = true;
     if (m == UI_LISTEN || (m == UI_LINK && uiCard.kind != UI_CARD_MENU)) uiCard.on = false;   // a new press or a lost link ends the card (not the menu: it works without Wi-Fi)
   }
@@ -991,6 +1018,82 @@ static void uiDrawFact() {
   if (uiCard.note[0]) uiTextCentered(NFONT_MID, y + 4, uiCard.note, UI_GREY);
 }
 
+// In the card's own coordinates: a card is laid out 410 wide (on the round screen that canvas sits at (28, 50), see
+// UI_CANVAS_X/Y below), so the buttons' middle is x 205 there, and a touch is moved into the same coordinates.
+#define UI_NB_CX 205
+#if NEDDY_ROUND
+#define UI_NB_Y 286
+#define UI_NB_DX 86
+#define UI_NB_HW 74
+#define UI_NB_OX 28
+#define UI_NB_OY 50
+#else
+#define UI_NB_Y 290
+#define UI_NB_DX 92
+#define UI_NB_HW 80
+#define UI_NB_OX 0
+#define UI_NB_OY 0
+#endif
+#define UI_NB_HH 30
+// Where each button's middle is on the screen (for touch, and for tests).
+#define UI_NB_LATER_X (UI_NB_CX - UI_NB_DX + UI_NB_OX)
+#define UI_NB_NOTUSEFUL_X (UI_NB_CX + UI_NB_DX + UI_NB_OX)
+#define UI_NB_SCREEN_Y (UI_NB_Y + UI_NB_OY)
+// Up to `maxLines` lines of `s` from its start (not its end, as words being spoken are), the last one ending in "..." when the
+// text doesn't fit. Returns the y below the last line.
+static int uiNoticeLines(const NeddyFont &f, int y, const char *s, uint16_t fg, int w, int maxLines, int step) {
+  int start[4], len[4];
+  if (maxLines > 4) maxLines = 4;
+  if (maxLines < 1 || !s[0]) return y;
+  int n = uiWrap(f, s, w, start, len, maxLines);
+  int total = (int)strlen(s), used = n ? start[n - 1] + len[n - 1] : 0;
+  while (used < total && s[used] == ' ') used++;
+  char line[176];
+  for (int i = 0; i < n; i++) {
+    bool cut = i == n - 1 && used < total;
+    int l = cut ? total - start[i] : len[i];
+    if (l > (int)sizeof(line) - 1) l = sizeof(line) - 1;
+    memcpy(line, s + start[i], l); line[l] = 0;
+    if (cut) { char fit[176]; uiFit(fit, sizeof(fit), f, line, w); uiTextCentered(f, y, fit, fg); }
+    else uiTextCentered(f, y, line, fg);
+    y += step;
+  }
+  return y;
+}
+// A notice: who it's from ("NOW" in the accent colour when it can't wait), the title (up to two lines), the words (as many lines
+// as fit above the buttons, up to three), and Later / Not useful. On the 2.06 a short one sits in the middle of the space.
+static void uiDrawNotice() {
+  {
+    char buf[32];
+    uiUpper(buf, sizeof(buf), uiCard.place);
+    uiTextCentered(NFONT_MID, NEDDY_ROUND ? 16 : 24, buf, uiNotice.urgent ? uiAcc() : UI_LABEL);   // the 2.06's card has a border: room under it
+  }
+  const int w = NEDDY_ROUND ? 330 : 350, titleStep = NFONT_BODY.h + 2, bodyStep = NFONT_MID.h + 2;
+  const int top = NEDDY_ROUND ? 64 : 56, limit = UI_NB_Y - UI_NB_HH - 16;   // the words stay 16 px clear of the buttons
+  int s0[2], l0[2];
+  int titleLines = uiWrap(NFONT_BODY, uiNotice.title, w, s0, l0, 2);
+  int room = (limit - (top + titleLines * titleStep + 8)) / bodyStep;
+  int bodyLines = uiNotice.body[0] ? (room > 3 ? 3 : room) : 0;
+  if (bodyLines > 0) { int s1[3], l1[3]; bodyLines = uiWrap(NFONT_MID, uiNotice.body, w, s1, l1, bodyLines); }
+  int y = top;
+  if (!NEDDY_ROUND) {
+    int group = titleLines * titleStep + (bodyLines ? 8 + bodyLines * bodyStep : 0);
+    y = top + (limit - top - group) / 2;
+  }
+  y = uiNoticeLines(NFONT_BODY, y, uiNotice.title, UI_WHITE, w, titleLines, titleStep);
+  if (bodyLines > 0) uiNoticeLines(NFONT_MID, y + 8, uiNotice.body, UI_GREY, w, bodyLines, bodyStep);
+  const uint16_t fill = uiBlend(uiBg, UI_LABEL, 0.18f), ring = uiBlend(uiBg, UI_LABEL, 0.5f);
+  uiShClear();
+  uiShAdd(UI_SH_BOX, UI_NB_CX - UI_NB_DX, UI_NB_Y, UI_NB_HW, UI_NB_HH, UI_NB_HH, 0, fill);
+  uiShAdd(UI_SH_BOXRING, UI_NB_CX - UI_NB_DX, UI_NB_Y, UI_NB_HW, UI_NB_HH, UI_NB_HH, 2, ring);
+  uiShAdd(UI_SH_BOX, UI_NB_CX + UI_NB_DX, UI_NB_Y, UI_NB_HW, UI_NB_HH, UI_NB_HH, 0, fill);
+  uiShAdd(UI_SH_BOXRING, UI_NB_CX + UI_NB_DX, UI_NB_Y, UI_NB_HW, UI_NB_HH, UI_NB_HH, 2, ring);
+  uiShPaint(UI_NB_CX - UI_NB_DX - UI_NB_HW - 4, UI_NB_Y - UI_NB_HH - 4, 2 * (UI_NB_DX + UI_NB_HW + 4), 2 * UI_NB_HH + 8, uiBg);   // on the card's own colour
+  // The left button is Later when Later would bring it back, and Got it (clear it) when it wouldn't: never Not useful alone.
+  uiTrackedCentered(NFONT_MID, UI_NB_CX - UI_NB_DX, UI_NB_Y - NFONT_MID.h / 2, uiNotice.later ? "Later" : "Got it", UI_WHITE, 1, fill);
+  uiTrackedCentered(NFONT_MID, UI_NB_CX + UI_NB_DX, UI_NB_Y - NFONT_MID.h / 2, "Not useful", UI_WHITE, 1, fill);
+}
+
 static void uiDrawList() {
   const int PX = 14, PW = 382;
   const uint16_t border = uiRgb(52, 74, 88);
@@ -1077,6 +1180,7 @@ static void uiDrawCard() {
     uiBg = panel;
     if (uiCard.kind == UI_CARD_SCORE) uiDrawScore();
     else if (uiCard.kind == UI_CARD_FACT) uiDrawFact();
+    else if (uiCard.kind == UI_CARD_NOTICE) uiDrawNotice();
     else uiDrawList();
     uiBg = UI_BLACK;
   }
@@ -1164,7 +1268,7 @@ static void uiShowList(uint32_t ms, const char *title, int n, const char **label
 #define UI_DOUBLE_MS 380
 #define UI_SLOP 30
 #define UI_SWIPE 60
-static bool uiTchWas = false, uiTchHold = false, uiTchLatched = false, uiTchIgnore = false, uiTchOnNeddy = false;
+static bool uiTchWas = false, uiTchHold = false, uiTchLatched = false, uiTchIgnore = false, uiTchOnNeddy = false, uiTchOnNotice = false;
 // ---- the recording screens. While recording the whole screen is the recorder: a red REC mark, the time, how much room is left, a big Stop.
 // After Stop (and in the sketch's other messages) an info screen shows what is happening to the recording. The sketch drives it.
 enum { UI_RECS_OFF, UI_RECS_RUN, UI_RECS_INFO };
@@ -1208,6 +1312,7 @@ static void uiRaise(uint32_t ms) {
   if (uiDimmed) { uiDimmed = false; uiIdleSince = ms; uiLastActive = ms; did = true; }   // the idle face stays, bright, and its dimming wait starts again
   if (uiRec.state == UI_RECS_RUN && uiRec.dimmed) { uiRec.dimmed = false; uiRec.lastTouch = ms; did = true; }
   if (did) { uiRaises++; if (uiOut.brightness) uiOut.brightness(uiFullLevel()); }
+  if (did && uiNotice.on) uiActivity(ms);                  // ...except with a notice waiting: raising the wrist is how they look at it
 }
 // The recording mode (chosen on the Record pages, kept for a double press of PWR): 0 voice note, 1 idea, 2 meeting, 3 dream.
 static int uiRecMode = 2;
@@ -1557,15 +1662,76 @@ static void uiTouchTalkEnded() { uiTouchTalk = false; uiTchLatched = false; }
 
 #include "neddy_shell.h"
 
+// ---- heads-ups on the wrist (UiNotice above). Not kept in the swipe history: it has its own life.
+static void uiNoticeCard(uint32_t ms) {
+  uiStartCard(ms, UI_CARD_NOTICE);
+  char from[40];
+  snprintf(from, sizeof(from), "From %s", uiNotice.from[0] ? uiNotice.from : "Neddy");
+  uiCopyTrim(uiCard.place, sizeof(uiCard.place), uiNotice.urgent ? "Now" : from);
+  uiNoticeWant = false;
+  uiNotice.drawnAt = ms ? ms : 1;
+}
+// Can the notice card take the screen now? Not over a conversation, the menu, a recording or another card.
+static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff; }
+// `ttl` = seconds it still matters (0 = not said); `from` = who sent it; `later` = Later is offered.
+static void uiShowNotice(uint32_t ms, const char *id, const char *title, const char *body, bool urgent,
+                         const char *from = "", bool later = true, uint32_t ttl = 0) {
+  uiNotice.on = true;
+  uiCopyTrim(uiNotice.id, sizeof(uiNotice.id), id);
+  uiCopyTrim(uiNotice.title, sizeof(uiNotice.title), title);
+  uiCopyTrim(uiNotice.body, sizeof(uiNotice.body), body);
+  uiCopyTrim(uiNotice.from, sizeof(uiNotice.from), from ? from : "");
+  uiNotice.urgent = urgent;
+  uiNotice.later = later;
+  uiNotice.until = ttl ? (ms + ttl * 1000UL) | 1 : 0;
+  // It wakes the screen (that is the point of a notice); over anything else it waits its turn.
+  if (uiIdleOn || uiScreenOff) uiActivity(ms);
+  if (uiCard.on && uiCard.kind != UI_CARD_MENU && uiMode == UI_READY) uiCard.on = false;   // a stale card gives way
+  if (uiNoticeRoom()) uiNoticeCard(ms); else uiNoticeWant = true;
+}
+// The server took it back (answered on another watch, or past its time).
+static void uiNoticeClear(const char *id) {
+  if (!uiNotice.on || strcmp(uiNotice.id, id) != 0) return;
+  uiNotice.on = false; uiNoticeWant = false;
+  if (uiCard.on && uiCard.kind == UI_CARD_NOTICE) uiClearCard();
+}
+// On every connection the server names the notice that is current ("" = none): any other one here is stale (answered on
+// another watch, or past its time, while this one slept) and goes.
+static void uiNoticeSync(const char *id) {
+  if (uiNotice.on && strcmp(uiNotice.id, id ? id : "") != 0) uiNoticeClear(uiNotice.id);
+}
+static void uiNoticeAct(int action) {
+  if (!uiNotice.on) return;
+  if (uiOut.notice) uiOut.notice(uiNotice.id, action);
+  uiNotice.on = false; uiNoticeWant = false;
+  if (uiCard.on && uiCard.kind == UI_CARD_NOTICE) uiClearCard();
+}
+// The two buttons at the foot of the notice card: Later (or Got it) on the left, Not useful on the right. Big (about 15 mm wide)
+// with room around them; anywhere else on the card is "clear it". -2: in the buttons' row but on neither (a near miss
+// does nothing, rather than clearing the notice); -1: not on the row.
+static int uiNoticeButton(int x, int y) {
+  if (!(uiCard.on && uiCard.kind == UI_CARD_NOTICE)) return -1;
+  if (abs(y - UI_NB_SCREEN_Y) > UI_NB_HH + 22) return -1;
+  // Each button's touch area is exactly its width (24 px of nothing between the two), so a tap meant for one never lands on the other.
+  if (abs(x - UI_NB_LATER_X) <= UI_NB_HW) return uiNotice.later ? UI_NOTICE_LATER : UI_NOTICE_DISMISS;
+  if (abs(x - UI_NB_NOTUSEFUL_X) <= UI_NB_HW) return UI_NOTICE_NOT_USEFUL;
+  return -2;
+}
+
 static void uiTouch(uint32_t ms, bool down, int x, int y) {
   if (uiOffNoticeAt && down) { uiOffNoticeAt = 0; uiActivity(ms); uiAll = true; }   // touched during "Screen off": stays on
   if (uiRec.state != UI_RECS_OFF) { uiRecTouch(ms, down, x, y); return; }
   if (uiMenuOn() || uiSt.was) { uiShellTouch(ms, down, x, y); uiTchWas = down; return; }   // the launcher and its pages have their own gestures
+  // A touch that wakes the watch with a notice waiting only shows the notice (it mustn't land on it and clear it at once).
+  bool wakesToNotice = down && !uiTchWas && uiNotice.on && (uiIdleOn || uiScreenOff);
   if (down) { uiActivity(ms); if (uiCard.on && uiCard.kind == UI_CARD_MENU) uiCard.since = ms; }
   if (down && !uiTchWas) {                           // a finger just touched
     uiTchDownAt = ms; uiTchX0 = uiTchX = x; uiTchY0 = uiTchY = y; uiTchMove = 0;
-    uiTchHold = false; uiTchIgnore = false;
+    uiTchHold = false; uiTchIgnore = wakesToNotice;
+    if (uiCard.on && uiCard.kind == UI_CARD_NOTICE && ms - uiNotice.drawnAt < 600) uiTchIgnore = true;   // the card slid in under the finger
     uiTchOnNeddy = uiHitNeddy(x, y) && !uiHitCard(x, y) && !(uiCard.on && uiCard.kind == UI_CARD_MENU);
+    // A notice card (away from its two buttons) is held like Neddy: hold it to ask about it, tap it to clear it.
+    uiTchOnNotice = uiCard.on && uiCard.kind == UI_CARD_NOTICE && uiNoticeButton(x, y) == -1;
     if (uiTchLatched) {                              // any touch ends hands-free talking
       uiTchLatched = false; uiTouchTalk = false; uiTchIgnore = true;
     }
@@ -1575,7 +1741,7 @@ static void uiTouch(uint32_t ms, bool down, int x, int y) {
     int m = mx > my ? mx : my;
     if (m > uiTchMove) uiTchMove = m;
     if (uiTchOnNeddy && !uiTchIgnore && !uiTchHold && uiMode != UI_LISTEN) uiLook(ms, x, y);
-    if (uiTchOnNeddy && !uiTchIgnore && !uiTchHold && uiTchMove < UI_SLOP && ms - uiTchDownAt >= UI_HOLD_MS) {
+    if ((uiTchOnNeddy || uiTchOnNotice) && !uiTchIgnore && !uiTchHold && uiTchMove < UI_SLOP && ms - uiTchDownAt >= UI_HOLD_MS) {
       uiTchHold = true; uiTouchTalk = true;          // holding Neddy = holding the button
     }
   } else if (uiTchWas) {                             // the finger lifted
@@ -1585,12 +1751,16 @@ static void uiTouch(uint32_t ms, bool down, int x, int y) {
       int dx = uiTchX - uiTchX0, dy = uiTchY - uiTchY0;
       int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
       if (adx >= UI_SWIPE && adx * 2 > ady * 3 && held < 800) {
-        if (uiCard.on && uiCard.kind == UI_CARD_MENU) { /* the menu isn't a card to flip through */ }
+        if (uiCard.on && (uiCard.kind == UI_CARD_MENU || uiCard.kind == UI_CARD_NOTICE)) { /* the menu and a notice aren't cards to flip through */ }
         else if (dx > 0) uiCardBack(ms); else uiCardForward(ms);
       } else if (dy < 0 && ady >= 90 && ady * 2 > adx * 3 && uiTchY0 >= UI_H - 82 && held < 900) {
         uiMenuOpen(ms);                            // a swipe up from the bottom edge opens the menu
       } else if (uiTchMove < UI_SLOP && held < UI_TAP_MS) {
-        if (uiHitCard(uiTchX0, uiTchY0)) { uiClearCard(); uiTchLastTap = 0; }
+        int nb = uiNoticeButton(uiTchX0, uiTchY0);
+        if (nb >= 0) { uiNoticeAct(nb); uiTchLastTap = 0; }
+        else if (nb == -2) { /* between or beside the buttons: nothing */ }
+        else if (uiCard.on && uiCard.kind == UI_CARD_NOTICE && uiHitCard(uiTchX0, uiTchY0)) { uiNoticeAct(UI_NOTICE_DISMISS); uiTchLastTap = 0; }
+        else if (uiHitCard(uiTchX0, uiTchY0)) { uiClearCard(); uiTchLastTap = 0; }
         else if (uiTchOnNeddy) {
           if (uiTchLastTap && ms - uiTchLastTap < UI_DOUBLE_MS) { uiTchLatched = true; uiTouchTalk = true; uiTchLastTap = 0; }
           else { uiReact(ms); uiTchLastTap = ms; }
@@ -2284,6 +2454,8 @@ static void uiTick(uint32_t ms) {
   if (uiLookupOn && (uiMode == UI_LISTEN || uiMode == UI_LINK || ms - uiLookupSince > 45000)) uiLookupOn = false;
   if (uiLookupOn) uiActivity(ms);                   // a look-up in progress is activity: the idle face doesn't take over meanwhile
   if (uiCard.on && ms - uiCard.since >= uiCardMs()) { bool face = uiCard.thenFace; uiClearCard(); if (face) uiShowFaceNow(ms); }
+  if (uiNotice.on && uiNotice.until && (int32_t)(ms - uiNotice.until) >= 0) uiNoticeClear(uiNotice.id);   // its time is up
+  if (uiNoticeWant && uiNotice.on && uiNoticeRoom()) uiNoticeCard(ms);   // a notice still unanswered, back after a wake or a conversation
   uiIdleTick(ms);
   bool wantSmall = uiCard.on || uiIdleOn || ((uiWords[0] || uiHeard[0]) && uiMode != UI_LISTEN && uiMode != UI_LINK);
   if (wantSmall != uiSmall) { uiSmall = wantSmall; uiAll = true; }

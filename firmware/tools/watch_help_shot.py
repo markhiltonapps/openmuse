@@ -13,6 +13,7 @@ The Help guide's picture of the watch's own screens (topic "watch-screens"), mad
   With "phone" it makes watch-phone-{light,dark}.webp (topic "watch-phone"), 2x2: 1 Info's Phone page with LINK A PHONE, 2 waiting for
   the phone, 3 the code to type on the phone, 4 the Phone page once the watch talks through the phone, 5 Settings > Phone only
   switched on, 6 the screen while Phone only waits for the phone (3 rows).
+  With "notices" it makes watch-notices-{light,dark}.webp (topic "watch-notices"): 1 a notice that can't wait, 2 an ordinary one.
 """
 import os, sys
 from PIL import Image, ImageDraw, ImageFont
@@ -22,10 +23,12 @@ OUT = os.path.join(ROOT, 'apps', 'mobile', 'public', 'help', 'shots')
 FRAMES = sys.argv[1] if len(sys.argv) > 1 else '/tmp/frames'
 KIND = sys.argv[2] if len(sys.argv) > 2 else ''
 WIFI = KIND == 'wifi'
-SCREENS = (['q2_info', 'w6_add_join', 's6b_no_wifi', 's6e_rec_saved'] if WIFI else
+NOTICES = KIND == 'notices'
+SCREENS = (['s7a_notice_urgent', 's7b_notice'] if NOTICES else
+           ['q2_info', 'w6_add_join', 's6b_no_wifi', 's6e_rec_saved'] if WIFI else
            ['q3_info', 'y1_phone_wait', 'y2_phone_code', 'q3b_info_phone_linked', 'p_phone_only_on', 's6e_phone_only_waiting'] if KIND == 'phone' else
            ['m1_launcher', 'n2_record_2', 'p0_setting', 'q0_info', 'p1_face_picker', 'f3b_neddy_1010'])   # the numbers, in order
-NAME = 'watch-wifi' if WIFI else 'watch-phone' if KIND == 'phone' else 'watch-screens'
+NAME = 'watch-notices' if NOTICES else 'watch-wifi' if WIFI else 'watch-phone' if KIND == 'phone' else 'watch-screens'
 BLUE = (20, 115, 200)                                               # the marks' blue (scripts/help-shots.mjs)
 W, GAP, PAD = 720, 20, 20
 COLS = 2

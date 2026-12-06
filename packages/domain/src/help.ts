@@ -500,6 +500,38 @@ export const HELP_TOPICS: HelpTopic[] = [
     related: ["watch-wifi", "watch-wifi-add", "devices"],
   },
   {
+    id: "watch-notices",
+    group: "talk",
+    title: "Heads-ups on your watch",
+    summary:
+      "When {agent} speaks first (time to leave, a meeting coming up, a promise due, a receipt to add), your watch shows it too, with a soft chime. It stays until you answer it, or until it no longer matters.",
+    shot: "watch-notices",
+    steps: [
+      "A notice shows as a card with a soft chime. **NOW** at the top means it can’t wait (the **1**); the others say **FROM** and {agent}’s name (the **2**).",
+      "**Tap the card** to clear it (there’s no undo). **Later** brings it back in about an hour, or 10 minutes for a **NOW** one; a calendar heads-up comes back once, at its own time, like **Later** in the app. When it would be too late by then, that button says **Got it** instead, and clears it.",
+      "**Not useful** clears it and tells {agent}. A second **Not useful** for the same kind within two weeks pauses that kind, and the watch says so. A calendar heads-up kind stays off until you say “turn that heads-up back on”. Other kinds pause for up to two weeks; say “turn receipts back on” (or whichever kind) to have them sooner.",
+      "To ask about it, **hold the card** or hold the small button (**BOOT** on the 2.06): “what’s this about?”. You can also answer it out loud: saying “later”, “got it” or “that wasn’t useful” does the same as the buttons (if it can’t come back later, {agent} asks first). When you’re done talking, the card is back until you answer it.",
+    ],
+    body: [
+      "It’s the same notice your phone and the bell get; the watch adds the card and the chime. One shows at a time, and the next comes after you answer. Answering on one watch clears it from your others. A calendar heads-up answered in the app (**Done**, **Later**, **Stop these**) leaves the watch too.",
+      "No chime for a calendar heads-up your phone wouldn’t buzz for either (a meeting about to start, past the day’s limit, heads-up phone notifications off), during a conversation, or while the watch is recording. The speaker volume applies, and muted is silent. Say “no chime on my watch” to keep the cards and lose the sound, or “stop sending notices to my watch” to turn them off there.",
+      "To save battery the watch turns its Wi-Fi off once its screen has been dark for a minute, and then {agent} can’t reach it. A notice it already had shows when you tap the screen (or lift your wrist, with raise to wake on). One that came while it slept arrives once it reconnects: press the small button (**BOOT** on the 2.06), or touch and hold the screen. If you leave a card, the clock comes back after the usual quiet, and the card returns when you wake the watch; once it no longer matters it goes by itself.",
+      "Honest limits: the watch has no vibration motor, so the soft chime is the only alert, and a notice can be late while the watch sleeps (“turn off sleeping on my watch” makes them instant, but the battery runs down faster). It’s new and hasn’t been tried on a real watch yet.",
+    ],
+    say: ["No chime on my watch.", "Stop sending notices to my watch."],
+    keywords: [
+      "heads-up",
+      "notice",
+      "notification",
+      "alert",
+      "chime",
+      "wrist",
+      "later",
+      "not useful",
+    ],
+    related: ["speaks-first", "heads-ups", "watch-screens", "devices"],
+  },
+  {
     id: "watch-wifi-add",
     group: "talk",
     title: "Add a Wi-Fi to your watch from the app",
@@ -1988,6 +2020,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "{agent} stays quiet from 10 pm to 7 am; say “quiet hours 9 pm to 8 am” to change it. It doesn’t check traffic: it uses your usual travel time, 30 minutes to start. If your phone has shared where you are in the last 20 minutes (location on, app open) and the event has a street address, the time to leave comes from how far you are by car instead, as a rough guess, and the card says so. **Later** reminds you once, in about 10 minutes for something about to happen or 4 hours for a clash or a long stretch with no break, and only if there’s still time.",
       "A meeting about to start shows as a card and under **Recent** on Home, without buzzing your phone. During a live call heads-ups don’t speak up; see **Urgent alerts on calls**, which is separate.",
       "Turned one off by mistake? Say “Turn that heads-up back on”, or switch it on again in **You › Alerts › Heads-ups**.",
+      "With a Neddy watch, heads-ups show on it too, with a soft chime. **Done**, **Later** or **Stop these** here takes it off the watch as well. On the watch there’s no **Undo**, so its **Not useful** stops a kind only the second time in two weeks. See **Heads-ups on your watch**.",
     ],
     say: [
       { text: "What are my heads-ups?", send: true },

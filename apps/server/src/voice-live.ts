@@ -82,6 +82,11 @@ export interface LiveVoiceOptions {
   ) => Promise<Record<string, unknown>>;
   /** The voice's name and key variable in messages: OpenAI and OPENAI_VOICE_API_KEY by default. */
   provider?: { name: string; keyVariable: string };
+  /**
+   * What's on the person's watch screen (a notice Neddy sent), told to the agent with a watch call's
+   * hand-overs so "remind me about that later" knows what "that" is. Empty when nothing is shown.
+   */
+  screenNote?: (owner: string) => Promise<string>;
 }
 /** What the voice handed over, with the conversation so far, for the agent to answer. */
 export interface LiveQuestion {
@@ -281,7 +286,8 @@ export class LiveVoice {
     for (const live of this.sessions.values())
       if (live.owner === owner) await this.end(owner, live.id, "replaced");
     // A rehearsal knows nothing of their day: only who it plays and what it's about.
-    const { instructions } = rehearsal
+    const device = options.device === true;
+    const base = rehearsal
       ? {
           instructions: rehearsalInstructions({
             ...rehearsal,
@@ -289,7 +295,12 @@ export class LiveVoice {
           }),
         }
       : await this.context(owner);
-    const device = options.device === true;
+    // A call from the watch also knows the notice its screen was showing (heads-ups on the wrist); a call from the app doesn't.
+    const screen =
+      device && !rehearsal && this.options.screenNote
+        ? await this.options.screenNote(owner).catch(() => "")
+        : "";
+    const instructions = screen ? `${base.instructions}\n\n${screen}` : base.instructions;
     if (!device && typeof offer !== "string") throw new AppError("No WebRTC offer.", 400);
     const extras = (await this.options.extras?.(owner, Boolean(rehearsal), device)) ?? {};
     const name = this.options.provider?.name ?? "OpenAI";
@@ -493,6 +504,14 @@ export class LiveVoice {
     for (const live of calls)
       live.socket?.send(JSON.stringify({ type: "session.update", session }));
     return calls.length > 0;
+  }
+  /** A watch call's hand-over also hears what's on the watch's screen (heads-ups on the wrist). */
+  private async withScreenNote(live: Live, turns: VoiceTurn[]) {
+    if (!live.device || !this.options.screenNote) return turns;
+    const note = await this.options.screenNote(live.owner).catch(() => "");
+    return note
+      ? [{ role: "assistant" as const, text: `(Not said aloud: ${note})` }, ...turns]
+      : turns;
   }
   /** Urgent things still to be said, taken for the next answer. */
   private takeUrgent(live: Live) {
@@ -725,7 +744,7 @@ export class LiveVoice {
           owner: live.owner,
           sessionId: live.id,
           delegationId,
-          turns: turns.slice(-24),
+          turns: await this.withScreenNote(live, turns.slice(-24)),
           progress,
           shown: [...live.details],
           shrunk: live.shrunk === true,

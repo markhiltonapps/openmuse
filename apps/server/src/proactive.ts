@@ -382,7 +382,18 @@ export interface ProactiveDeps {
   timeZone: (owner: string) => Promise<string>;
   /** The person's own words for their quiet hours. */
   quietHours?: (owner: string) => Promise<string | undefined>;
-  notify: (owner: string, note: { title: string; body: string; key: string }) => Promise<unknown>;
+  notify: (
+    owner: string,
+    note: {
+      title: string;
+      body: string;
+      key: string;
+      /** For the watch (heads-ups on the wrist): the area (for Not useful), urgency and when it stops mattering. */
+      area?: Area;
+      urgent?: boolean;
+      expires?: number;
+    },
+  ) => Promise<unknown>;
   /**
    * Calendar heads-ups keep their own rules (heads-ups.ts); feedback about one, and turning
    * everything off or on, goes to them. `kindOff` returns the kind's name for the reply.
@@ -539,7 +550,14 @@ export class Proactive {
   async deliver(owner: string, moment: Moment) {
     const verdict = await this.decide(owner, moment);
     if (verdict.action !== "send") return verdict;
-    await this.deps.notify(owner, { title: moment.title, body: moment.body, key: moment.key });
+    await this.deps.notify(owner, {
+      title: moment.title,
+      body: moment.body,
+      key: moment.key,
+      area: moment.area,
+      urgent: moment.urgency === "now",
+      expires: moment.expires,
+    });
     await this.sent(owner, moment);
     return verdict;
   }

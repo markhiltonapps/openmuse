@@ -1093,6 +1093,31 @@ static void playBeep() {
 #endif
 }
 
+// A notice's soft chime: two short notes going up (E6, then B6), quieter than the beep. The speaker volume applies; muted is silent.
+static void playChime() {
+#if PLAY_ANSWERS
+  if (!playBuffer || speakerVolume <= 0) return;
+  static int16_t tone[320];
+  const float notes[2] = { 1318.5f, 1975.5f };
+  for (int k = 0; k < 2; k++) {
+    for (int part = 0; part < 7; part++) {        // 140 ms a note, a quick rise and a slow fall, like a bell
+      for (int i = 0; i < 320; i++) {
+        int n = part * 320 + i;
+        float env = n < 80 ? n / 80.0f : expf(-(n - 80) / 700.0f);
+        tone[i] = (int16_t)(sinf(2.0f * 3.14159265f * notes[k] * n / (float)SAMPLE_RATE) * 5200.0f * env);
+      }
+      xStreamBufferSend(playBuffer, tone, sizeof(tone), 0);
+    }
+  }
+#endif
+}
+// Notices answered on this watch lately: one the server sends again (it hadn't heard the answer yet) is ignored.
+static char noticeDone[4][16];
+static int noticeDoneAt = 0;
+static bool noticeAnswered(const String &id) { for (auto &d : noticeDone) if (id == d) return true; return false; }
+// An answer made while Neddy couldn't be reached (asleep, Wi-Fi gone): sent once it's back.
+static String noticePending;
+
 // Plays what the server sends (mono 16 kHz) on both speaker channels, and keeps the speaker fed with
 // silence in between so it never repeats old sound.
 static AudioShaper shaper;   // the bass cut and limiter (neddy_audio.h), used only by playTask
@@ -1672,6 +1697,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
       static String info = String("{\"type\":\"device.info\",\"firmware\":\"") + FIRMWARE_VERSION + "\"}";
       netText(info.c_str());
       wifiAppMessage("wifi.list", "");                     // the saved networks' names, so the app can show them (and knows this watch can take new ones)
+      if (noticePending.length()) { netText(noticePending.c_str()); noticePending = ""; }   // a notice answered while away
       if (phoneOnlyUnconfirmed) {                           // (over Wi-Fi or the phone: sent until the server says it back)
         String m = String("{\"type\":\"device.setting\",\"key\":\"phoneOnly\",\"value\":") + (phoneOnly ? 1 : 0) + "}";
         netText(m.c_str()); pendSetting[UI_SET_PHONE] = PEND_NONE;
@@ -1723,6 +1749,17 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         String cardKind = jsonString(text, "kind");
         if (cardKind == "lookup") {
           uiLookup(millis(), jsonInt(text, "on", 0) != 0 && !held);   // Neddy reads his book while a look-up runs
+        } else if (cardKind == "notice") {
+          // Heads-ups on the wrist: kept even while the button is held (it shows when the conversation is over).
+          String id = jsonString(text, "id");
+          if (id.length() && !noticeAnswered(id)) {
+            long ttl = jsonInt(text, "ttl", 0);
+            uiShowNotice(millis(), id.c_str(), plain(jsonString(text, "title")).c_str(), plain(jsonString(text, "body")).c_str(),
+                         jsonInt(text, "urgent", 0) != 0, plain(jsonString(text, "from")).c_str(), jsonInt(text, "later", 1) != 0,
+                         ttl > 0 ? (uint32_t)ttl : 0);
+            // The soft chime: not while they're talking or listening, and never into a recording.
+            if (jsonInt(text, "chime", 0) != 0 && !held && mode != M_LISTEN && mode != M_SPEAK && uiRec.state == UI_RECS_OFF) playChime();
+          }
         } else if (held) {
           // They're talking again: no card for the last question.
         } else if (cardKind == "weather" && jsonInt(text, "temp", UI_NONE) != UI_NONE) {
@@ -1819,6 +1856,10 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
           mode = M_PROBLEM;
           problemUntil = millis() + 5000;  // the loop puts the normal screen back
         }
+      } else if (kind == "notice.clear") {
+        uiNoticeClear(jsonString(text, "id").c_str());          // answered on another watch, or past its time
+      } else if (kind == "notice.sync") {
+        uiNoticeSync(jsonString(text, "id").c_str());           // sent on connecting: the one that is current ("" = none)
       } else if (kind == "device.do") {
         String what = jsonString(text, "do"), m = jsonString(text, "mode");
         if (what == "record") {
@@ -2545,6 +2586,15 @@ void setup() {
       String m = String("{\"type\":\"device.setting\",\"key\":\"") + key + "\",\"value\":" + value + "}";
       netText(m.c_str());
     } else if (which >= 1 && which <= 12) pendSetting[which] = value;   // not connected (asleep with Wi-Fi off): kept and sent once Neddy is back
+  };
+  // A notice answered on the watch (tap, Later, Not useful): Neddy is told, or told when it's back.
+  uiOut.notice = [](const char *id, int action) {
+    strncpy(noticeDone[noticeDoneAt], id, sizeof(noticeDone[0]) - 1);
+    noticeDone[noticeDoneAt][sizeof(noticeDone[0]) - 1] = 0;
+    noticeDoneAt = (noticeDoneAt + 1) % 4;
+    const char *what = action == UI_NOTICE_LATER ? "later" : action == UI_NOTICE_NOT_USEFUL ? "not_useful" : "dismiss";
+    String m = String("{\"type\":\"device.notice\",\"id\":\"") + id + "\",\"action\":\"" + what + "\"}";
+    if (wsUp) netText(m.c_str()); else noticePending = m;
   };
   uiOut.action = [](int what) {
     if (what == UI_ACT_RESTART) { screenBoot("Restarting"); delay(400); ESP.restart(); }

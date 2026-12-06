@@ -101,7 +101,7 @@ import { Pictures } from "./pictures.ts";
 import { PlaceReminders } from "./place-reminders.ts";
 import { nextMonthDay, Plans } from "./plans.ts";
 import { Forgetting, forgetTopic } from "./privacy.ts";
-import { Proactive, proactiveChange } from "./proactive.ts";
+import { AREA_NAMES, AREAS, type Area, Proactive, proactiveChange } from "./proactive.ts";
 import { PushService } from "./push.ts";
 import { WeeklyRecap } from "./recap.ts";
 import { ReceiptBox } from "./receipt-box.ts";
@@ -151,6 +151,7 @@ import { AnthropicWebSearch, type WebSearch } from "./web-search.ts";
 import { type BuildRecord, WebsiteBuilds, workerRenderer } from "./website/builds.ts";
 import { nominatimStreets, Whereabouts } from "./whereabouts.ts";
 import { WorkspaceService } from "./workspace.ts";
+import { onScreenNote, WristNotices } from "./wrist-notices.ts";
 
 export async function createApp(
   db: Store,
@@ -556,6 +557,34 @@ export async function createApp(
   };
   // Urgent alerts said on a live call (time to leave, security, money, people they chose).
   let urgentAlerts: UrgentAlerts | undefined;
+  // Heads-ups on the wrist: what Neddy says first is also kept for the person's watches (wrist-notices.ts).
+  // Its Later / Not useful follow the heads-up's own buttons, or the same feedback as "that wasn't useful".
+  const wristNotices = new WristNotices(db, {
+    headsUps: {
+      done: (owner, id) => headsUps.done(owner, id),
+      snooze: (owner, id) => headsUps.snooze(owner, id),
+      notUseful: (owner, id) => headsUps.notUseful(owner, id),
+      canSnooze: (owner, id) => headsUps.canSnooze(owner, id),
+    },
+    agentName: async (owner) =>
+      (await db.get<{ name?: string }>(owner, "agent-settings", "identity").catch(() => null))
+        ?.name || "Neddy",
+    // Only for a notice that says its own area: without one, "not useful" would rate whatever Neddy said last instead
+    // (and "calendar" there turns off a heads-up kind picked from that last notice).
+    notUseful: async (owner, area) => {
+      if (!area || area === "calendar" || !(AREAS as readonly string[]).includes(area))
+        return undefined;
+      const result = await agent.proactive?.feedback(owner, {
+        verdict: "not_useful",
+        area: area as Area,
+      });
+      return { muted: Boolean(result?.muted), label: AREA_NAMES[area as Area] };
+    },
+  });
+  // Notices are kept only for people with a watch (nobody else would ever see or clear them).
+  const hasWatch = async (owner: string) => (await devices.list(owner).catch(() => [])).length > 0;
+  const wristNote = async (owner: string) =>
+    onScreenNote(await wristNotices.onScreen(owner).catch(() => undefined));
   // Who the voice is and what it knows: the same for OpenAI's voice and our own.
   const liveContext = async (owner: string) => {
     const [identity, timeZone, about, memories, today, travel] = await Promise.all([
@@ -619,6 +648,7 @@ export async function createApp(
       onCallMinute: (owner) => urgentAlerts?.checkLeave(owner),
       coach,
       heard: (owner, words) => agent.commitmentsFromWords(owner, words),
+      screenNote: wristNote,
     },
   );
   // Our own voice (apps/voice, Pipecat), side by side with OpenAI's: the same call handling,
@@ -644,6 +674,7 @@ export async function createApp(
         onCallMinute: (owner) => urgentAlerts?.checkLeave(owner),
         coach,
         heard: (owner, words) => agent.commitmentsFromWords(owner, words),
+        screenNote: wristNote,
         socket: voiceComparison.socket(),
         // The audio relay, and the end of their month's minutes.
         extras: async (owner, rehearsing, device) => {
@@ -696,8 +727,10 @@ export async function createApp(
         owner,
         device,
       ),
+    wristNotices,
   );
   agent.devices = devices;
+  agent.wristNotices = wristNotices;
   agent.devicesTalkReady = Boolean(pipecatVoice);
   /** Both voices side by side, for everyone's calls over the last few days (the admin's). */
   const compareVoices = async (days: number) =>
@@ -953,8 +986,8 @@ export async function createApp(
       (await db.scan<{ id: string }>("agent-settings"))
         .filter(({ value }) => value.id === "identity")
         .map(({ owner }) => owner),
-    notify: (owner, note) =>
-      agent.notify(
+    notify: async (owner, note) => {
+      const sent = await agent.notify(
         owner,
         note.title,
         note.body,
@@ -962,7 +995,23 @@ export async function createApp(
         note.key,
         { headsUpId: note.id },
         note.push,
-      ),
+      );
+      if (await hasWatch(owner))
+        await wristNotices
+          .add(owner, {
+            key: note.key,
+            title: note.title,
+            body: note.body,
+            area: "calendar",
+            headsUpId: note.id,
+            ...(note.urgent ? { urgent: true } : {}),
+            // Not buzzing their phone (starting soon, past the day's limit, pushes off): no chime on the wrist either.
+            ...(note.push === false ? { quiet: true } : {}),
+            ...(note.expiresAt ? { expires: Date.parse(note.expiresAt) } : {}),
+          })
+          .catch((error) => backgroundFailure("heads-up on the wrist", error));
+      return sent;
+    },
     spoke: async (owner, note) => agent.proactive?.remember(owner, { ...note, area: "calendar" }),
     // Rough minutes by car from where the phone is now (fresh spot only) to an address on the calendar.
     driveTo: async (owner, address) => {
@@ -992,6 +1041,12 @@ export async function createApp(
           });
         }
       : undefined,
+  });
+  // A heads-up answered in the app (or by the chat) comes off the watches too.
+  headsUps.onHandled((owner, id) => {
+    void wristNotices
+      .closeHeadsUp(owner, id)
+      .catch((error) => backgroundFailure("heads-up off the wrist", error));
   });
   agent.headsUps = headsUps;
   // The phone just said where it is: plan the next trip from there, not from a usual buffer.
@@ -1202,7 +1257,21 @@ export async function createApp(
   const proactive = new Proactive(db, {
     timeZone: (owner) => agent.timeZone(owner),
     quietHours: async (owner) => (await agent.persona.get(owner, "prefs.quietHours"))?.value,
-    notify: (owner, note) => agent.notify(owner, note.title, note.body, undefined, note.key),
+    notify: async (owner, note) => {
+      const sent = await agent.notify(owner, note.title, note.body, undefined, note.key);
+      if (await hasWatch(owner))
+        await wristNotices
+          .add(owner, {
+            key: note.key,
+            title: note.title,
+            body: note.body,
+            ...(note.area ? { area: note.area } : {}),
+            ...(note.urgent ? { urgent: true } : {}),
+            ...(note.expires ? { expires: note.expires } : {}),
+          })
+          .catch((error) => backgroundFailure("notice on the wrist", error));
+      return sent;
+    },
     headsUps: {
       kindOff: async (owner, kind) => {
         if (!(HEADS_UP_KINDS as readonly string[]).includes(kind)) return undefined;

@@ -1,0 +1,88 @@
+Claude working session, 2026-12-06
+====================================
+
+(The Muse Charm research from earlier today is at the end of docs/claude_working_session_20261202.txt.)
+
+Heads-ups on the wrist
+======================
+Why: the owner asked to "start with heads-ups on the wrist", the first item of the Muse Charm plan. Help already implied
+heads-ups reached the watch; no code sent them. His choices: all notices go to the watch; a soft chime plus a card; while the
+watch sleeps they show when it's woken; actions are tap to dismiss, hold to ask about it, Not useful, Later.
+
+Server
+------
+- apps/server/src/wrist-notices.ts (new): WristNotices keeps every notice Neddy says first (the proactive judge's and the
+  calendar heads-ups') for the person's watches, only for people who have a watch. One key once; oldest first; one on a watch at
+  a time; expires with the notice (12 h when it has no time of its own); answered ones kept 3 days so a repeat isn't shown again.
+  - The id a watch sees is the notice id plus its round (`wireId`: "ab12….1" once Later has brought it back), so a watch that
+    answered round 0 never ignores round 1, and an answer to an old round changes nothing.
+  - answer(): dismiss / later / not_useful. Later = an hour, 10 minutes for an urgent one; a calendar heads-up uses its own
+    snooze (once). When Later couldn't bring it back in time, the card has no Later (`later:0`, canLater / HeadsUps.canSnooze).
+  - Not useful: a heads-up goes to HeadsUps.notUseful (new: the first just closes it, the second in 14 days for the same kind
+    turns that kind off, because the watch has no Undo); anything else is the proactive engine's "not useful" (area-counted).
+  - Every answer (watch, voice, app) fires onCleared; a heads-up answered in the app (Done, Later, Stop these, or by the chat)
+    reaches it through HeadsUps.onHandled → closeHeadsUp.
+  - card(): plain text for the watch, `from` (the agent's own name), `urgent`, `later`, `ttl` (seconds it still matters) and
+    `chime` (first showing only; never for a heads-up that didn't buzz the phone, `quiet`; never with the watch's chime off).
+- device-socket.ts: on connect `notice.sync {id|""}` (the watch drops any other card it still shows), then the offer; nothing
+  during a call (offered again when it ends); `notice.clear` to every watch on any answer; the 5-minute tidy (and any settings
+  change) checks each watch's card with isCurrent, so an expiry clears every watch. A watch with notices off gets none.
+- A second Not useful that pauses or turns off a kind is said on the watch: a fact card ("Turned off" or "Paused for now",
+  the kind's short name, "Say: turn receipts back on"); the next notice waits 6 s so it can be read.
+- devices.ts: DeviceSettings.notices and noticeChime (on by default; "stop sending notices to my watch", "no chime on my
+  watch"); manage_devices do "notice" answers the card by voice ("later", "got it", "that wasn't useful").
+- voice-live.ts: a call FROM the watch is told what the watch was last showing (onScreenNote, as data); app calls aren't.
+- heads-ups.ts / proactive.ts: notify notes carry urgent, expiry and area for the watch.
+- device-card.ts: plainForDevice keeps curly quotes, dashes and "…" readable instead of turning them into spaces.
+
+Watch (firmware/neddy_device)
+-----------------------------
+- neddy_ui.h: UI_CARD_NOTICE. Header "NOW" (accent colour) or "FROM <NAME>"; title up to 2 lines and body up to 3, from the
+  start of the text, the last cut line ending in "..."; Later (or Got it) and Not useful at the foot (the left button reads Got it, and clears it,
+  when Later couldn't bring it back in time). Touch areas are exactly each button's width, 24 px apart; a tap in the button row on neither does nothing;
+  a tap elsewhere on the card dismisses; holding the card talks about it; a tap in the first 600 ms after it appears is ignored.
+  The card gives way to the clock after the usual quiet (so the screen still dims and sleeps) and comes back on wake, after a
+  conversation, and when the menu closes. It goes by itself when its ttl runs out, or when notice.sync names another.
+- neddy_device.ino: playChime (E6 then B6, quiet; muted is silent; never while talking, listening or recording); recent answers
+  kept so a resend of the same round is ignored; an answer made offline is sent on reconnecting.
+
+Help
+----
+New topic "Heads-ups on your watch" (watch-notices, picture watch-notices-{light,dark}.webp from the round simulator, retaken
+after the layout fixes); a body line in "What a heads-up looks like" about the watch.
+
+Tests
+-----
+tests/wrist-notices.test.ts (4 tests: the queue and rounds, heads-up actions and the card, quotes, two watches over real
+websockets: sync, Later coming back under its new id, voice answers, expiry on both watches, notices off, reconnecting after an
+answer elsewhere); tests/heads-ups.test.ts (the watch's counted Not useful, onHandled, canSnooze); device-idle test expects the
+two new settings. Full pnpm test: 972 pass. pnpm typecheck, worker tsc, biome on the changed files: clean.
+Final: full pnpm test, wrist-notices 5 tests. Firmware: touch_test 216 / 219 (round) checks (sync, ttl, Got it, the gap, the 600 ms guard, the menu), ui_sim both
+watches 0 odd windows, 0 content under a mark (renders s7a-s7e), arduino_names_check all ok, real arduino-cli build for the 1.75C
+(globals 98,692 bytes, +40).
+
+Reviews
+-------
+Round 1: visual (body showed its end; round text over the buttons), copy (7 blockers: how a sleeping watch gets notices, Not
+useful's effect, Later timing, "From Neddy" vs the agent's name, a say chip that sent, no voice route, the call note on every
+call), usability (7 blockers: Later lost the notice for good, stale notices after sleep, expiry cleared one of two watches, app
+answers didn't reach the watch, no voice route, no switches, an instant Not useful with no undo next to Later). All fixed above.
+Round 2: visual signed off (nits taken: header room on the 2.06). Usability: the voice couldn't see a card older than 30 minutes
+(onScreen now has no window; a card taken off because notices were turned off is set back to waiting, unless another watch shows
+it); a lone Not useful when Later was hidden (now Got it + Not useful) and a silent pause (now said on the watch). Copy: the Help
+picture claimed traffic (now the server's real airport and receipt wording; "·" now reaches the watch as "-"), Not useful's
+effect differs for calendar heads-ups (off) and other kinds (paused up to two weeks), the voice never said a kind was paused,
+and the call note told the voice to use a tool it doesn't have (it now says hand it over).
+Round 3: usability signed off; copy: "Paused 2 weeks" overclaimed (now "Paused for now") and the paused label. Round 4: copy
+signed off. All three signed off.
+
+Known limits
+------------
+- Untried on a real watch. The square 2.06 build can't be compiled here (its pin_config.h is the owner's).
+- An answer made on the watch while offline is lost if the watch restarts before reconnecting (the notice comes back).
+- A notice that arrives while the watch sleeps with its Wi-Fi off waits until it's woken with the small button or a
+  touch-and-hold (a tap or a raised wrist shows the clock without reconnecting).
+- Neddy's other notices have no "answer" in the app, so only heads-ups answered in the app leave the watch.
+- Two watches can both chime for the same new notice (a race between their first showings); harmless.
+- Notices and the chime are switched by voice or chat only; the watch's own Settings has no row for them yet.
+- docs/neddy_device.zip rebuilt (no settings.h).

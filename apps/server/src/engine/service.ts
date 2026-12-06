@@ -106,6 +106,7 @@ import type { WebSearch } from "../web-search.ts";
 import type { WebsiteBuilds } from "../website/builds.ts";
 import type { Whereabouts } from "../whereabouts.ts";
 import type { WorkspaceService } from "../workspace.ts";
+import type { WristNotices } from "../wrist-notices.ts";
 import { localNow } from "./clock.ts";
 import { analyzeSpending } from "./finance.ts";
 import { rememberStep } from "./job-steps.ts";
@@ -1688,6 +1689,8 @@ export class AgentService {
   websites?: WebsiteBuilds;
   /** Small button-held devices (the watch-style board) the person has paired. */
   devices?: Devices;
+  /** Heads-ups on the wrist: notices kept for the person's watches (answered by voice through manage_devices). */
+  wristNotices?: WristNotices;
   /** Whether our own voice is on, so a paired device can answer. */
   devicesTalkReady?: boolean;
   /** Real places near where they are (OpenStreetMap), set when the server can reach the map service. */

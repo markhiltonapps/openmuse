@@ -89,6 +89,12 @@ int main(int argc, char **argv) {
   uiSetNet(UI_NET_LOOKING); uiAll = true; uiTick(t + 64); save(dir, "s6c_looking");
   uiSetNet(UI_NET_NONE); uiShowFact(t + 65, "No Wi-Fi", "Can't talk yet", "I need Wi-Fi to talk.", "Looking again now", 0); uiTick(t + 66); save(dir, "s6d_no_wifi_talk");
   uiClearCard();
+  uiClearCard(); uiSetMode(UI_READY); uiSetNet(UI_NET_OK); uiSetWords(""); uiShowNotice(t + 66, "abc", "Time to head to the airport: Flight to SFO", "Sun, Dec 6, 6:40 PM - SFO - Airlines usually want you there about 2 hours before departure.", true); uiTick(t + 66); save(dir, "s7a_notice_urgent");
+  uiNoticeClear("abc"); uiShowNotice(t + 66, "def", "Add the receipt for Blue Bottle Coffee?", "You spent a while there. If you ate, snap the receipt and I'll read it in.", false); uiTick(t + 66); save(dir, "s7b_notice");
+  uiNoticeClear("def"); uiShowNotice(t + 66, "ghi", "Your flight to San Francisco boards at Gate 42 in an hour", "It is about 45 minutes away by car. Leave in the next ten minutes to be safe at security, and the bags.", true); uiTick(t + 66); save(dir, "s7c_notice_long");
+  uiNoticeClear("ghi"); uiShowNotice(t + 66, "jkl", "Dentist at 3", "", false); uiTick(t + 66); save(dir, "s7d_notice_short");
+  uiNoticeClear("jkl"); uiShowNotice(t + 66, "mno", "Boarding now at Gate 42", "Your 6:40 PM flight to San Francisco.", true, "Neddy", false); uiTick(t + 66); save(dir, "s7e_notice_no_later");
+  uiNoticeClear("def"); uiSetMode(UI_LINK); uiSetNet(UI_NET_NONE);
   uiSetNet(UI_NET_PHONE); uiAll = true; uiTick(t + 67); save(dir, "s6e_phone_only_waiting");
   uiShowFact(t + 68, "Phone only", "Can't talk yet", "Waiting for your phone.", "Turn it off in Settings", 0); uiTick(t + 69); save(dir, "s6f_phone_only_talk");
   uiClearCard(); uiSetNet(UI_NET_PHONE_NONET); uiAll = true; uiTick(t + 70); save(dir, "s6g_phone_only_nonet");
