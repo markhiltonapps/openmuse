@@ -815,7 +815,9 @@ static void screenProblem(const String &title, const String &detail) {
   uiActive = false;
   clearScreen();
   uiTextCentered(NFONT_TITLE, NEDDY_ROUND ? 70 : 100, title.c_str(), UI_AMBER);
-  uiParagraph(NFONT_BODY, NEDDY_ROUND ? 130 : 170, detail.c_str(), UI_WHITE, NEDDY_ROUND ? 300 : 340, NEDDY_ROUND ? 9 : 11, 26);
+  // Each line steps at least the font's height, or the next line's background cuts off the one above's descenders ("may" read "mav").
+  if (NEDDY_ROUND) uiParagraph(NFONT_MID, 130, detail.c_str(), UI_WHITE, 320, 9, NFONT_MID.h + 2);
+  else uiParagraph(NFONT_BODY, 170, detail.c_str(), UI_WHITE, 340, 8, NFONT_BODY.h + 2);
   if (uiRec.state != UI_RECS_OFF) uiRec.full = true;   // a recording screen was under this: draw it again afterwards
 }
 
@@ -836,7 +838,7 @@ static void screenPair(const String &code, int secondsLeft) {
   String shown = code.substring(0, 3) + " " + code.substring(3);
   uiTextCentered(NFONT_HUGE, 110, shown.c_str(), uiAcc());
   uiParagraph(NFONT_BODY, 220, "On your phone open Neddy, then You > Account > Your devices, and type this code. Or say to Neddy: pair my device.",
-              UI_WHITE, 340, 8, 26);
+              UI_WHITE, 340, 5, NFONT_BODY.h + 2);
   char buf[32];
   snprintf(buf, sizeof(buf), "Works for %d:%02d", secondsLeft / 60, secondsLeft % 60);
   uiTextCentered(NFONT_MID, 440, buf, UI_GREY);
@@ -2768,7 +2770,26 @@ static bool napSleep() {
 }
 
 // A problem screen (shown for a few seconds) gives the screen back when its time is up.
+// Neddy refused this watch's key (it was removed in the app, or its pairing is gone). Holding the small button for 3 seconds
+// forgets the pairing and restarts into a new pairing code, any time until Neddy lets it in again. (Not at power-on: BOOT is
+// the chip's start-up pin, and held while the watch powers on it starts the chip's programming mode with a dark screen.)
+#define REFUSED_TEXT "I may have been removed from your devices. Hold the " BTN_TALK " for 3 seconds to pair me again."
+static bool pairRefused = false;
+static unsigned long pairHoldAt = 0;
+static void pairAgainCheck() {
+  if (!pairRefused || wsUp) { pairRefused = pairRefused && !wsUp; pairHoldAt = 0; return; }
+  if (digitalRead(BUTTON) != LOW) { pairHoldAt = 0; return; }
+  if (!pairHoldAt) { pairHoldAt = millis() | 1; return; }
+  if (millis() - pairHoldAt < 3000) return;
+  prefs.remove("token");
+  prefs.remove("name");
+  screenBoot("Pairing cleared");
+  LOGLN("[pair] cleared after a refusal");
+  delay(1200);
+  ESP.restart();
+}
 static void problemTurn() {
+  pairAgainCheck();
   if (problemUntil && millis() > problemUntil) {
     problemUntil = 0;
     mode = M_BOOT;
@@ -3111,7 +3132,8 @@ static void phoneMessage(char type, uint8_t *msg, int length) {
     } else if (body.indexOf("\"refused\":true") >= 0) {     // Neddy doesn't know this watch any more: say so, and stop handing the token over
       phoneRefused = true;
       phoneDrop("Neddy refused the watch", false);
-      screenProblem("Neddy won't let me in", "I may have been removed from your devices. Unplug me, hold the " BTN_TALK " while plugging back in, keep holding for two seconds, then pair again.");
+      screenProblem("Neddy won't let me in", REFUSED_TEXT);
+      pairRefused = true;
       mode = M_PROBLEM;
       problemUntil = millis() + 15000;
     } else {                                                // the phone can't reach Neddy (no internet, or Neddy restarting): Wi-Fi again meanwhile; the app keeps trying
@@ -3359,9 +3381,10 @@ static bool linkTurn() {
   // A key that doesn't work any more (removed in the app): the connection never opens.
   if (!wsUp && wsFailures >= 12) {
     wsFailures = 0;
-    screenProblem("Neddy won't let me in", "I may have been removed from your devices. Unplug me, hold the " BTN_TALK " while plugging back in, keep holding for two seconds, then pair again.");
+    screenProblem("Neddy won't let me in", REFUSED_TEXT);
+    pairRefused = true;
     mode = M_PROBLEM;
-    delay(15000);
+    for (unsigned long t = millis(); millis() - t < 15000;) { pairAgainCheck(); delay(20); }   // the small button still works here
     mode = M_BOOT;
     setMode(M_LINK);
   }

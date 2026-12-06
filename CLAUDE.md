@@ -949,3 +949,8 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   has no Undo, so its Not useful stops a kind only the second time, says so on the watch, and the voice says the kind's real name.
   Never leave Not useful as the only button: when Later can't come back, the left button is Got it. Sample text in Help pictures
   must be the server's real wording (a picture once claimed a traffic check that doesn't exist).
+- **BOOT is the chip's start-up pin (2026-12-06):** the watch's small button is GPIO0, which the ESP32-S3 reads at power-on: held
+  then, it starts the programming mode (dark screen, no Neddy). Never tell anyone to hold it while plugging in or switching on, and
+  remember a charged battery means unplugging doesn't restart the watch anyway. Recovery actions (forget the pairing) are a hold of
+  the small button on the screen that needs them, while the program is running (`pairAgainCheck`). And a paragraph's line step must
+  be at least its font's height, or each line's background clips the descenders above it.

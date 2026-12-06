@@ -86,3 +86,18 @@ Known limits
 - Two watches can both chime for the same new notice (a race between their first showings); harmless.
 - Notices and the chime are switched by voice or chat only; the watch's own Settings has no row for them yet.
 - docs/neddy_device.zip rebuilt (no settings.h).
+
+The square watch turned away (later the same day)
+=================================================
+The owner's square 2.06 (screen working again on this build) showed "Neddy won't let me in". Railway's request log: every
+connection from the watch to /api/device/audio answered 401 since 21:15 UTC, every 2 s, so the server no longer has its pairing.
+Two firmware bugs found from his photo:
+- The screen told him to hold BOOT while plugging back in. BOOT is GPIO0, the ESP32-S3's start-up pin: held at power-on it starts the
+  chip's programming mode (dark screen), and with a charged battery unplugging doesn't restart the watch at all. Now: on that screen
+  (and any time after a refusal until Neddy lets it in), holding the small button for 3 seconds forgets the pairing and restarts into a
+  new pairing code (pairAgainCheck; the 15 s problem wait no longer blocks the button). Help's "Pair a device" topic says so, and not
+  to hold that button while switching on.
+- Paragraph lines on the problem and pairing screens stepped 26 px with a 35 px font, so each line's background cut off the
+  descenders above ("may" read "mav"). Now the step is the font's height + 2 (the round watch uses the mid font there).
+Real arduino-cli build for the 1.75C (globals 98,700); arduino_names_check ok; help.test passes. Not built for the 2.06 here (its
+pin_config.h). docs/neddy_device.zip rebuilt.
