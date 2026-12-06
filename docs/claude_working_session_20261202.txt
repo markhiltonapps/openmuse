@@ -230,3 +230,12 @@ Known limits: untried on the real watch and phone. If the watch changes it while
 watch's resend on reconnecting wins (rare). A voice change within 30 s of a tap on the watch is ignored though the agent says done (rare).
 If the server fails to save the watch's value, a push after 30 s puts the old value back (database failure only).
 All three reviewers signed off in round 3 (visual round 1, copy round 3, usability round 3). Hours on Wi-Fi-free use haven't been measured for battery.
+
+Research (2026-12-06): Meta's Muse Charm versus Neddy's watch
+===============================================================
+docs/research/reports/MetaMuse Charm versus Neddy watch.md (notes in docs/research/research_notes/MetaMuse Charm versus Neddy watch/).
+The "MetaMuse Charm" is Meta's Muse Charm ($299, US, on sale 1-3 Dec 2026): a pocket cellular remote for the Muse agent with a
+2-inch OLED, fingerprint push-to-talk, cameras, 5G, 24 h claimed. Plan in the report: heads-ups on the wrist first (Help currently
+implies they reach the watch; no code sends them), a wake briefing, long answers to the chat, recording trust cues, on-watch
+timers, then approvals on the wrist, OTA updates, history, better meeting audio, an iPhone bridge; haptics/cellular are hardware
+decisions (Wear OS plan is the cheap route). All Charm reviews are launch-week.
