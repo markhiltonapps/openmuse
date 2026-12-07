@@ -10,3 +10,17 @@ Weekly upstream check (Dec 7, routine)
 - Recommendation unchanged for the 91 older commits (port the security and reliability fixes by hand in small batches; skip
   the OpenFuse rename, SDK telemetry, E2B desktop and Parallel search). New: since upstream has stopped, no more fixes will
   come; the weekly check could be turned off once the wanted fixes are ported. Nothing merged or pushed.
+
+The square watch, removed and stuck (afternoon)
+===============================================
+- Railway's request log: at 17:23 UTC the app's Remove (POST /api/devices/<id>/remove) was tapped for "My device" (the square watch);
+  from then on the watch's key was refused (401 every 2 s). The owner also kept getting Android's "Bluetooth pairing request" box,
+  because the phone app reconnects every few seconds and the watch (outside LINK A PHONE) asks for a code that can't work there.
+- Firmware: the watch now re-pairs by itself after three 401s in a row (the websocket library's disconnect reason says "HTTP 401";
+  the server answers 503, never 401, when it only can't check a key): it forgets the key, says "Pairing again" and restarts into a
+  new code. Same when Neddy refuses it through the phone and Wi-Fi is up. The 3-second hold stays as the fallback (older library).
+- Firmware: after turning away a phone that asked to pair outside LINK A PHONE, the watch stops advertising for 10 minutes (LINK A
+  PHONE starts it again at once), so the phone's pairing box stops coming back.
+- Help ("Pair a device"): removal recovers by itself; the two kinds of code (Your devices vs the phone's Bluetooth box) explained.
+- Real arduino-cli build for the 1.75C (globals 98,716); arduino_names_check ok; help.test passes. Untried on the real watches.
+- Not done, to ask: the app's Remove could warn more plainly that the watch must be paired again afterwards.

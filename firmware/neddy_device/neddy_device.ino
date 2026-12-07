@@ -280,6 +280,9 @@ static void applySaver(bool on) {
 }
 static String wsHeader;
 static unsigned long wsFailures = 0;
+static int wsRefused = 0;                         // connections in a row that Neddy answered "401: I don't know this key" (it was removed in the app)
+static volatile bool phoneAdvHold = false;        // a phone asked to pair outside LINK A PHONE: the watch stops advertising for a while, so the
+static unsigned long phoneAdvHoldAt = 0;          // phone doesn't pop its "Bluetooth pairing request" box over and over
 
 // Audio
 static I2SClass i2s;
@@ -1696,6 +1699,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
       if (wsDropAt) wsBackMs = (long)(millis() - wsDropAt);
       wsUp = true;
       wsFailures = 0;
+      wsRefused = 0;
       static String info = String("{\"type\":\"device.info\",\"firmware\":\"") + FIRMWARE_VERSION + "\"}";
       netText(info.c_str());
       wifiAppMessage("wifi.list", "");                     // the saved networks' names, so the app can show them (and knows this watch can take new ones)
@@ -1720,6 +1724,10 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
       }
       wsUp = false;
       if (!napWifiOff) wsFailures++;
+      // The library says why a handshake failed ("WebSocket handshake failed - HTTP 401"). Only a 401 means the key is gone: the
+      // server answers 503 when it merely can't check it. (An older library says nothing: then the 3-second hold is the way.)
+      if (payload && length && memmem(payload, length, "HTTP 401", 8)) wsRefused++;
+      else if (payload && length && memmem(payload, length, "HTTP ", 5)) wsRefused = 0;
       if (held) {
         held = false;
       }
@@ -2770,6 +2778,16 @@ static bool napSleep() {
 }
 
 // A problem screen (shown for a few seconds) gives the screen back when its time is up.
+// Neddy said three times in a row that it doesn't know this watch's key (it was removed in the app): forget it and start pairing
+// again by itself, so the person only types the new code. No button to hold, nothing to guess.
+static void pairAgainNow() {
+  prefs.remove("token");
+  prefs.remove("name");
+  screenProblem("Pairing again", "This watch was removed from your devices in the app. A new code to add it again comes next.");
+  LOGLN("[pair] Neddy no longer knows this watch: pairing again");
+  delay(4000);
+  ESP.restart();
+}
 // Neddy refused this watch's key (it was removed in the app, or its pairing is gone). Holding the small button for 3 seconds
 // forgets the pairing and restarts into a new pairing code, any time until Neddy lets it in again. (Not at power-on: BOOT is
 // the chip's start-up pin, and held while the watch powers on it starts the chip's programming mode with a dark screen.)
@@ -2854,12 +2872,12 @@ class NeddyPhoneServerCb : public BLEServerCallbacks {
   void onConnect(BLEServer *, ble_gap_conn_desc *d) override { phoneConnId = d->conn_handle; phoneConnected = true; }
   void onDisconnect(BLEServer *, ble_gap_conn_desc *d) override {
     if (d->conn_handle == phoneConnId) { phoneConnected = false; phoneAuthOk = false; phoneSubscribed = false; }
-    BLEDevice::startAdvertising();
+    if (!phoneAdvHold) BLEDevice::startAdvertising();
   }
   void onMtuChanged(BLEServer *, ble_gap_conn_desc *, uint16_t mtu) override { int r = (int)mtu - 3; phoneRoom = r < 20 ? 20 : r > 512 ? 512 : r; }
 #else
   void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { phoneConnId = param->connect.conn_id; phoneConnected = true; }
-  void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { if (param->disconnect.conn_id == phoneConnId) { phoneConnected = false; phoneAuthOk = false; } BLEDevice::startAdvertising(); }
+  void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { if (param->disconnect.conn_id == phoneConnId) { phoneConnected = false; phoneAuthOk = false; } if (!phoneAdvHold) BLEDevice::startAdvertising(); }
   void onMtuChanged(BLEServer *, esp_ble_gatts_cb_param_t *param) override { int r = (int)param->mtu.mtu - 3; phoneRoom = r < 20 ? 20 : r > 512 ? 512 : r; }
 #endif
 };
@@ -3132,6 +3150,7 @@ static void phoneMessage(char type, uint8_t *msg, int length) {
     } else if (body.indexOf("\"refused\":true") >= 0) {     // Neddy doesn't know this watch any more: say so, and stop handing the token over
       phoneRefused = true;
       phoneDrop("Neddy refused the watch", false);
+      if (WiFi.status() == WL_CONNECTED) pairAgainNow();    // with Wi-Fi, pairing again can start at once (it needs Wi-Fi for the code)
       screenProblem("Neddy won't let me in", REFUSED_TEXT);
       pairRefused = true;
       mode = M_PROBLEM;
@@ -3148,6 +3167,7 @@ static int phoneLinkRun() {
   if (!phoneStart(true)) { uiPhoneScreen(phoneStartNote[0] ? UI_PHONE_NOSTART : UI_PHONE_NOBT, phoneStartNote); delay(phoneStartNote[0] ? 12000 : 6000); mode = M_BOOT; setMode(wsUp ? M_READY : M_LINK); return 0; }
   if (onPhone) phoneDrop("linking a phone", true);          // (the loop stops reading the phone while this screen is up)
   phonePairing = true;
+  if (phoneAdvHold) { phoneAdvHold = false; BLEDevice::startAdvertising(); }   // a phone turned away earlier: findable again
   phoneAuthDone = false; phonePasskeyNew = false; phoneCodeShown = false;
   int stage = UI_PHONE_WAIT;
   uiPhoneScreen(stage, "");
@@ -3206,9 +3226,15 @@ static void phoneTurn() {
     if (phoneBackTried) { phoneBackTried = false; phoneWifiEvery = 300000UL; }
   } else if (!noNeddySince) noNeddySince = millis();
   if (!phoneRunning) return;
+  if (phoneAdvHold && millis() - phoneAdvHoldAt > 600000UL) { phoneAdvHold = false; BLEDevice::startAdvertising(); }
   if (phonePasskeyNew && !phonePairing) {                   // a phone wants to pair but LINK A PHONE isn't open: say where to go, and turn it away
     phonePasskeyNew = false;
+    // Stop advertising for 10 minutes: a phone app that keeps reconnecting would otherwise pop "Bluetooth pairing request" every few
+    // seconds, and no code can work while LINK A PHONE is closed. Opening LINK A PHONE starts it again at once.
+    phoneAdvHold = true;
+    phoneAdvHoldAt = millis();
     BLEDevice::getServer()->disconnect(phoneConnId);
+    BLEDevice::stopAdvertising();
     if ((phoneNagAt == 0 || millis() - phoneNagAt > 300000UL) && mode != M_LISTEN && mode != M_THINK && mode != M_SPEAK && !held) {
       phoneNagAt = millis();
       screenProblem("Link a phone", "To link a phone, open Info > Phone and tap LINK A PHONE first.");
@@ -3379,6 +3405,7 @@ static bool linkTurn() {
   if (millis() - wsAt > maxWs) maxWs = millis() - wsAt;
 
   // A key that doesn't work any more (removed in the app): the connection never opens.
+  if (!wsUp && wsRefused >= 3) pairAgainNow();
   if (!wsUp && wsFailures >= 12) {
     wsFailures = 0;
     screenProblem("Neddy won't let me in", REFUSED_TEXT);
