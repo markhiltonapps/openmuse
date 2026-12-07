@@ -983,3 +983,6 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   along the path, or the trail turns into beads; faint additive glows in RGB565 need dithering and a "too faint, skip" floor, or
   they end in rings and leave speckle on a screen that should be black. The watch's app partition is nearly full (6.18 of 6.29
   MB after the tea and cheer): check the real build's size before adding any clip.
+- **Editing the owner's videos (2026-12-07):** transcribe the audio first (faster-whisper "base.en" installs and runs in the
+  scratchpad venv) and cut only between sentences. The owner narrated a demo video and my first edit chopped his words at every
+  cut; "the first word is cut off" meant his voice, not a caption. Check the finished file by transcribing it too.
