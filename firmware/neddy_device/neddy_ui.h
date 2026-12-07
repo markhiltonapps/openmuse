@@ -600,6 +600,44 @@ static int uiBatteryMomentDue(int bat, bool charging) {
   return 0;
 }
 static void uiBatteryMomentDone(int level) { uiBatMo.did20 = true; if (level <= 10) uiBatMo.did10 = true; }
+// Plugged in and full (owner, 2026-12-07): when the cable goes in, Neddy sits down with a cup of tea beside his filling battery; when
+// the battery reaches 100% while still plugged in, he jumps and cheers. Like the low battery's, the next time someone is looking: the
+// sketch waits for the idle face to be bright and nothing else going on, and never lights a dark screen for it. Plugged in: wanted for 5
+// minutes after the cable went in (later, the moment has passed). Full: wanted while it stays plugged in, once per charge. A watch that
+// starts on its cable hasn't been plugged in (no tea at start-up) and, already full, doesn't cheer either (a restart isn't news); it
+// still cheers when it gets to 100%. Plugged in at 100% already: the cheer, not the tea. "Plugged in" is the USB power bit alone, and
+// a cable has to be out for 30 s before it counts as unplugged (a loose cable or a charger renegotiating doesn't replay the tea or the
+// cheer); the tea isn't offered again within 10 minutes of the last one.
+#define UI_CHG_WANT_MS 300000UL
+#define UI_CHG_OUT_MS 30000UL
+#define UI_CHG_AGAIN_MS 600000UL
+static struct { bool known, plugged, fullDone; uint32_t wantAt, outAt, teaAt; } uiChgMo = { false, false, false, 0, 0, 0 };
+static bool uiChgMoOn = true;                    // the setting (idle fact "cm"; "stop the charging animation" turns it off)
+enum { UI_CHG_NONE = 0, UI_CHG_PLUGGED = 1, UI_CHG_FULL = 2 };
+static int uiChargeMomentDue(bool usb, int bat, uint32_t now) {
+  if (!uiChgMo.known) { uiChgMo.known = true; uiChgMo.plugged = usb; uiChgMo.fullDone = usb && bat >= 100; return UI_CHG_NONE; }
+  if (!usb) {
+    if (uiChgMo.plugged) { uiChgMo.plugged = false; uiChgMo.outAt = now ? now : 1; }
+    if (uiChgMo.outAt && now - uiChgMo.outAt >= UI_CHG_OUT_MS) { uiChgMo.wantAt = 0; uiChgMo.fullDone = false; }
+    return UI_CHG_NONE;
+  }
+  if (!uiChgMo.plugged) {                                        // the cable went in (or came back)
+    const bool flicker = uiChgMo.outAt && now - uiChgMo.outAt < UI_CHG_OUT_MS;
+    if (!flicker) {
+      uiChgMo.fullDone = false;
+      uiChgMo.wantAt = (uiChgMo.teaAt && now - uiChgMo.teaAt < UI_CHG_AGAIN_MS) ? 0 : (now ? now : 1);
+    }
+    uiChgMo.plugged = true; uiChgMo.outAt = 0;
+  }
+  if (bat >= 100 && !uiChgMo.fullDone) return UI_CHG_FULL;
+  if (uiChgMo.wantAt && now - uiChgMo.wantAt > UI_CHG_WANT_MS) uiChgMo.wantAt = 0;
+  return uiChgMo.wantAt && bat >= 0 ? UI_CHG_PLUGGED : UI_CHG_NONE;
+}
+static void uiChargeMomentDone(int kind, uint32_t now) {
+  uiChgMo.wantAt = 0;                                            // (the cheer also stands for the tea: plugged in when already full)
+  if (kind == UI_CHG_PLUGGED) uiChgMo.teaAt = now ? now : 1;
+  if (kind == UI_CHG_FULL) uiChgMo.fullDone = true;
+}
 static bool uiSaver = false;                     // the battery saver is on (the sketch sets this; off here so the tests of the old behaviour still hold)
 static uint32_t uiDimmedAt = 0;                  // when the idle face dimmed
 static void uiActivity(uint32_t ms) {

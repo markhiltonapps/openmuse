@@ -183,3 +183,56 @@ swallowed the first tink.
   entrance didn't end the demo (both fixed; the real one now returns on the next wake, not under the finger that stopped the demo);
   no Wi-Fi: the demo skips the sample; a recording ends it; knocking again is silent after the heads-up's first hour; Help says
   "a tap or either button", and that the demo plays even on Saver; the agent's text covers Saver and a muted watch.
+
+== Social video, the goodbye and the charging moments (late evening) ==
+Owner sent a phone video of the demo working on the round watch and asked for it to be fine-tuned to show off; then asked for the
+goodbye fly-away and the charging moment, and said the video's first word was cut off.
+- Video (not in the repo; sent to the owner): vertical 720x1280, 27.7 s. Stabilized (vidstab), background crushed to black, captions
+  in Inter ("Meet Neddy", "He flies in on his jetpack", "He knocks three times... then holds up what's new", "He tells you when he
+  needs a charge", "Hold the small button to talk to him"), end card with the jetpack Neddy and "Neddy on your wrist / Coming soon,
+  in testing". The real calendar heads-up at the start of the recording is cut out (owner's choice). Watch sounds normalized over a
+  generated instrumental (Higgsfield ElevenLabs Music, ~4 credits). Fix after the owner's note: it now opens on the clean Settings
+  screen with "Meet Neddy" showing from the first frame (no fade from black), held ~3 s.
+- Goodbye (firmware/neddy_device/neddy_moment.h moGoodbyeDraw; .ino goodbyePlay): after "Turning off" (how to turn it back on, 2.5 s),
+  Neddy waves (entrance frames 46 to the last), lowers his hand, the landing plays backwards from frame 35 at 24 fps (knees bend, jets
+  light, he grows into the hover size smoothly; a first try cut straight to the hover frames and he visibly jumped in size), then he
+  climbs off the top with ease-in over 0.86 s; the smoke stays and fades, then black and the power goes (~4.5 s). The whoosh plays
+  as the jets light. A tap or either button skips straight to off; the finger still down from the TURN OFF hold doesn't count until
+  lifted. Tied to the entrance setting ("intro"; "skip the entrance" turns both off). Plugged in: unchanged (unplug first, no goodbye).
+- Smoke, shared by the entrance and the goodbye (moSpawnPuffs/moDrawPuffs/moSendRows): a fast climb fills the gap between puffs
+  (every ~9 px) so the trail is one column, not beads; the pool is 192 puffs; puff edges are dithered (4x4 ordered) so faint smoke
+  fades out instead of ending in rings, and anything too faint for one step is left black (the screen ends truly black).
+- Charging (art: Higgsfield, ~136 credits: one Nano Banana tea pose at 4K, two Seedance 2.5 clips at 1080p; tea.mp4 and cheer.mp4 in
+  firmware/art/moments): tea 48 frames 172x200, cheer 47 frames 198x240, +575 KB. Plugged in: a cut to Neddy sipping tea beside his
+  battery (green fill with a bright band rising through it every 1.4 s), "64%" / "Charging", two soft notes. Full: he jumps and
+  cheers with six twinkles, "100%" / "All charged", three notes (sfxNotes in neddy_sfx.h; silenced with the notice sound off, like
+  the knocks). When (uiChargeMomentDue in neddy_ui.h): plugged in -> wanted for 5 minutes; 100% while plugged -> once per charge;
+  plugged in already full -> the cheer only; a watch that starts on its cable gets no tea (it waits for the power chip's first
+  reading, statRead); unplugging forgets both. Plays like the low battery: bright idle face only, never lights a dark screen, not in
+  the first 20 s, not on Saver, not with the setting off. USB is now looked at every second while the screen is on (a quick 0x00
+  read; the full read still every 30 s), so the tea starts while they're still looking.
+- Setting: DeviceSettings.chargeMoment (default on), tool param charging_animation, idle fact "cm", saved on the watch as "chgmo".
+  startup_animation's wording now covers the goodbye; the power_off reply mentions it.
+- Demo: + the tea break (18%, as if just plugged in after the low battery) + the goodbye (the watch stays on). "About 30 seconds"
+  on the watch, in Help and in the tool.
+- Help: watch-moments now 9 marks (1 entrance, 2 goodbye, 3 knock, 4 low battery, 5 tea, 6 cheer, 7 sheet rising, 8 notice, 9 Demo
+  page); new step for charging; the Info/Actions sentence mentions the goodbye. Picture retaken (720x719).
+- Website: a fourth clip in "Neddy on your wrist": "He takes a tea break." (home/watch-charge.{webm,mp4,webp}, made from the watch's
+  own drawing code, tea then cheer, ~118 KB). Grid: 4 across on wide screens, 2x2 from 761 to 1100 px, the swipe row on phones.
+- Tests: touch_test 286 (2.06) / 289 (round), 0 failed (charging rules incl. start on the cable, 5-minute window, cheer once, plugged
+  in full, no battery, flickers, starting full); ui_sim goodbye (one whoosh, black at the end), tea and cheer on both boards, 0 odd windows, 0 under a mark;
+  arduino names check ok; server device-idle 15 pass, help 7 pass. Real arduino-cli build of the round watch: 6,184,339 bytes of the
+  6,291,456 app partition (about 105 KB left: the next clip will need the partition table or smaller frames), globals 99,372.
+- To check on the real watch: the goodbye's smoothness and that the power really goes after it; plugging in shows the tea within a
+  second or two while the clock face is bright; the cheer at 100% (does the gauge reach 100 while charging?); the notes' volume.
+- Review round 1 found: the demo is about 30 s, not 35 (the notice's knocks play inside its 9 s); the website caption promised tea
+  "while it charges" (it's one moment, the next time you look); several names for the goodbye (now "goodbye" everywhere); a watch
+  starting on its cable at 100% cheered on every restart (now not); one unplugged reading replayed the tea and the cheer (now USB
+  bit only, 30 s out to count as unplugged, no tea within 10 minutes of the last); skipping the goodbye with the big button wrote
+  the off bit with the key still held (now waits for every button and touch to be let go); the smoke built a hard checkerboard
+  (dither shifted per puff); the ignition read as two glowing balls (burst puffs now low, wide and dimmer); two twinkles were cut by
+  the words' line (moved; ui_sim checks it); Help screens 1 and 2 looked alike (goodbye frame now half off the top); the tea's
+  steam read as brown smoke (made pale grey in make_moments.py). Also: no goodbye on a dark/dimmed screen or under 5%; the "turn me
+  back on" words stay 4 s; "charge done" counts as full (the gauge can stop at 99); the small button during the tea or cheer goes
+  to talking; the demo chains battery, tea and goodbye (no flash of the clock). The real build then caught two names used before
+  they were declared in powerOffNow (BUTTON, touchRead); fixed.

@@ -854,6 +854,47 @@ int main() {
   // Neddy's low-battery moment: once below 20%, once below 10%, again only after charging or getting back to 30%.
   {
     uiBatMo.did20 = uiBatMo.did10 = false;
+    // Plugged in and full (the tea and the cheer).
+    {
+      const uint32_t M = 60000;
+      CHECK(uiChargeMomentDue(true, 40, 1000) == UI_CHG_NONE, "starting on the cable isn't a plug-in: no tea at start-up");
+      CHECK(uiChargeMomentDue(true, 41, 2000) == UI_CHG_NONE, "still on the cable: nothing");
+      CHECK(uiChargeMomentDue(false, 41, 3000) == UI_CHG_NONE, "unplugged: nothing");
+      CHECK(uiChargeMomentDue(false, 41, 3000 + 31000) == UI_CHG_NONE, "unplugged for good (over 30 s)");
+      CHECK(uiChargeMomentDue(true, 41, 40000) == UI_CHG_PLUGGED, "the cable goes in: the tea is due");
+      CHECK(uiChargeMomentDue(true, 41, 40000 + 4 * M) == UI_CHG_PLUGGED, "still due a few minutes later (they look at it then)");
+      CHECK(uiChargeMomentDue(true, 42, 40000 + 5 * M + 1000) == UI_CHG_NONE, "after 5 minutes the moment has passed");
+      CHECK(uiChargeMomentDue(true, 100, 20 * M) == UI_CHG_FULL, "full while plugged in: the cheer is due");
+      uiChargeMomentDone(UI_CHG_FULL, 20 * M);
+      CHECK(uiChargeMomentDue(true, 100, 21 * M) == UI_CHG_NONE, "the cheer only once per charge");
+      CHECK(uiChargeMomentDue(true, 99, 22 * M) == UI_CHG_NONE, "a wobble to 99% and back doesn't cheer again");
+      CHECK(uiChargeMomentDue(true, 100, 23 * M) == UI_CHG_NONE, "(and back to 100%: still not)");
+      CHECK(uiChargeMomentDue(false, 100, 24 * M) == UI_CHG_NONE, "a flicker: one unplugged reading");
+      CHECK(uiChargeMomentDue(true, 100, 24 * M + 1000) == UI_CHG_NONE, "back a second later: no second cheer");
+      CHECK(uiChargeMomentDue(false, 100, 30 * M) == UI_CHG_NONE, "unplugged");
+      CHECK(uiChargeMomentDue(false, 100, 31 * M) == UI_CHG_NONE, "for a minute");
+      CHECK(uiChargeMomentDue(true, 100, 32 * M) == UI_CHG_FULL, "plugged in already full: the cheer, not the tea");
+      uiChargeMomentDone(UI_CHG_FULL, 32 * M);
+      CHECK(uiChargeMomentDue(true, 100, 32 * M + 1000) == UI_CHG_NONE, "and the tea doesn't follow it");
+      uiChargeMomentDue(false, 80, 40 * M); uiChargeMomentDue(false, 80, 41 * M);
+      CHECK(uiChargeMomentDue(true, 80, 42 * M) == UI_CHG_PLUGGED, "plugged in again: tea");
+      uiChargeMomentDone(UI_CHG_PLUGGED, 42 * M);
+      CHECK(uiChargeMomentDue(true, 81, 42 * M + 1000) == UI_CHG_NONE, "the tea only once");
+      CHECK(uiChargeMomentDue(false, 81, 43 * M) == UI_CHG_NONE, "tea done, then unplugged...");
+      CHECK(uiChargeMomentDue(true, 81, 43 * M + 2000) == UI_CHG_NONE, "...for 2 s and back: no tea again");
+      uiChargeMomentDue(false, 81, 44 * M); uiChargeMomentDue(false, 81, 45 * M);
+      CHECK(uiChargeMomentDue(true, 81, 46 * M) == UI_CHG_NONE, "unplugged a minute, back within 10 minutes of the last tea: no tea yet");
+      CHECK(uiChargeMomentDue(true, 100, 50 * M) == UI_CHG_FULL, "but a cheer at 100%");
+      uiChargeMomentDone(UI_CHG_FULL, 50 * M);
+      uiChargeMomentDue(false, 90, 60 * M); uiChargeMomentDue(false, 90, 61 * M);
+      CHECK(uiChargeMomentDue(true, 90, 62 * M) == UI_CHG_PLUGGED, "unplugged a while and back later: tea");
+      uiChargeMomentDone(UI_CHG_PLUGGED, 62 * M);
+      uiChargeMomentDue(false, -1, 80 * M); uiChargeMomentDue(false, -1, 81 * M);
+      CHECK(uiChargeMomentDue(true, -1, 92 * M) == UI_CHG_NONE, "no battery (USB only): nothing to show");
+      uiChgMo.known = false;                                       // a restart, on the cable and full
+      CHECK(uiChargeMomentDue(true, 100, 1000) == UI_CHG_NONE, "starts on the cable at 100%: no cheer (a restart isn't news)");
+      CHECK(uiChargeMomentDue(true, 100, 2000) == UI_CHG_NONE, "(not half a second later either)");
+    }
     CHECK(uiBatteryMomentDue(-1, false) == 0, "an unknown battery says nothing");
     CHECK(uiBatteryMomentDue(45, false) == 0, "nothing above 20%");
     CHECK(uiBatteryMomentDue(20, false) == 20, "at 20% it's due");

@@ -466,6 +466,24 @@ int main(int argc, char **argv) {
            (blitPixels - px0) * 2.0 / 1024 / shown);
     if (moEntranceDraw(len)) printf("ENTRANCE CHECK FAILED: still drawing after its end\n");
   }
+  // 17b. The goodbye (Turn off): he waves, lowers his hand, his jets light (one whoosh asked for) and he climbs off the top; his smoke
+  // fades and it ends on a black screen.
+  {
+    for (int i = 0; i < UI_W * UI_H; i++) fb[i] = 0;
+    moGoodbyeStart();
+    const uint32_t len = moGoodbyeLength();
+    static const uint32_t keep[] = { 600, 1500, 1800, 1950, 2100, 2250, 2400, 2550, 2700, 2850, 3000, 3300, 3600, 3900 };
+    int whooshes = 0; uint32_t end = 0;
+    for (uint32_t t = 0; t < len; t += 33) {
+      if (!moGoodbyeDraw(t)) { end = t; break; }
+      if (moWhooshDue) { whooshes++; moWhooshDue = 0; }
+      for (uint32_t k : keep) if (t <= k && k < t + 33) { char nm[40]; snprintf(nm, sizeof nm, "g_goodbye_%04u", k); save(dir, nm); }
+    }
+    long lit = 0; for (int i = 0; i < UI_W * UI_H; i++) if (fb[i]) lit++;
+    printf("goodbye: %u ms planned, ended at %u ms, %d whoosh, %ld lit pixels left\n", len, end ? end : len, whooshes, lit);
+    if (whooshes != 1) printf("GOODBYE CHECK FAILED: %d whooshes, not 1\n", whooshes);
+    if (lit) printf("GOODBYE CHECK FAILED: the screen isn't black at the end\n");
+  }
   // 18. The low battery: the knock (with its three tinks), the cut, then tired beside the battery with what's left above it.
   {
     for (int i = 0; i < UI_W * UI_H; i++) fb[i] = 0;
@@ -480,6 +498,27 @@ int main(int argc, char **argv) {
     }
     printf("battery moment: %u ms, %d knocks heard\n", len, tinks);
     if (tinks != 3) printf("BATTERY CHECK FAILED: %d knocks, not 3\n", tinks);
+  }
+  // 18b. Plugged in: his tea break beside the filling battery; and full: his cheer.
+  {                                                    // the cheer's twinkles stay whole below the words (none clipped at the line)
+    moChargeStart(100, true); int sx, sy; moChargePos(&sx, &sy);
+    const MoClip &c = MO_CLIPS[MO_CHEER];
+    for (int i = 0; i < 6; i++) {
+      const float cy = sy + c.h / 2.0f + MO_TWINKLES[i][1], cx = sx + c.w / 2.0f + MO_TWINKLES[i][0], r = MO_TWINKLES[i][3];
+      if (cy - r < MO_BAT_TEXT_BOTTOM || cx - r < 0 || cx + r >= UI_W || cy + r >= UI_H) printf("CHARGE CHECK FAILED: twinkle %d is cut off\n", i);
+    }
+  }
+  for (int full = 0; full < 2; full++) {
+    for (int i = 0; i < UI_W * UI_H; i++) fb[i] = 0;
+    moChargeStart(full ? 100 : 64, full != 0);
+    const uint32_t len = moChargeLength();
+    static const uint32_t keep[] = { 0, 300, 900, 1200, 1700, 2500, 3300, 4100 };
+    for (uint32_t t = 0; t < len; t += 33) {
+      if (!moChargeDraw(t)) { printf("CHARGE CHECK FAILED: stopped at %u ms of %u\n", t, len); break; }
+      for (uint32_t k : keep) if (t <= k && k < t + 33) { char nm[40]; snprintf(nm, sizeof nm, "c_%s_%04u", full ? "full" : "tea", k); save(dir, nm); }
+    }
+    printf("%s moment: %u ms\n", full ? "full" : "plugged-in", len);
+    if (moChargeDraw(len)) printf("CHARGE CHECK FAILED: still drawing after its end\n");
   }
   // 19. A notice on paper: Neddy brings it (the knock, the sheet rising), then the card writes it on the sheet he holds.
   {

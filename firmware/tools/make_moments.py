@@ -6,6 +6,8 @@ firmware/art/moments/*.mp4 and *.png -> firmware/neddy_device/neddy_moments.h
   entrance  the jetpack fly-in at start-up (the watch moves him up the screen; the clip is his own motion)
   knock     he walks up to the glass and knocks twice (low battery, a new notice)
   tired     he yawns and points to his side (low battery; the battery is drawn beside him)
+  tea       he sits with a cup of tea, sips and sighs happily (plugged in to charge; the battery is drawn beside him)
+  cheer     he jumps with both arms up and cheers (fully charged)
   peek      a still: the bottom of his sheet of paper, his head peeking up below it and his hands at its corners. The watch draws the
             rest of the sheet above it in the same colour (MO_PAPER_565) and writes a notice on it.
 
@@ -29,6 +31,8 @@ MOMENTS = [
     ('entrance', 'entrance.mp4', 0.0, 4.9, 12, 280, 82),
     ('knock',    'knock.mp4',    0.4, 3.4, 12, 260, 80),
     ('tired',    'tired.mp4',    1.6, 4.0, 12, 230, 80),
+    ('tea',      'tea.mp4',      0.0, 4.0, 12, 200, 78),
+    ('cheer',    'cheer.mp4',    0.0, 3.9, 12, 240, 78),
 ]
 # The peek: from the art's sheet (paper.png, 1200 x 1600: the sheet spans x 87-1112 and ends at y 1330; his head starts at y 1240),
 # rows from 1180 down, scaled so the sheet is PEEK_W wide on the watch.
@@ -62,6 +66,21 @@ def jpeg(a, q):
     Image.fromarray(a.clip(0, 255).astype(np.uint8)).save(buf, 'JPEG', quality=q, subsampling=2, optimize=True, progressive=False)
     return buf.getvalue()
 
+def pale_steam(a):
+    """The tea's steam was drawn warm brown, which reads as smoke at the watch's size: above the cup and left of his far side,
+    mid-tone pixels that are warm and nearly grey (not his cream, teal, dark visor or orange eyes) become a pale neutral grey."""
+    h, w, _ = a.shape
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    yy, xx = np.mgrid[0:h, 0:w]
+    steam = (yy < h * 0.5) & (xx < w * 0.62) & (mx > 22) & (mx < 196) & (r >= g) & (r >= b) & ((mx - mn) < 0.38 * mx + 4)
+    steam &= ~((mx < 75) & (xx > w * 0.3))                   # his dark visor stays as it is
+    lum = 0.3 * r + 0.59 * g + 0.11 * b
+    grey = np.clip(lum * 1.35, 0, 225)
+    out = a.copy()
+    out[steam, 0] = grey[steam]; out[steam, 1] = grey[steam]; out[steam, 2] = np.clip(grey[steam] + 6, 0, 255)
+    return out
+
 def jet_tips(a):
     """Where the two jet flames end in a frame (the watch puffs its smoke from there): the lowest flame pixel in each half, or
     (-1, -1) when that side has no flame. Flame is warm and bright: red high, blue well below it (his cream body is far less
@@ -92,6 +111,7 @@ def build(preview=None):
         for i, f in enumerate(fs):
             im = Image.fromarray(f.clip(0, 255).astype(np.uint8)).crop((int(x0), int(y0), int(x1), int(y1))).resize((W, H), Image.LANCZOS)
             a = np.asarray(im).astype(np.float32) * mask
+            if name == 'tea': a = pale_steam(a)
             offs.append(len(data)); data += jpeg(a, q)
             if name == 'entrance': jets.append(jet_tips(a))
             if preview:
@@ -124,7 +144,7 @@ def build(preview=None):
     print(f'total {len(data) / 1024:.1f} KB in {len(offs) - 1} frames')
     r, g, b = (int(v) for v in paper)
     with open(OUT, 'w') as o:
-        o.write('// Neddy\'s moments (the entrance, the knock, tired, the paper): baseline JPEG frames. Made by firmware/tools/make_moments.py\n')
+        o.write('// Neddy\'s moments (the entrance, the knock, tired, tea, the cheer, the paper): baseline JPEG frames. Made by firmware/tools/make_moments.py\n')
         o.write('// from firmware/art/moments; do not edit.\n#pragma once\n#include <stdint.h>\n')
         o.write(f'#define MO_COUNT {len(table)}\n')
         o.write('enum { ' + ', '.join(f'MO_{n.upper()}' for n, *_ in table) + ' };\n')

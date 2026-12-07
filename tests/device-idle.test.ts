@@ -96,6 +96,7 @@ test("the idle facts: the time and offset, the weather in brief, the next meetin
     dt: 1,
     in: 1,
     lb: 1,
+    cm: 1,
     ch: 1,
     ar: 1,
     po: 0,
@@ -457,6 +458,7 @@ test("the chat changes a device's idle screen by what's said", async () => {
     wakeDoubleTap: true,
     entrance: true,
     batteryMoment: true,
+    chargeMoment: true,
   });
   assert.equal(seen.length, 1);
   // Asking without changing anything just says how it is; 0 turns the idle screen off; silly numbers are held to the limits.
@@ -488,20 +490,32 @@ test("the start-up entrance: on by default, and turned off by voice for the next
   assert.equal(off.in, 0);
   assert.match(
     describeSettings(settingsOf({ settings: { entrance: false } } as never)),
-    /without Neddy's jetpack entrance/,
+    /without Neddy's jetpack entrance and goodbye/,
   );
   assert.match(describeSettings(settingsOf({} as never)), /flies in on his jetpack/);
+  assert.match(
+    describeSettings(settingsOf({} as never)),
+    /waves goodbye and flies off/,
+    "the goodbye goes with the entrance",
+  );
   const quiet = (await idleInfo(deps, "o", {
     ...device,
-    settings: { batteryMoment: false, noticeChime: false },
+    settings: { batteryMoment: false, noticeChime: false, chargeMoment: false },
   } as never)) as {
     lb?: number;
     ch?: number;
+    cm?: number;
   };
   assert.deepEqual(
-    [quiet.lb, quiet.ch],
-    [0, 0],
-    "the low-battery animation and the knocks' sound each have a switch",
+    [quiet.lb, quiet.ch, quiet.cm],
+    [0, 0, 0],
+    "the low-battery animation, the knocks' sound and the charging animation each have a switch",
+  );
+  assert.equal((on as { cm?: number }).cm, 1, "the charging animation is on by default");
+  assert.match(describeSettings(settingsOf({} as never)), /cup of tea/);
+  assert.match(
+    describeSettings(settingsOf({ settings: { chargeMoment: false } } as never)),
+    /no charging animation/,
   );
 });
 
@@ -850,7 +864,8 @@ test("by voice, the watch starts a recording or turns its screen off; a watch th
   // "Show me a demo": the watch plays its moments once the answer has played; they're told a tap stops it.
   const demo = await run({ do: "demo" });
   assert.equal(demo.asked, true);
-  assert.match(String(demo.message), /about 20 seconds/);
+  assert.match(String(demo.message), /about 30 seconds/);
+  assert.match(String(demo.message), /cup of tea/);
   assert.match(String(demo.message), /a tap or a press of either button stops it/);
   await until(
     () => text.some((event) => event.type === "device.do" && event.do === "demo"),

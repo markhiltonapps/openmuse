@@ -1,5 +1,5 @@
-// Small sound effects made on the watch (no recordings in flash): the soft rocket whoosh of the entrance and the glassy "tink" of
-// Neddy knocking on the screen from inside. Mono 16-bit at the speaker's rate; the sketch sends them to the speaker like the chime
+// Small sound effects made on the watch (no recordings in flash): the soft rocket whoosh of the entrance and the goodbye, the glassy
+// "tink" of Neddy knocking on the screen from inside, and the soft notes of the charging moments. Mono 16-bit at the speaker's rate; the sketch sends them to the speaker like the chime
 // and plays nothing when the watch is muted. Pure arithmetic, so firmware/tools/sfx_test.cpp can check them on a computer.
 #pragma once
 #include <stdint.h>
@@ -44,5 +44,22 @@ static void sfxTink(int16_t *out, int n, float rate, float peak) {
     const float attack = s < 0.0008f ? s / 0.0008f : 1.0f;
     const float tail = (n - i) / (rate * 0.015f);                   // the last 15 ms fade to nothing (no click where it stops)
     out[i] = (int16_t)((v * 0.55f * attack + click * 0.6f) * peak * (tail < 1.0f ? tail : 1.0f));
+  }
+}
+
+// Soft rising notes, a little like a wooden marimba (a warm fundamental, a quieter octave, a quick decay): two for "plugged in, thank
+// you", three for "all charged". `n` samples (about 0.7 s), `peak` the loudest sample; each note starts `gap` seconds after the last.
+static void sfxNotes(int16_t *out, int n, float rate, float peak, const float *hz, int count, float gap) {
+  for (int i = 0; i < n; i++) {
+    const float s = i / rate;
+    float v = 0;
+    for (int k = 0; k < count; k++) {
+      const float u = s - k * gap;
+      if (u < 0) continue;
+      const float attack = u < 0.004f ? u / 0.004f : 1.0f;
+      v += attack * expf(-u / 0.16f) * (sinf(6.2831853f * hz[k] * u) + 0.25f * sinf(6.2831853f * 2 * hz[k] * u));
+    }
+    const float tail = (n - i) / (rate * 0.02f);
+    out[i] = (int16_t)(v * 0.5f * peak * (tail < 1.0f ? tail : 1.0f));
   }
 }

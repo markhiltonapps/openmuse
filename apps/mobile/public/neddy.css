@@ -1717,8 +1717,8 @@ footer a:hover {
   padding: 0;
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 32px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 28px;
 }
 .moments li {
   display: grid;
@@ -1855,7 +1855,18 @@ footer a:hover {
   }
 }
 
-/* Up to 760 px the watches become a row to swipe through (three in a row would make their small print too small). */
+/* Between a phone and a wide screen, two by two (four in a row would be small). */
+@media (max-width: 1100px) and (min-width: 761px) {
+  .moments {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 40px;
+  }
+  .moments .watch {
+    max-width: 280px;
+    justify-self: center;
+  }
+}
+/* Up to 760 px the watches become a row to swipe through (four in a row would make their small print too small). */
 @media (max-width: 760px) {
   /* A row to swipe through: one watch big enough to read, the next one peeking in. */
   .moments {

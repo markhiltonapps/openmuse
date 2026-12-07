@@ -65,6 +65,7 @@ export async function idleInfo(deps: IdleDeps, owner: string, device: Device) {
     dt: settings.wakeDoubleTap ? 1 : 0,
     in: settings.entrance ? 1 : 0,
     lb: settings.batteryMoment ? 1 : 0,
+    cm: settings.chargeMoment ? 1 : 0,
     ch: settings.noticeChime ? 1 : 0,
     ar: settings.autoRotate ? 1 : 0,
     po: settings.phoneOnly ? 1 : 0,

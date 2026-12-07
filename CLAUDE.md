@@ -977,3 +977,9 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   Find the contact frames by looking (a close-up sheet of the hand), loop a stroke for more hits only when its ends match (measure
   the jump), and wake the amplifier when a moment starts. A demo that borrows the one heads-up slot must put the real one aside and
   give it back, and its sample must never reach the server.
+- **Reusing frames backwards (2026-12-07, the goodbye):** a clip played in reverse makes a new moment for free (the landing
+  backwards is a take-off), but every cut must keep the character's size and place continuous: jumping from the standing frames
+  to the hover frames made him visibly grow. Play the in-between frames. Particles from something moving fast need puffs filled in
+  along the path, or the trail turns into beads; faint additive glows in RGB565 need dithering and a "too faint, skip" floor, or
+  they end in rings and leave speckle on a screen that should be black. The watch's app partition is nearly full (6.18 of 6.29
+  MB after the tea and cheer): check the real build's size before adding any clip.

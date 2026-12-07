@@ -7,7 +7,7 @@
 //     pocket or a press of PWR never starts one (owner, 2026-11-28). Asking Neddy by voice starts at once. Each is filed differently
 //     in the Neddy app (written down word for word, a sorted list, a write-up, a dream journal entry).
 //   Settings: one setting a page, swiped sideways: brightness, volume, dim after, screen off after, colour, battery saver,
-//     raise to wake, animation, what a double press of PWR does, phone only, and the Demo (PLAY DEMO: Neddy's moments, about 20 s).
+//     raise to wake, animation, what a double press of PWR does, phone only, and the Demo (PLAY DEMO: Neddy's moments, about 30 s).
 //     Every one can also be changed (or played) by asking Neddy.
 //   Watch face (the clock icon): each face full size; swipe sideways through Info, Analog, Neon and Neddy (his arms are the hands), tap to choose.
 //   Info: swiped up and down: battery, firmware and recording room; memory and the board; Wi-Fi (the one in use, how many are saved,
@@ -272,7 +272,7 @@ static void uiDrawSettingValue() {
       // PLAY DEMO: a plain tap (it only plays; a tap or a button stops it). In the accent colour, like ADD WI-FI.
       uiFillE(UI_CX - 190, UI_CY - 80, 380, 2 * NFONT_MID.h + 8, UI_BLACK);
       uiTextCentered(NFONT_MID, UI_CY - 80, "Neddy's moves, with sound.", UI_LABEL);
-      uiTextCentered(NFONT_MID, UI_CY - 80 + NFONT_MID.h + 4, "About 20 seconds", UI_LABEL);
+      uiTextCentered(NFONT_MID, UI_CY - 80 + NFONT_MID.h + 4, "About 30 seconds", UI_LABEL);
       const uint16_t fill = uiBlend(UI_BLACK, uiAcc(), 0.32f);
       uiShClear();
       uiShAdd(UI_SH_BOX, UI_CX, UI_CY + UI_DEMO_DY, 130, 40, 40, 0, fill);

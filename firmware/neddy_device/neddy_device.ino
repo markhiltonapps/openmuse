@@ -219,6 +219,8 @@ static volatile bool phoneConnected = false;
 static bool batterySaver = NEDDY_BATTERY_SAVER != 0;
 static int statPct = -1, statMv = 0, wsConnects = 0;
 static bool statCharging = false, statUsb = false;
+static bool statRead = false;                     // the power chip has been read once (until then, plugged in or not is unknown)
+static bool statFull = false;                     // the power chip says charging is done (its gauge can stop at 99%)
 // All-day sleep (the "sleep when idle" setting, on with the battery saver): once the screen has been dark for a minute on battery, the watch turns its Wi-Fi
 // off and sleeps in 100 ms naps (a button press, a touch, the power chip's key and a raise are still looked at between naps). A press that needs Neddy
 // (BOOT, a touch-and-hold, a recording to send) turns Wi-Fi back on; it takes a few seconds to join. Neddy can't reach the watch while it sleeps.
@@ -552,6 +554,8 @@ static void screenProblem(const String &title, const String &detail);
 static void screenBoot(const String &line);
 static bool recWaitingToSend();
 static void setMode(int m);
+static bool goodbyePlay(bool demo = false);
+static int touchRead(int *x, int *y);
 static void powerOffNow() {
   if (statUsb || statCharging) {                            // plugged in, the power chip keeps it on: say so at once instead of trying
     screenProblem("Unplug me first", "While I'm plugged in I stay on. Unplug the cable, then turn me off again.");
@@ -563,11 +567,20 @@ static void powerOffNow() {
     ? "To turn me back on, press the " BTN_MENU " until the screen lights. Your recording stays on me and is sent then."
     : "To turn me back on, press the " BTN_MENU " until the screen lights.");
   if (wsUp) ws.disconnect();
-  delay(2500);
+  // The goodbye: not on a dark or dimmed screen (nobody would see it), and not on an almost empty battery (screen and speaker for
+  // 5 s could brown it out into a restart instead of off).
+  const bool bye = prefs.getBool("intro", true) && !uiScreenOff && !uiDimmed && !(statPct >= 0 && statPct < 5);
+  delay(bye ? 4000 : 2500);                                 // time to read how to turn it back on
+  if (bye) goodbyePlay();                                   // Neddy waves and flies off; the screen is black when he's gone
+  // Let go of everything first: the power chip may switch straight back on if its key (the big button) is still held as the power
+  // goes, and a skip with the big button is exactly that press.
+  { const uint32_t t0 = millis(); int tx, ty; while (millis() - t0 < 2000 && (digitalRead(PIN_PWR_KEY) == HIGH || digitalRead(0) == LOW || touchRead(&tx, &ty) == 1)) delay(10); }   // (0: BOOT, the small button)
   uint8_t v = 0;
   if (pmuByte(0x10, v)) pmuWrite(0x10, v | 0x01);
   delay(1500);                                              // still here: the chip didn't switch off (USB power can keep it on)
-  screenProblem("Couldn't turn off", statUsb || statCharging ? "Unplug the cable, then try again." : "It didn't switch off, so it restarts instead.");
+  uint8_t s1 = 0;
+  const bool usbNow = (pmuByte(0x00, s1) && (s1 & 0x20)) || statUsb;   // (a cable may have gone in meanwhile)
+  screenProblem("Couldn't turn off", usbNow ? "Unplug the cable, then try again." : "It didn't switch off, so it restarts instead.");
   delay(5000);
   ESP.restart();
 }
@@ -577,9 +590,18 @@ static void batteryLoop() {
   static uint32_t last = 0;
   static int looks = 0;
   static bool adcOn = false;
+  static uint32_t lastUsbLook = 0;
   uint32_t now = millis();
   if (now < 3000UL) return;
-  if (last != 0 && now - last < (looks < 3 || napWifiOff ? 5000UL : 30000UL)) return;   // (asleep: look every 5 s, so a USB cable is noticed quickly)
+  // While the screen is on, a quick look at the USB bit every second: a cable going in or out is read at once (the charging moment
+  // starts while they're still looking), not up to 30 s later.
+  bool usbChanged = false;
+  if (adcOn && !uiScreenOff && now - lastUsbLook >= 1000UL) {
+    lastUsbLook = now;
+    uint8_t q = 0;
+    if (pmuByte(0x00, q) && (((q & 0x20) != 0) != statUsb)) usbChanged = true;
+  }
+  if (!usbChanged && last != 0 && now - last < (looks < 3 || napWifiOff ? 5000UL : 30000UL)) return;   // (asleep: look every 5 s, so a USB cable is noticed quickly)
   last = now;
   uint8_t v = 0;
   if (!adcOn) {                                          // switch on the chip's battery and USB voltage measuring, and battery detection
@@ -604,7 +626,7 @@ static void batteryLoop() {
   int cs = s2 & 0x07;
   bool charging = present && ((((s2 >> 5) & 0x03) == 0x01) || (cs >= 1 && cs <= 4));
   LOGF("[batt] status0=0x%02X status1=0x%02X battery_mV=%d present=%d percent=%d charging=%d usb=%d\n", s1, s2, mv, present ? 1 : 0, pct, charging ? 1 : 0, vbus ? 1 : 0);
-  statPct = pct; statMv = mv; statCharging = charging; statUsb = vbus;
+  statPct = pct; statMv = mv; statCharging = charging; statUsb = vbus; statRead = true; statFull = present && vbus && cs == 4;
   uiSetBattery(pct, charging, s1, s2, mv, vbus);
 }
 
@@ -1902,6 +1924,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
           // away from Wi-Fi doesn't play or knock aloud when they're off.
           { const bool lb = jsonInt(text, "lb", 1) != 0; if (lb != uiBatMoOn) { uiBatMoOn = lb; prefs.putBool("lowbat", lb); } }
           { const bool ch = jsonInt(text, "ch", 1) != 0; if (ch != knockSound) { knockSound = ch; prefs.putBool("knock", ch); } }
+          { const bool cm = jsonInt(text, "cm", 1) != 0; if (cm != uiChgMoOn) { uiChgMoOn = cm; prefs.putBool("chgmo", cm); } }   // plugged in and full
           uiIdle.rotate = jsonInt(text, "ar", 1) != 0;
           uiIdle.dimAfter = jsonInt(text, "da", 0);
           uiIdle.offAfter = jsonInt(text, "oa", uiIdle.offAfter);
@@ -2717,6 +2740,63 @@ static void batteryMomentLoop() {
   batteryMomentPlay(uiIdle.bat);
 }
 
+// Plugged in and full (neddy_moment.h; when, uiChargeMomentDue in neddy_ui.h): Neddy's tea break beside his filling battery when the
+// cable goes in, his cheer when it reaches 100%, each with two or three soft notes (heard with the notice sound on, as the knocks
+// are). On the idle face only while it's bright, never in the first 20 s after starting, not with Settings > Animation on Saver or
+// the moment turned off ("cm"). A tap or a button ends it; a notice arriving comes first.
+static bool chargeMomentPlay(int kind, int level) {
+  if (!moMemory()) return false;
+  uiMarksOff();
+#if PLAY_ANSWERS
+  if (playBuffer && speakerVolume > 0 && (knockSound || demoOn)) {
+    speakerWake();
+    static const float plug[2] = { 784.0f, 1047.0f }, full[3] = { 1047.0f, 1319.0f, 1568.0f };
+    const int n = SAMPLE_RATE * (kind == UI_CHG_FULL ? 9 : 7) / 10;
+    int16_t *w = (int16_t *)heap_caps_malloc(n * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (w) {
+      if (kind == UI_CHG_FULL) sfxNotes(w, n, (float)SAMPLE_RATE, 3800.0f, full, 3, 0.12f);
+      else sfxNotes(w, n, (float)SAMPLE_RATE, 3400.0f, plug, 2, 0.14f);
+      xStreamBufferSend(playBuffer, w, n * 2, 0); free(w);
+    }
+  }
+#endif
+  moChargeStart(level, kind == UI_CHG_FULL);
+  momentSkipped = false;
+  bool whole = true, pwrHeld = digitalRead(PIN_PWR_KEY) == HIGH;
+  const uint32_t t0 = millis();
+  for (;;) {
+    const uint32_t t = millis() - t0;
+    if (!moChargeDraw(t)) break;
+    if (socketStarted) ws.loop();                 // Neddy's connection stays up (its pings are answered)
+    if (!demoOn && (uiNoticeIntro || uiNoticeWant || (uiCard.on && uiCard.kind == UI_CARD_NOTICE))) { whole = false; break; }   // a notice came: it goes first
+    if (demoOn && !demoStep) { whole = false; break; }
+    int tx, ty;
+    if (momentPwr(pwrHeld)) { momentSkipped = true; whole = false; break; }
+    if (!demoOn && digitalRead(BUTTON) == LOW) { momentSkipped = true; whole = false; break; }   // the small button: left to the talk code (hold to talk works)
+    if (t > 400 && (touchRead(&tx, &ty) == 1 || digitalRead(BUTTON) == LOW)) { momentSkipped = true; whole = false; momentLetGo(); break; }
+    delay(1);
+  }
+  uiActivity(millis());
+  if (!demoOn) uiAll = true;                      // the usual screen comes back (in the demo, the next moment follows straight on)
+  return whole;
+}
+static void chargeMomentLoop() {
+  static unsigned long lastLook = 0;
+  if (millis() - lastLook < 500) return;
+  lastLook = millis();
+  if (!statRead) return;                          // (not read yet: a watch starting on its cable mustn't look plugged in just now)
+  const int level = statFull ? 100 : statPct;
+  const int kind = uiChargeMomentDue(statUsb, level, millis());
+  if (!kind) return;
+  if (uiFpsLevel == 0 || !uiChgMoOn) { uiChargeMomentDone(kind, millis()); return; }   // Saver, or turned off: no moment for this one
+  if (millis() < 20000 || !uiIdleOn || uiScreenOff || uiDimmed || (mode != M_READY && mode != M_LINK) || held || uiTouchTalk ||
+      recState != RS_IDLE || uiRec.state != UI_RECS_OFF || uiCard.on || pendingDo != DO_NONE || uiNoticeIntro || uiNoticeWant || demoStep) return;
+  moAlloc = [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
+  uiChargeMomentDone(kind, millis());
+  LOGF("[battery] %s moment at %d%%\n", kind == UI_CHG_FULL ? "full" : "plugged-in", level);
+  chargeMomentPlay(kind, level);
+}
+
 // The start-up entrance (neddy_moment.h): Neddy flies up on his jetpack with a soft whoosh, lands and waves, about 4.5 s, each time the
 // watch is switched on or restarts. Not when it's turned off (by voice or chat, "skip the entrance": the idle fact "in", kept in
 // "intro"), when the last start crashed (that screen says why and must stay readable), or when the small button is held (the
@@ -2769,9 +2849,53 @@ static bool entrancePlay(bool boot) {
   return !momentSkipped;
 }
 
-// ---- the demo (owner, 2026-12-07): Settings, the last page (PLAY DEMO), or "show me a demo" by voice. About 20 s of Neddy's moments
+// The goodbye (owner, 2026-12-07; neddy_moment.h): when the watch is turned off (TURN OFF, or by voice), after "Turning off" has
+// said how to turn it back on, Neddy waves goodbye, his jets light with a whoosh and he flies up off the screen; his smoke fades to
+// black, then the power goes. About 4.5 s. It goes with the start-up entrance: turned off together ("intro", by voice or chat). A tap
+// or either button skips straight to off (a finger still down from the TURN OFF hold doesn't count until it has been lifted).
+// In the demo (`demo`) it plays whatever the setting, the demo ending stops it, and the usual screen comes back afterwards.
+static bool goodbyePlay(bool demo) {
+  if (!demo && !prefs.getBool("intro", true)) return false;
+  moAlloc = [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
+  if (!moMemory()) return false;
+  uiMarksOff();
+  moGoodbyeStart();                                         // (its first frame clears the whole screen: the words go)
+  int tx, ty;
+  bool touchUp = touchRead(&tx, &ty) != 1, bootUp = digitalRead(BUTTON) != LOW, pwrHeld = digitalRead(PIN_PWR_KEY) == HIGH, skipped = false;
+  const uint32_t t0 = millis();
+  for (;;) {
+    if (!moGoodbyeDraw(millis() - t0)) break;
+#if PLAY_ANSWERS
+    if (moWhooshDue) {
+      moWhooshDue = 0;
+      if (playBuffer && speakerVolume > 0) {
+        speakerWake();
+        const int n = SAMPLE_RATE * 13 / 10;
+        int16_t *w = (int16_t *)heap_caps_malloc(n * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (w) { sfxWhoosh(w, n, (float)SAMPLE_RATE, 2600.0f); xStreamBufferSend(playBuffer, w, n * 2, 0); free(w); }
+      }
+    }
+#else
+    moWhooshDue = 0;
+#endif
+    if (demo && socketStarted) ws.loop();
+    if (demo && !demoStep) { skipped = true; break; }                              // (a heads-up arrived: it ended the demo)
+    const bool touch = touchRead(&tx, &ty) == 1, boot = digitalRead(BUTTON) == LOW;
+    if ((touch && touchUp) || (boot && bootUp) || momentPwr(pwrHeld)) { skipped = true; if (demo) momentLetGo(); break; }   // skipped (Turn off: off now)
+    if (!touch) touchUp = true;
+    if (!boot) bootUp = true;
+    delay(1);
+  }
+  memset(moCanvas, 0, (size_t)UI_W * UI_H * 2); uiOut.blit(0, 0, UI_W, UI_H, moCanvas);   // black, whatever happened
+  delay(300);                                               // (a beat of black: the whoosh's tail)
+  if (demo) { uiActivity(millis()); uiAll = true; }
+  return !skipped;
+}
+
+// ---- the demo (owner, 2026-12-07): Settings, the last page (PLAY DEMO), or "show me a demo" by voice. About 30 s of Neddy's moments
 // with their sounds, for showing the watch to someone: the jetpack entrance, a sample heads-up he knocks for and holds up on paper
-// (marked as a demo and never sent to Neddy), then the low-battery knock at a sample 18%, then the usual screen. A tap or either button
+// (marked as a demo and never sent to Neddy), the low-battery knock at a sample 18%, his tea break as if plugged in, then his goodbye
+// (he flies off; the watch stays on), then the usual screen. A tap or either button
 // stops it (a tap on the sample's buttons too). A real heads-up waiting meanwhile is put aside and comes back afterwards; one that
 // arrives during the demo ends it. It plays even with Settings > Animation on Saver (it was asked for); muted, it's silent.
 static void demoStart() {
@@ -2840,9 +2964,11 @@ static void demoLoop() {
       if (uiCard.on && uiCard.kind == UI_CARD_NOTICE) uiClearCard();
       demoStep = 4;
       return;
-    case 4:                                       // the low-battery knock, at a sample 18%
-      if (uiMenuOn() || held || uiNotice.on) { demoEnd(); return; }
-      batteryMomentPlay(18);
+    case 4:                                       // the low-battery knock at a sample 18%, then his tea break as if plugged in (the
+      if (uiMenuOn() || held || uiNotice.on) { demoEnd(); return; }   // same 18%), then goodbye: he waves and flies off (the watch
+      if (!batteryMomentPlay(18) || !demoStep) { demoEnd(); return; } // stays on). One after another, with no flash of the clock between.
+      if (!chargeMomentPlay(UI_CHG_PLUGGED, 18) || !demoStep) { demoEnd(); return; }
+      goodbyePlay(true);
       demoEnd();
       return;
   }
@@ -2989,6 +3115,7 @@ void setup() {
   }
   speakerVolume = prefs.getInt("vol", SPEAKER_VOLUME);   // (before the audio chip starts: it sets this volume)
   uiBatMoOn = prefs.getBool("lowbat", true);
+  uiChgMoOn = prefs.getBool("chgmo", true);
   knockSound = prefs.getBool("knock", true);
   uiVolume = speakerVolume;
   deviceToken = prefs.getString("token", "");
@@ -3826,6 +3953,7 @@ void loop() {
   step("battery");
   batteryLoop();
   batteryMomentLoop();
+  chargeMomentLoop();
   noticeIntroLoop();
   demoLoop();
   step("status");
