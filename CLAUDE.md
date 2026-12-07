@@ -966,3 +966,9 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   text in pictures uses the server's real wording; a moment never covers words being read (the idle face only) and never wakes a dark
   screen; any skip press is waited out (momentLetGo) or it becomes talk or a tap. Big buffers (canvas, puffs, sounds) live in PSRAM.
 
+- **Website motion (2026-12-07):** a hero animation that hides a picture until it's ready ("fly-wait") needs every path to end
+  visible (timeout, failed decode, below the fold, reduced motion turned on mid-way, print), and its hide rule must sit at the top
+  level: an edit that replaced the "first match" of a selector put it inside `@media (prefers-reduced-motion)`, so it never applied.
+  Clips on the page carry captions that never promise what they don't show (no "whoosh" on a silent clip; "from the watch's
+  software", not "real screens", until it's tried on the real watch). Headless Chromium won't repaint a paused video after a seek:
+  screenshot clips while they play. A sideways swipe row hides its scrollbar, so keep it to widths where people swipe (≤760 px).

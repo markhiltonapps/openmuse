@@ -126,3 +126,24 @@ Not tried on a real watch: all of it. To check on the board: the entrance's smoo
 the whoosh and the knocks are quiet and sound right, that a new notice knocks and rises, the battery moment at 20% on the clock face.
 Known limits: the battery moment needs the idle screen on; a notice ends it for that level; the art can't be changed without new
 generations; the whoosh plays before the person's volume is known only on a watch that never connected (then the default 85).
+
+== Website: Neddy's jetpack entrance and "Neddy on your wrist" (coming soon, in testing) ==
+Owner asked to put the watch animations on the home page; chose "Both" and "Coming soon, in testing" (no price, order or date).
+- Hero (apps/mobile/public/neddy.html, neddy.css): with motion allowed, Neddy flies up on his jetpack once (animated WebP from
+  firmware/art/moments/entrance.mp4: home/neddy-jetpack.webp, 61 frames at 12 fps, plays once, ~1 MB; last frame home/neddy-jetpack-still.webp)
+  with a CSS rise and overshoot (`fly-in`, the `translate` property, so the scroll drift's `transform` still works). A head script starts the
+  download (low priority) and hides the standing Neddy (`fly-wait`) until it can fly; 2.5 s at most, then he just stands. On a phone the
+  hero picture is below the first screen, so he waits and flies when scrolled to (600 ms grace, else he stands). No flight with reduced
+  motion, Save-Data, prefers-reduced-data, 2g/3g, or a #link; the page is exactly as before then. Print shows him.
+- New section #watch (between "One Neddy, wherever you are" and "Private to you"): pill "Coming soon · in testing", three round watch cases
+  playing the watch's own renders (home/watch-{entrance,battery,notice}.{webm,mp4,webp}, ~60-120 KB each; battery trimmed to start at the
+  knock) with captions, and "Pause the clips". Clips play only while on screen, never with reduced motion/Save-Data; a swipe row at 760 px
+  and under, three columns above.
+- Reviews: visual, usability and copy, two rounds. Real finds: the hide rule had landed inside the reduced-motion block (he popped before
+  flying); his waving hand covered the phone mock's times; "These are real screens from the watch" overclaimed (they're from the watch's
+  software, not yet tried on a real watch); "with a soft whoosh" promised a sound the silent clips don't have; aria-pressed plus a changing
+  label read backwards; the swipe row hid the third watch from mouse users at 600-940 px.
+- Screenshots at 390x844 and 1280x800 (plus 360, 700, 900, 1024) checked.
+- Help: no change (the watch moments topic already covers the behaviour; this is the marketing page).
+- Known/pending: the page's sea backdrop video still has no pause control (was so before; worth a page-wide "Pause motion"). A faint smoke
+  wisp stays beside his hand in the landed frame.

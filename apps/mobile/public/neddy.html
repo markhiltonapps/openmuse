@@ -16,6 +16,23 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="neddy.css">
+<script>
+// Neddy's jetpack entrance: start fetching it at once, and keep the hero's standing Neddy hidden until it can
+// fly (or for 2.5 s at most, then he just stands there). Not with motion turned down or data saving on.
+(function () {
+  var m = window.matchMedia, c = navigator.connection;
+  if ((m && (m('(prefers-reduced-motion: reduce)').matches || m('(prefers-reduced-data: reduce)').matches)) || (c && c.saveData)) return;
+  if (location.hash || !('decode' in Image.prototype) || (c && /2g|3g/.test(c.effectiveType || ''))) return;
+  document.documentElement.classList.add('fly-wait');
+  var f = new Image(), s = new Image();
+  f.fetchPriority = 'low';
+  s.fetchPriority = 'low';
+  f.src = 'home/neddy-jetpack.webp';
+  s.src = 'home/neddy-jetpack-still.webp';
+  window.neddyFlight = [f, s];
+  window.neddyFlightTimer = setTimeout(function () { document.documentElement.classList.remove('fly-wait'); }, 2500);
+})();
+</script>
 </head>
 <body>
 <video id="sea" class="sea" autoplay muted loop playsinline preload="metadata" poster="backdrops/beach-sunset.jpg" aria-hidden="true" tabindex="-1"><source src="backdrops/beach-sunset.mp4" type="video/mp4"></video>
@@ -56,7 +73,7 @@
     </div>
     <div class="art">
       <span class="halo" aria-hidden="true"></span>
-      <img class="figure drift" data-drift="0.06" src="home/neddy-full.webp" alt="Neddy, a small friendly robot, waving">
+      <img class="figure drift" id="hero-neddy" data-drift="0.06" src="home/neddy-full.webp" alt="Neddy, a small friendly robot, waving">
       <div class="phone drift" data-drift="-0.04" role="img" aria-label="Neddy’s home screen on a phone: what needs you today, your day, what he’s working on, and a Talk to Neddy button">
         <div class="screen"><div class="ui">
           <div class="top">
@@ -452,6 +469,32 @@
   </div>
 </section>
 
+<section class="wrist" id="watch" aria-labelledby="watch-h">
+  <div class="wrap">
+    <div class="copy rise">
+      <p class="soon"><span class="pip" aria-hidden="true"></span>Coming soon · in testing</p>
+      <h2 id="watch-h">Neddy on your wrist.</h2>
+      <p class="lead">We’re testing a round watch with Neddy inside. Hold its small button and talk to him, see your heads-ups, and record a meeting from your wrist. The clips below come from the watch’s own software.</p>
+      <p class="note">Not on sale yet, and early access is for the app, not the watch. We’ll share more when testing is done.</p>
+    </div>
+    <ul class="moments" role="list" aria-label="Three clips from the watch">
+      <li class="rise">
+        <div class="watch"><video muted loop playsinline preload="none" poster="home/watch-entrance.webp" aria-label="The watch screen: Neddy flies in on his jetpack, lands and waves"><source src="home/watch-entrance.webm" type="video/webm"><source src="home/watch-entrance.mp4" type="video/mp4"></video><span class="glare" aria-hidden="true"></span></div>
+        <b>He flies in.</b><span>Switch the watch on and Neddy flies in on his jetpack, lands and waves.</span>
+      </li>
+      <li class="rise">
+        <div class="watch"><video muted loop playsinline preload="none" poster="home/watch-battery.webp" aria-label="The watch screen: Neddy knocks on the glass, yawns and points at a battery that shows 18%, with the words Charge me soon"><source src="home/watch-battery.webm" type="video/webm"><source src="home/watch-battery.mp4" type="video/mp4"></video><span class="glare" aria-hidden="true"></span></div>
+        <b>He tells you when the battery’s low.</b><span>At 20%, and again at 10%, he knocks on the glass the next time you look at the clock, and points at a battery to fill.</span>
+      </li>
+      <li class="rise">
+        <div class="watch"><video muted loop playsinline preload="none" poster="home/watch-notice.webp" aria-label="The watch screen: Neddy knocks, then holds up a heads-up like a sheet of paper: Now, Time to head to the airport, Flight to Denver today at 6:40 PM, with Later and Not useful buttons"><source src="home/watch-notice.webm" type="video/webm"><source src="home/watch-notice.mp4" type="video/mp4"></video><span class="glare" aria-hidden="true"></span></div>
+        <b>He hands you what’s new.</b><span>A new heads-up? He knocks, then holds it up like a sheet of paper. Tap Later or Not useful, or just say it.</span>
+      </li>
+    </ul>
+    <button type="button" class="soft playpause" id="watchplay" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><span>Pause the clips</span></button>
+  </div>
+</section>
+
 <section class="private" id="private" aria-labelledby="priv-h">
   <div class="wrap">
     <div class="copy rise">
@@ -551,6 +594,75 @@
     if (mq && mq.addEventListener) mq.addEventListener('change', tide);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tide(); });
     tide();
+  }
+
+  // Neddy flies into the hero on his jetpack, once, when the page opens (the head started fetching it). The
+  // flight starts only when both pictures are ready, so he never pops in half way; then his last frame stays:
+  // landed and waving. If they're late (2.5 s), or motion is turned down, he just stands there waving as before.
+  var hero = document.getElementById('hero-neddy'), root = document.documentElement;
+  if (hero && window.neddyFlight) {
+    const [flight, still] = window.neddyFlight;
+    let ready = false, flown = false;
+    const stand = () => { root.classList.remove('fly-wait'); };
+    const fly = () => {
+      if (flown || !root.classList.contains('fly-wait') || lessMotion()) { stand(); return; }
+      flown = true;
+      hero.classList.add('jet', 'fly');
+      hero.src = flight.src;
+      hero.alt = 'Neddy, a small friendly robot, who flew in on his jetpack, waving';
+      stand();
+      // Some browsers loop an animation that should play once: hold his landed pose after it ends.
+      setTimeout(() => { hero.src = still.src; }, 4300);
+    };
+    const seen = () => hero.getBoundingClientRect().top < window.innerHeight * 0.8;
+    // On a phone the hero's picture starts below the first screen: he waits, hidden, and flies when it's
+    // scrolled to (if his picture is ready by then; otherwise he's just standing there).
+    if (!seen()) clearTimeout(window.neddyFlightTimer);
+    Promise.all([flight.decode(), still.decode()]).then(() => {
+      ready = true;
+      if (seen()) fly();
+    }).catch(stand);
+    if (!seen() && 'IntersectionObserver' in window) {
+      const hio = new IntersectionObserver((entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        hio.disconnect();
+        if (ready) fly(); else setTimeout(() => { if (ready) fly(); else stand(); }, 600);
+      }, { threshold: 0.4 });
+      hio.observe(hero);
+    } else if (!seen()) stand();
+  }
+
+  // The watch screens play while they're on screen, and stop for less motion, data saving, or the Pause button.
+  var watchVids = Array.prototype.slice.call(document.querySelectorAll('.watch video'));
+  var watchBtn = document.getElementById('watchplay'), watchHeld = false, watchSeen = false;
+  function watchesRun() { return watchSeen && !watchHeld && !lessMotion() && !thrifty && !document.hidden; }
+  function watchesUpdate() {
+    watchVids.forEach((v) => {
+      if (watchesRun()) { const p = v.play(); if (p && p.catch) p.catch(() => {}); } else v.pause();
+    });
+    if (watchBtn) {
+      watchBtn.hidden = lessMotion() || thrifty;
+      watchBtn.querySelector('span').textContent = watchHeld ? 'Play the clips' : 'Pause the clips';
+      watchBtn.querySelector('path').setAttribute('d', watchHeld ? 'M7 4v16l13-8z' : 'M8 5v14M16 5v14');
+    }
+  }
+  if (watchVids.length) {
+    // The row is a Tab stop (so arrow keys can scroll it) only when it scrolls: on a phone, not in three columns.
+    const row = document.querySelector('.moments');
+    const tabbable = () => { if (row.scrollWidth > row.clientWidth + 1) row.setAttribute('tabindex', '0'); else row.removeAttribute('tabindex'); };
+    window.addEventListener('resize', tabbable);
+    tabbable();
+    if ('IntersectionObserver' in window) {
+      const wio = new IntersectionObserver((entries) => {
+        watchSeen = entries.some((e) => e.isIntersecting);
+        watchesUpdate();
+      }, { threshold: 0.25 });
+      wio.observe(document.querySelector('.moments'));
+    }
+    if (watchBtn) watchBtn.addEventListener('click', () => { watchHeld = !watchHeld; watchesUpdate(); });
+    document.addEventListener('visibilitychange', watchesUpdate);
+    if (mq && mq.addEventListener) mq.addEventListener('change', watchesUpdate);
+    watchesUpdate();
   }
 
   // Things rise into place the first time they come into view.
