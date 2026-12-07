@@ -50,6 +50,8 @@ struct UiOut {
   uint16_t *(*scene)(int clip, uint32_t ms);   // optional: a frame of one of Neddy's animated scenes (scFrame in neddy_scene.h), UI_SC_W x UI_SC_H,
                                                // or nullptr; without it the screens show the drawn pictures they always had
   void (*notice)(const char *id, int action);  // optional: the person answered a notice (UI_NOTICE_* below); the sketch tells Neddy
+  void (*peek)(int x, int y);                  // optional: draws Neddy peeking up below a notice's sheet of paper, its top-left at
+                                               // (x, y); with it (and Animation not on Saver) a notice is written on paper he holds
 };
 static UiOut uiOut;
 #if NEDDY_ROUND
@@ -462,6 +464,14 @@ struct UiNotice {
   uint32_t drawnAt;     // when the card last appeared: a tap within 600 ms of that is ignored (it landed on a card that slid in under it)
 };
 static UiNotice uiNotice;
+// A new notice on paper is brought by Neddy first (owner, 2026-12-07): he knocks on the glass, then the sheet rises with him holding it.
+// uiNoticeIntro asks the sketch for that before the card is drawn (the card waits); uiNoticeIntroId is the last notice he brought,
+// so one already seen (after a wake, a conversation, the menu) shows its sheet straight away.
+static int uiFpsLevel = 2;                       // animation speed: 0 saver, 1 normal, 2 smooth (the default, owner 2026-11-28)
+static bool uiNoticeIntro = false;
+static char uiNoticeIntroId[16] = "";
+static bool uiNoticeOnPaper = false;     // the card showing is on paper: decided once as it appears, so its drawing and its touch areas
+                                         // never disagree (a change of Settings > Animation applies from the next notice)
 static bool uiNoticeWant = false;   // show the notice card again at the next chance: it arrived, the watch woke, or a conversation ended
 struct UiCard {
   bool on;
@@ -562,6 +572,19 @@ static int uiFullLevel() { return (uiBright < 10 ? 10 : uiBright > 100 ? 100 : u
 static bool uiScreenOff = false;                 // the menu's Screen off: dark and not drawing until any touch, press or words
 static bool uiScreenOffAuto = false;             // the screen went dark by itself (battery saver): unlike the menu's Screen off, a raise of the wrist wakes it too
 static bool uiWakeDouble = true;                // a dark screen wakes only on a double tap (or a button); false: any touch, as before (idle fact "dt")
+// Neddy's low-battery moment (owner, 2026-12-07): he knocks on the glass and shows a battery that needs filling, once as the battery
+// drops below 20% and once below 10%, the next time someone is looking (the sketch waits for the screen to be on and nothing else
+// going on; it never lights a dark screen for it). Charging, or getting back to 30%, makes both ready again.
+static struct { bool did20, did10; } uiBatMo = { false, false };
+static bool uiBatMoOn = true;                    // the setting (idle fact "lb"; "stop the low battery animation" turns it off)
+static int uiBatteryMomentDue(int bat, bool charging) {
+  if (bat < 0) return 0;                                         // unknown: nothing to say
+  if (charging || bat >= 30) { uiBatMo.did20 = uiBatMo.did10 = false; return 0; }
+  if (bat <= 10 && !uiBatMo.did10) return 10;
+  if (bat <= 20 && !uiBatMo.did20) return 20;
+  return 0;
+}
+static void uiBatteryMomentDone(int level) { uiBatMo.did20 = true; if (level <= 10) uiBatMo.did10 = true; }
 static bool uiSaver = false;                     // the battery saver is on (the sketch sets this; off here so the tests of the old behaviour still hold)
 static uint32_t uiDimmedAt = 0;                  // when the idle face dimmed
 static void uiActivity(uint32_t ms) {
@@ -1055,15 +1078,107 @@ static int uiNoticeLines(const NeddyFont &f, int y, const char *s, uint16_t fg, 
     int l = cut ? total - start[i] : len[i];
     if (l > (int)sizeof(line) - 1) l = sizeof(line) - 1;
     memcpy(line, s + start[i], l); line[l] = 0;
-    if (cut) { char fit[176]; uiFit(fit, sizeof(fit), f, line, w); uiTextCentered(f, y, fit, fg); }
+    if (cut) {                                   // the last line that can't hold the rest: whole words only, then "..."
+      char fit[176]; int keep = l;
+      for (;;) {
+        snprintf(fit, sizeof(fit), "%.*s...", keep, line);
+        if (uiTextWidth(f, fit) <= w) break;
+        int sp = keep - 1;
+        while (sp > 0 && line[sp] != ' ') sp--;
+        if (sp <= 0) { uiFit(fit, sizeof(fit), f, line, w); break; }   // one long word: cut it as before
+        keep = sp;
+        while (keep > 0 && (line[keep - 1] == ' ' || line[keep - 1] == '.' || line[keep - 1] == ',')) keep--;
+      }
+      uiTextCentered(f, y, fit, fg);
+    }
     else uiTextCentered(f, y, line, fg);
     y += step;
   }
   return y;
 }
+// A notice on paper (owner, 2026-12-07: "show the notification like it's a piece of paper"): a warm sheet in the middle of the screen,
+// the words in ink, the two buttons drawn on it, and Neddy peeking up below it holding its bottom corners (uiOut.peek). In the
+// card's coordinates (the round watch's canvas sits at (28, 50)). The sheet is 320 wide: on the round screen its top corners stay
+// inside the circle, and his hands at its bottom corners are allowed to meet the rim. The buttons sit higher than on the plain card,
+// clear of his head; their touch areas move with them (uiNbScreenY).
+#define UI_PP_X 45
+#define UI_PP_W 320
+#if NEDDY_ROUND
+#define UI_PP_Y 24                               // (its top corners 8 px inside the rim)
+#define UI_PP_PEEK 296                           // where the peek's top goes (his head starts 24 rows lower; its bottom runs past the rim)
+#define UI_PP_BY 260                             // the buttons' middle (30 px clear of his head)
+#else
+#define UI_PP_Y 24
+#define UI_PP_PEEK 372
+#define UI_PP_BY 330
+#endif
+static uint16_t uiPaperColour = uiRgb(237, 220, 215);   // the sketch sets it to the art's own sheet colour (MO_PAPER_565)
+static constexpr uint16_t UI_INK = uiRgb(42, 47, 69), UI_INK_SOFT = uiRgb(84, 90, 112), UI_INK_LABEL = uiRgb(122, 120, 138);   // blue-black ink
+#define UI_PP_DX 80                              // the buttons' middles, either side of the sheet's middle
+#define UI_PP_HW 70                              // half a button's width (the touch area is the same)
+static bool uiPaperWanted() { return uiOut.peek != nullptr && uiFpsLevel > 0; }   // for the next notice
+static bool uiPaper() { return uiNoticeOnPaper && uiOut.peek != nullptr; }        // the one showing
+static int uiNbScreenY() { return uiPaper() ? UI_PP_BY + UI_NB_OY : UI_NB_SCREEN_Y; }
+static int uiNbLaterX() { return uiPaper() ? UI_NB_CX - UI_PP_DX + UI_NB_OX : UI_NB_LATER_X; }
+static int uiNbNotUsefulX() { return uiPaper() ? UI_NB_CX + UI_PP_DX + UI_NB_OX : UI_NB_NOTUSEFUL_X; }
+static int uiNbHalfW() { return uiPaper() ? UI_PP_HW : UI_NB_HW; }
+// Where the sheet is on the screen (for the sketch's rising sheet): left, top, width, and the peek's top.
+static void uiPaperScreen(int *x, int *y, int *w, int *peekTop) {
+  *x = UI_PP_X + UI_NB_OX; *y = UI_PP_Y + UI_NB_OY; *w = UI_PP_W; *peekTop = UI_PP_PEEK + UI_NB_OY;
+}
+static void uiDrawNoticePaper() {
+  const uint16_t was = uiBg;
+  // The sheet: rounded top corners; its bottom edge is the peek's own (it overlaps the sheet by 2 px so no seam shows).
+  uiShClear();
+  uiShAdd(UI_SH_BOX, UI_PP_X + UI_PP_W / 2, (UI_PP_Y + UI_PP_PEEK + 2) / 2 + 8, UI_PP_W / 2, (UI_PP_PEEK + 2 - UI_PP_Y) / 2 + 8, 14, 0, uiPaperColour);
+  uiShPaint(UI_PP_X, UI_PP_Y, UI_PP_W, (UI_PP_PEEK + 2 - UI_PP_Y + 1) & ~1, uiBg);
+  uiBg = uiPaperColour;
+  {
+    char buf[32];
+    uiUpper(buf, sizeof(buf), uiCard.place);
+    uiTextCentered(NFONT_MID, UI_PP_Y + 14, buf, uiNotice.urgent ? uiRgb(196, 72, 52) : UI_INK_LABEL);
+  }
+  const int w = UI_PP_W - 32, titleStep = NFONT_BODY.h + 2, bodyStep = NFONT_MID.h + 2;
+  const int top = UI_PP_Y + 50, limit = UI_PP_BY - UI_NB_HH - 12;
+  // A title like "Time to head to the airport: Flight to Denver" is split at its ": " so the sheet's small width doesn't cut off the
+  // part that says what (the heading stays the title; "Flight to Denver" leads the words, before the rest of them).
+  char title[64], body[232];
+  const char *colon = strstr(uiNotice.title, ": ");
+  if (colon && colon != uiNotice.title && colon[2]) {
+    snprintf(title, sizeof(title), "%.*s", (int)(colon - uiNotice.title), uiNotice.title);
+    snprintf(body, sizeof(body), uiNotice.body[0] ? "%s - %s" : "%s", colon + 2, uiNotice.body);
+  } else {
+    snprintf(title, sizeof(title), "%s", uiNotice.title);
+    snprintf(body, sizeof(body), "%s", uiNotice.body);
+  }
+  int s0[2], l0[2];
+  int titleLines = uiWrap(NFONT_BODY, title, w, s0, l0, 2);
+  int room = (limit - (top + titleLines * titleStep + 8)) / bodyStep;
+  int bodyLines = body[0] ? (room > 3 ? 3 : room) : 0;
+  if (bodyLines > 0) { int s1[3], l1[3]; bodyLines = uiWrap(NFONT_MID, body, w, s1, l1, bodyLines); }
+  int group = titleLines * titleStep + (bodyLines ? 8 + bodyLines * bodyStep : 0);
+  int y = top + (limit - top - group) / 2;
+  if (y < top) y = top;
+  y = uiNoticeLines(NFONT_BODY, y, title, UI_INK, w, titleLines, titleStep);
+  if (bodyLines > 0) uiNoticeLines(NFONT_MID, y + 8, body, UI_INK_SOFT, w, bodyLines, bodyStep);
+  // The buttons, drawn on the sheet in ink, 10 px in from its edges and 20 px apart; each touch area is the button itself.
+  const int hw = UI_PP_HW, dx = UI_PP_DX;
+  const uint16_t fill = uiBlend(uiPaperColour, UI_INK, 0.08f), ring = UI_INK_SOFT;
+  uiShClear();
+  uiShAdd(UI_SH_BOX, UI_NB_CX - dx, UI_PP_BY, hw, UI_NB_HH, UI_NB_HH, 0, fill);
+  uiShAdd(UI_SH_BOXRING, UI_NB_CX - dx, UI_PP_BY, hw, UI_NB_HH, UI_NB_HH, 2, ring);
+  uiShAdd(UI_SH_BOX, UI_NB_CX + dx, UI_PP_BY, hw, UI_NB_HH, UI_NB_HH, 0, fill);
+  uiShAdd(UI_SH_BOXRING, UI_NB_CX + dx, UI_PP_BY, hw, UI_NB_HH, UI_NB_HH, 2, ring);
+  uiShPaint(UI_NB_CX - dx - hw - 4, UI_PP_BY - UI_NB_HH - 4, 2 * (dx + hw + 4), 2 * UI_NB_HH + 8, uiPaperColour);
+  uiTrackedCentered(NFONT_MID, UI_NB_CX - dx, UI_PP_BY - NFONT_MID.h / 2, uiNotice.later ? "Later" : "Got it", UI_INK, 1, fill);
+  uiTrackedCentered(NFONT_MID, UI_NB_CX + dx, UI_PP_BY - NFONT_MID.h / 2, "Not useful", UI_INK, 0, fill);
+  uiBg = was;
+  uiOut.peek(UI_PP_X, UI_PP_PEEK);                // Neddy, holding it
+}
 // A notice: who it's from ("NOW" in the accent colour when it can't wait), the title (up to two lines), the words (as many lines
 // as fit above the buttons, up to three), and Later / Not useful. On the 2.06 a short one sits in the middle of the space.
 static void uiDrawNotice() {
+  if (uiPaper()) { uiDrawNoticePaper(); return; }
   {
     char buf[32];
     uiUpper(buf, sizeof(buf), uiCard.place);
@@ -1117,7 +1232,7 @@ static void uiDrawList() {
 
 // ---- what the menu (neddy_shell.h) and the sketch share
 enum { UI_REC_START = 1, UI_REC_STOP = 2, UI_REC_OK = 3, UI_REC_RETRY = 4 };   // what the recording screens ask the sketch for
-static int uiFpsLevel = 2;                       // animation speed: 0 saver, 1 normal, 2 smooth (the default, owner 2026-11-28)
+// (uiFpsLevel, the animation speed, is declared with the notice, above: the paper notice reads it.)
 static int uiFace = 0;                           // the watch face: 0 info (clock, weather, meeting), 1 analog, 2 neon digital, 3 Neddy (his arms are the hands)
 #define UI_FACES 4
 // A face number from the server's idle facts, kept in range (a new face must never fall back to an older one).
@@ -1177,7 +1292,7 @@ static void uiDrawCard() {
   if (uiCard.kind == UI_CARD_WEATHER) uiDrawWeather();
   else {
     const uint16_t panel = NEDDY_ROUND ? UI_BLACK : uiRgb(20, 28, 36), border = uiRgb(52, 74, 88);
-    if (!NEDDY_ROUND) uiRoundPanel(PX, PY, PW, PH, 24, border, panel);
+    if (!NEDDY_ROUND && !(uiCard.kind == UI_CARD_NOTICE && uiPaper())) uiRoundPanel(PX, PY, PW, PH, 24, border, panel);   // (paper is its own panel)
     uiBg = panel;
     if (uiCard.kind == UI_CARD_SCORE) uiDrawScore();
     else if (uiCard.kind == UI_CARD_FACT) uiDrawFact();
@@ -1671,6 +1786,11 @@ static void uiNoticeCard(uint32_t ms) {
   uiCopyTrim(uiCard.place, sizeof(uiCard.place), uiNotice.urgent ? "Now" : from);
   uiNoticeWant = false;
   uiNotice.drawnAt = ms ? ms : 1;
+  uiNoticeOnPaper = uiPaperWanted();
+  if (uiPaper() && strcmp(uiNoticeIntroId, uiNotice.id) != 0) {   // new: Neddy brings it first (the sketch plays that, then the card shows)
+    uiCopyTrim(uiNoticeIntroId, sizeof(uiNoticeIntroId), uiNotice.id);
+    uiNoticeIntro = true;
+  }
 }
 // Can the notice card take the screen now? Not over a conversation, the menu, a recording or another card.
 static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff; }
@@ -1712,10 +1832,10 @@ static void uiNoticeAct(int action) {
 // does nothing, rather than clearing the notice); -1: not on the row.
 static int uiNoticeButton(int x, int y) {
   if (!(uiCard.on && uiCard.kind == UI_CARD_NOTICE)) return -1;
-  if (abs(y - UI_NB_SCREEN_Y) > UI_NB_HH + 22) return -1;
+  if (abs(y - uiNbScreenY()) > UI_NB_HH + 22) return -1;
   // Each button's touch area is exactly its width (24 px of nothing between the two), so a tap meant for one never lands on the other.
-  if (abs(x - UI_NB_LATER_X) <= UI_NB_HW) return uiNotice.later ? UI_NOTICE_LATER : UI_NOTICE_DISMISS;
-  if (abs(x - UI_NB_NOTUSEFUL_X) <= UI_NB_HW) return UI_NOTICE_NOT_USEFUL;
+  if (abs(x - uiNbLaterX()) <= uiNbHalfW()) return uiNotice.later ? UI_NOTICE_LATER : UI_NOTICE_DISMISS;
+  if (abs(x - uiNbNotUsefulX()) <= uiNbHalfW()) return UI_NOTICE_NOT_USEFUL;
   return -2;
 }
 
@@ -1785,7 +1905,8 @@ static void uiTouch(uint32_t ms, bool down, int x, int y) {
         else if (dx > 0) uiCardBack(ms); else uiCardForward(ms);
       } else if (dy < 0 && ady >= 90 && ady * 2 > adx * 3 && uiTchY0 >= UI_H - 82 && held < 900) {
         uiMenuOpen(ms);                            // a swipe up from the bottom edge opens the menu
-      } else if (uiTchMove < UI_SLOP && held < UI_TAP_MS) {
+      } else if (uiTchMove < UI_SLOP && held < UI_TAP_MS &&
+                 !(uiCard.on && uiCard.kind == UI_CARD_NOTICE && (int32_t)(uiTchDownAt - uiNotice.drawnAt) < 0)) {   // (a finger down before the notice appeared isn't an answer to it)
         int nb = uiNoticeButton(uiTchX0, uiTchY0);
         if (nb >= 0) { uiNoticeAct(nb); uiTchLastTap = 0; }
         else if (nb == -2) { /* between or beside the buttons: nothing */ }
@@ -2264,6 +2385,7 @@ static int uiLevelY() {
 }
 
 static void uiDrawText() {
+  if (uiCard.on && uiCard.kind == UI_CARD_NOTICE && uiNoticeIntro) return;   // the sketch is about to play Neddy bringing it
   if (uiCard.on) { uiDrawCard(); return; }
   if (uiIdleOn) { uiDrawIdle(uiNowMs); return; }
   int top, bottom;
@@ -2391,6 +2513,7 @@ static void uiDrawStage(const UiPose &p) {
 static bool uiStageHidden() {
   if (uiMenuOn()) return uiShl != UI_SHL_HOME;
   if (uiCard.on && uiSc.owner == UI_SCO_CARD) return true;   // the card's own scene is him: the small one below steps aside (2.06)
+  if (uiCard.on && uiCard.kind == UI_CARD_NOTICE && uiPaper()) return true;   // he's below the sheet, holding it (2.06)
 #if NEDDY_ROUND
   if (uiCard.on) return true;
   if (uiIdleOn && uiFace == 1) return true;

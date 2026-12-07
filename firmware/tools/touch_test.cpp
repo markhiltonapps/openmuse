@@ -781,6 +781,29 @@ int main() {
     uiOut.notice = nullptr;
   }
 
+  // Neddy's low-battery moment: once below 20%, once below 10%, again only after charging or getting back to 30%.
+  {
+    uiBatMo.did20 = uiBatMo.did10 = false;
+    CHECK(uiBatteryMomentDue(-1, false) == 0, "an unknown battery says nothing");
+    CHECK(uiBatteryMomentDue(45, false) == 0, "nothing above 20%");
+    CHECK(uiBatteryMomentDue(20, false) == 20, "at 20% it's due");
+    uiBatteryMomentDone(20);
+    CHECK(uiBatteryMomentDue(19, false) == 0, "once: not again at 19%");
+    CHECK(uiBatteryMomentDue(21, false) == 0, "a wobble back to 21% doesn't make it ready again");
+    CHECK(uiBatteryMomentDue(20, false) == 0, "nor does coming back down to 20%");
+    CHECK(uiBatteryMomentDue(10, false) == 10, "at 10% the second one is due");
+    uiBatteryMomentDone(10);
+    CHECK(uiBatteryMomentDue(5, false) == 0, "and only once");
+    CHECK(uiBatteryMomentDue(6, true) == 0, "charging: nothing, and both ready again");
+    CHECK(uiBatteryMomentDue(18, false) == 20, "unplugged and below 20% again: due again");
+    uiBatteryMomentDone(20);
+    CHECK(uiBatteryMomentDue(30, false) == 0 && uiBatteryMomentDue(19, false) == 20, "back to 30% makes it ready again");
+    uiBatMo.did20 = uiBatMo.did10 = false;
+    CHECK(uiBatteryMomentDue(8, false) == 10, "a watch already below 10% gets the 10% one");
+    uiBatteryMomentDone(10);
+    CHECK(uiBatteryMomentDue(8, false) == 0, "which counts for 20% too");
+  }
+
   printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;
 }

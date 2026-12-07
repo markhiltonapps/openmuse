@@ -72,3 +72,57 @@ For the owner to check on the board (none tried yet):
 - After many naps, Bluetooth still starts (watch "fast" memory on Info > System); how long the phone takes to come back after waking.
 - The battery drain afterwards: Railway's status lines ("battery X%", "slept Y%").
 Known limits: the audio chip (ES8311) still isn't powered down in a nap (left until measurements); the 2.06's touch interrupt pin.
+
+Neddy's moments on the watch: the jetpack entrance, the low-battery knock, notices on paper (evening)
+====================================================================================================
+Why: the owner wants Neddy to feel alive inside the wearable, Disney-like: a spectacular entrance on start-up (jetpack, smoke, high
+frame rate on the black AMOLED, a very subtle whoosh), a low-battery moment (he knocks on the glass and shows a battery that needs
+filling) and notices presented like a piece of paper he holds up. His choices: jetpack on his back, art generated at the highest
+quality, entrance only when switched on or restarting; the battery moment at 20% and 10% "when you look"; the full knock only for new
+notices; the knock must sound like tapping on glass.
+
+Art (Higgsfield, ~300 credits net of cashback): key poses with Nano Banana Pro at 4K from Neddy's real turnaround (hovering with a
+jetpack, landed waving, standing, tired pointing, a knock close-up, peeking under a blank sheet), then Seedance 2.5 clips at 1080p
+(entrance: hover -> flames sputter out -> land -> wave; knock, redone wider so he's never cut off; tired: yawns and points). Sources in
+firmware/art/moments/ (entrance.mp4, knock.mp4, tired.mp4, paper.png).
+- firmware/tools/make_moments.py -> neddy_moments.h: entrance 59 frames 224x280, knock 36 frames 214x260, tired 29 frames 180x230, all
+  at 12 fps ("on twos"; the watch moves him and the smoke every screen frame), and the peek (his head and hands under the sheet's bottom
+  edge, 320x130). It finds the two jet flame tips in every entrance frame (MO_JETS) and the sheet colour as decoded (MO_PAPER_565).
+  ~1 MB of flash; the program is now 5.58 MB of the 6 MB app partition.
+
+Watch (firmware/neddy_device):
+- neddy_moment.h: decoding at each clip's own size (TJpgDec, PSRAM), a full-screen canvas in PSRAM, the entrance (rise from below the
+  screen with ease-out and overshoot over 1.5 s, a gentle sway while the jets fire, ~128 soft smoke puffs spawned at the jet tips that
+  stay where the jets left them, grow, drift and fade; only changed rows are sent), the knock (a glass ripple at his knuckles with a
+  bright outer and dark inner edge, a 2-3 px jolt, a "tink" request), the low battery (knock, a cut, then tired beside a drawn battery
+  with "18%" and "Charge me soon" / "Please charge me" at 10% or less) and a notice's intro (the knock's middle, a cut, the blank sheet
+  rising with him holding it).
+- neddy_sfx.h: the whoosh (filtered noise swelling and fading, ~1.3 s, quiet) and the tink (three bright, fast-decaying partials and a
+  3 ms click: glass, not wood), made on the watch; firmware/tools renders them to WAV via a scratch program (sent to the owner).
+- neddy_ui.h: notices on paper (uiDrawNoticePaper: a 320-wide sheet, blue-black ink, buttons drawn on it, the title split at ": " so
+  "Flight to Denver" isn't cut, whole-word cuts, Neddy peeking below via uiOut.peek); the layout is fixed once per card
+  (uiNoticeOnPaper) so touch areas and drawing agree; a finger down before a card appeared doesn't answer it; uiNoticeIntro asks the
+  sketch to play the intro before a new notice's card draws; uiBatteryMomentDue (20%, 10%, re-armed by charging or 30%).
+- neddy_device.ino: entranceRun (before Wi-Fi starts; skipped after a crash, with the pairing reset, or when turned off; a tap or either
+  button skips; fades into the start screen), batteryMomentLoop (idle face bright only, 20 s after start, gives way to notices),
+  noticeIntroLoop (knocks are the notice's sound; the chime setting decides), momentLetGo (a skip press isn't also talk or a tap), the
+  volume, "lowbat" and "knock" saved on the watch, the Wi-Fi connection kept up while a moment plays.
+Server: DeviceSettings.entrance (startup_animation) and batteryMoment (low_battery_animation); idle facts in / lb / ch; notice_chime now
+covers the knocks.
+Help: new topic watch-moments with a picture (1 entrance, 2 low battery, 3 a notice on paper); watch-notices text and picture redone
+for the sheet; both pictures from the simulator with the server's real wording.
+
+Tests: touch_test 240 (2.06) / 243 (round) incl. the battery-moment timing; ui_sim (-DSIM_SCENES) draws the entrance (138 frames, 0.8 ms
+a frame on a PC), the battery moment (2 knocks) and the notice intro (2 knocks, the intro asked for once, not again for a notice
+already seen), 0 odd windows, 0 under a mark; arduino_names_check ok; real arduino-cli build for the 1.75C (globals 98,924). Server
+device-idle 15 pass, help 7 pass.
+Reviews: round 1 visual (knock clip cut off, ripple vanishing over him, seam, made-up "Traffic is light" sample text), copy (4 blockers:
+the sample text, "own switch", tap/press wording, the summary's chime), usability (the battery moment over words being read, no switch
+of its own, a blank sheet after a cleared notice, the big button's skip opening the menu, touch areas moving under a drawn card, a held
+finger answering a notice). All fixed. Round 2: usability signed off; visual (the title cut where the answer is: split at ": ") and
+copy (the "only alert" line) signed off in round 3.
+
+Not tried on a real watch: all of it. To check on the board: the entrance's smoothness (frames per second on the real panel), that
+the whoosh and the knocks are quiet and sound right, that a new notice knocks and rises, the battery moment at 20% on the clock face.
+Known limits: the battery moment needs the idle screen on; a notice ends it for that level; the art can't be changed without new
+generations; the whoosh plays before the person's volume is known only on a watch that never connected (then the default 85).

@@ -10,6 +10,7 @@ import { DeviceBridge } from "../apps/server/src/device-socket.ts";
 import {
   DEFAULT_DEVICE_SETTINGS,
   Devices,
+  describeSettings,
   describeStatus,
   deviceToolSpecs,
   pairClaimSchema,
@@ -93,6 +94,9 @@ test("the idle facts: the time and offset, the weather in brief, the next meetin
     face: 0,
     rw: 0,
     dt: 1,
+    in: 1,
+    lb: 1,
+    ch: 1,
     ar: 1,
     po: 0,
     vol: 85,
@@ -451,6 +455,8 @@ test("the chat changes a device's idle screen by what's said", async () => {
     notices: true,
     noticeChime: true,
     wakeDoubleTap: true,
+    entrance: true,
+    batteryMoment: true,
   });
   assert.equal(seen.length, 1);
   // Asking without changing anything just says how it is; 0 turns the idle screen off; silly numbers are held to the limits.
@@ -463,6 +469,40 @@ test("the chat changes a device's idle screen by what's said", async () => {
   const listed = (await tool.execute({ do: "list" })) as { devices: { idleScreen: string }[] };
   assert.match(listed.devices[0]?.idleScreen ?? "", /off/);
   await db.close();
+});
+
+test("the start-up entrance: on by default, and turned off by voice for the next start", async () => {
+  const device = { id: "d1", name: "Phone", model: "x", createdAt: "" };
+  const deps = {
+    timeZone: async () => "America/Chicago",
+    weather: () => forecast,
+    calendar: async () => ({ events: [], checked: ["outlook"], failed: [] }),
+    now: () => NOW,
+  };
+  const on = (await idleInfo(deps, "o", device)) as { in?: number };
+  assert.equal(on.in, 1, "on unless they turn it off");
+  const off = (await idleInfo(deps, "o", {
+    ...device,
+    settings: { entrance: false },
+  } as never)) as { in?: number };
+  assert.equal(off.in, 0);
+  assert.match(
+    describeSettings(settingsOf({ settings: { entrance: false } } as never)),
+    /without Neddy's jetpack entrance/,
+  );
+  assert.match(describeSettings(settingsOf({} as never)), /flies in on his jetpack/);
+  const quiet = (await idleInfo(deps, "o", {
+    ...device,
+    settings: { batteryMoment: false, noticeChime: false },
+  } as never)) as {
+    lb?: number;
+    ch?: number;
+  };
+  assert.deepEqual(
+    [quiet.lb, quiet.ch],
+    [0, 0],
+    "the low-battery animation and the knocks' sound each have a switch",
+  );
 });
 
 test("a device is sent its idle facts when it connects and when its settings change", async () => {

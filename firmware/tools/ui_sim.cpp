@@ -11,6 +11,7 @@
 #include "neddy_ui.h"
 #ifdef SIM_SCENES
 #include "neddy_scene.h"
+#include "neddy_moment.h"
 #endif
 
 static uint16_t fb[UI_W * UI_H];
@@ -445,6 +446,67 @@ int main(int argc, char **argv) {
   uiSetupScreen(UI_SETUP_JOIN, "Neddy-1A2B", "WIFI:T:WPA;S:Neddy-1A2B;P:k7m2q9xd;;", "192.168.4.1"); save(dir, "w6_add_join");
   uiSetupScreen(UI_SETUP_BLE, "Neddy-5AFE", "https://neddy.neatoventures.com/watch-setup.html#n=5AFE&k=482913", ""); save(dir, "w7_add_bluetooth");
   uiSetupAdding = false;
+#endif
+#ifdef SIM_SCENES
+  // 17. The start-up entrance: drawn at 30 frames a second of its own time, a few frames saved, the time each takes on this computer.
+  {
+    for (int i = 0; i < UI_W * UI_H; i++) fb[i] = 0;
+    moEntranceStart();
+    const uint32_t len = moEntranceLength();
+    static const uint32_t keep[] = { 0, 300, 700, 1100, 1500, 2100, 2600, 3200, 3900 };
+    int shown = 0; long px0 = blitPixels;
+    auto t0 = std::chrono::steady_clock::now();
+    for (uint32_t t = 0; t < len; t += 33) {
+      if (!moEntranceDraw(t)) { printf("ENTRANCE CHECK FAILED: stopped at %u ms of %u\n", t, len); break; }
+      shown++;
+      for (uint32_t k : keep) if (t <= k && k < t + 33) { char nm[40]; snprintf(nm, sizeof nm, "e_entrance_%04u", k); save(dir, nm); }
+    }
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    printf("entrance: %u ms, %d frames, %.2f ms a frame here, %.0f KB sent a frame on average\n", len, shown, ms / shown,
+           (blitPixels - px0) * 2.0 / 1024 / shown);
+    if (moEntranceDraw(len)) printf("ENTRANCE CHECK FAILED: still drawing after its end\n");
+  }
+  // 18. The low battery: the knock (with its two tinks), the cut, then tired beside the battery with what's left above it.
+  {
+    for (int i = 0; i < UI_W * UI_H; i++) fb[i] = 0;
+    moBatteryStart(18);
+    const uint32_t len = moBatteryLength();
+    static const uint32_t keep[] = { 600, 1000, 1080, 1500, 1600, 3500, 4500, 5000, 6400 };
+    int tinks = 0;
+    for (uint32_t t = 0; t < len; t += 33) {
+      if (!moBatteryDraw(t)) { printf("BATTERY CHECK FAILED: stopped at %u ms of %u\n", t, len); break; }
+      if (moTinkDue) { tinks++; moTinkDue = 0; }
+      for (uint32_t k : keep) if (t <= k && k < t + 33) { char nm[40]; snprintf(nm, sizeof nm, "b_battery_%04u", k); save(dir, nm); }
+    }
+    printf("battery moment: %u ms, %d knocks heard\n", len, tinks);
+    if (tinks != 2) printf("BATTERY CHECK FAILED: %d knocks, not 2\n", tinks);
+  }
+  // 19. A notice on paper: Neddy brings it (the knock, the sheet rising), then the card writes it on the sheet he holds.
+  {
+    uiOut.peek = moPeekDraw; uiPaperColour = MO_PAPER_565;
+    uiFpsLevel = 2; uiNoticeIntroId[0] = 0;
+    uiClearCard(); uiIdleOn = false; uiScreenOff = false; uiSetMode(UI_READY);
+    uiShowNotice(990000, "pp1", "Time to head to the airport: Flight to Denver", "Today, 6:40 PM - Airlines usually want you there about 2 hours before departure.", true, "Neddy", true, 3600);
+    if (!uiNoticeIntro) printf("NOTICE CHECK FAILED: a new notice on paper didn't ask for Neddy to bring it\n");
+    int x, y, w, peekTop; uiPaperScreen(&x, &y, &w, &peekTop);
+    moNoticeIntroStart(x, y, w, peekTop);
+    const uint32_t len = moNoticeIntroLength();
+    int tinks = 0;
+    static const uint32_t keep[] = { 500, 1250, 1500, 1800 };
+    for (uint32_t t = 0; t < len; t += 33) {
+      if (!moNoticeIntroDraw(t)) { printf("NOTICE CHECK FAILED: the intro stopped at %u ms of %u\n", t, len); break; }
+      if (moTinkDue) { tinks++; moTinkDue = 0; }
+      for (uint32_t k : keep) if (t <= k && k < t + 33) { char nm[40]; snprintf(nm, sizeof nm, "n_notice_intro_%04u", k); save(dir, nm); }
+    }
+    if (tinks != 2) printf("NOTICE CHECK FAILED: %d knocks, not 2\n", tinks);
+    uiNoticeIntro = false; uiAll = true; uiTick(990000 + len + 40); save(dir, "n_notice_paper");
+    // Seen before: straight to its sheet, no knock.
+    uiClearCard(); uiNoticeWant = true; uiTick(990000 + len + 80); uiTick(990000 + len + 120);
+    if (uiNoticeIntro) printf("NOTICE CHECK FAILED: a notice already brought asked for the knock again\n");
+    uiShowNotice(990000 + len + 200, "pp2", "Add the receipt for Joe's Diner?", "", false, "Neddy", false, 600);
+    uiNoticeIntro = false; uiAll = true; uiTick(990000 + len + 260); save(dir, "n_notice_paper_short");
+    uiNoticeAct(UI_NOTICE_DISMISS); uiOut.peek = nullptr;
+  }
 #endif
   printf("odd-aligned windows: %ld\n", oddWindows);
   return 0;

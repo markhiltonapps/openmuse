@@ -96,6 +96,8 @@ Arduino_GFX *gfx = new Arduino_CO5300(bus, PIN_LCD_RESET, 0 /* rotation */, BOAR
 #include "neddy_ui.h"
 #include "neddy_link.h"
 #include "neddy_scene.h"     // Neddy's animated scenes (recording, weather): JPEG frames in flash, decoded one at a time
+#include "neddy_moment.h"    // his bigger moments (the start-up entrance, the knock): their frames and how they are drawn
+#include "neddy_sfx.h"       // the whoosh and the glass "tink", made on the watch
 #include "neddy_setup_page.h"
 #include "neddy_raise.h"
 #include "neddy_audio.h"               // the volume curve, bass cut and limiter for the small speaker
@@ -951,6 +953,7 @@ static void applyVolume(int v) {
   uiVolume = v;                                     // what the menu's volume screen shows
   if (v == speakerVolume) return;
   speakerVolume = v;
+  prefs.putInt("vol", v);                           // kept, so the start-up whoosh is silent on a muted watch before Neddy says the volume
   if (codecHandle) {
     esp_err_t e = es8311_voice_volume_reg_set(codecHandle, (uint8_t)audioVolumeReg(v));   // 100 = the chip's clean full level, never above (neddy_audio.h)
     LOGF("[audio] volume %d (%s)\n", v, e == ESP_OK ? "ok" : "failed");
@@ -1155,6 +1158,8 @@ static int noticeDoneAt = 0;
 static bool noticeAnswered(const String &id) { for (auto &d : noticeDone) if (id == d) return true; return false; }
 // An answer made while Neddy couldn't be reached (asleep, Wi-Fi gone): sent once it's back.
 static String noticePending;
+static bool noticeIntroSound = false;            // the knocks are heard (the notice's chime would have been)
+static bool knockSound = true;                   // the knocks' sound follows the notice sound setting ("ch")
 
 // Plays what the server sends (mono 16 kHz) on both speaker channels, and keeps the speaker fed with
 // silence in between so it never repeats old sound.
@@ -1801,8 +1806,11 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
             uiShowNotice(millis(), id.c_str(), plain(jsonString(text, "title")).c_str(), plain(jsonString(text, "body")).c_str(),
                          jsonInt(text, "urgent", 0) != 0, plain(jsonString(text, "from")).c_str(), jsonInt(text, "later", 1) != 0,
                          ttl > 0 ? (uint32_t)ttl : 0);
-            // The soft chime: not while they're talking or listening, and never into a recording.
-            if (jsonInt(text, "chime", 0) != 0 && !held && mode != M_LISTEN && mode != M_SPEAK && uiRec.state == UI_RECS_OFF) playChime();
+            // The soft chime: not while they're talking or listening, and never into a recording. When Neddy brings it on paper (a new
+            // notice), his knocks on the glass are its sound instead (the same chime setting decides whether they're heard).
+            const bool chime = jsonInt(text, "chime", 0) != 0 && !held && mode != M_LISTEN && mode != M_SPEAK && uiRec.state == UI_RECS_OFF;
+            if (uiNoticeIntro || (uiPaperWanted() && strcmp(uiNoticeIntroId, id.c_str()) != 0)) noticeIntroSound = chime;   // (also when it waits behind the menu)
+            else if (chime) playChime();
           }
         } else if (held) {
           // They're talking again: no card for the last question.
@@ -1859,6 +1867,11 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
           uiIdle.dim = jsonInt(text, "dim", 1) != 0;
           uiIdle.raise = jsonInt(text, "rw", 0) != 0;
           uiWakeDouble = jsonInt(text, "dt", 1) != 0;
+          { const bool in = jsonInt(text, "in", 1) != 0; if (in != prefs.getBool("intro", true)) prefs.putBool("intro", in); }   // the start-up entrance, for next time
+          // The low-battery moment and the knocks' sound (the notice sound setting): kept on the watch too, so a watch that restarts
+          // away from Wi-Fi doesn't play or knock aloud when they're off.
+          { const bool lb = jsonInt(text, "lb", 1) != 0; if (lb != uiBatMoOn) { uiBatMoOn = lb; prefs.putBool("lowbat", lb); } }
+          { const bool ch = jsonInt(text, "ch", 1) != 0; if (ch != knockSound) { knockSound = ch; prefs.putBool("knock", ch); } }
           uiIdle.rotate = jsonInt(text, "ar", 1) != 0;
           uiIdle.dimAfter = jsonInt(text, "da", 0);
           uiIdle.offAfter = jsonInt(text, "oa", uiIdle.offAfter);
@@ -2565,6 +2578,123 @@ static bool pairWithNeddy() {
 }
 
 // ---------------------------------------------------------------- start and run
+// A glassy tink on the speaker as Neddy's knuckles land: nothing when muted, or when they've turned the notice sound off ("no chime on
+// my watch": the idle fact "ch", which the knocks follow too).
+static void playTink() {
+#if PLAY_ANSWERS
+  if (!playBuffer || speakerVolume <= 0 || !knockSound) return;
+  static int16_t *tink = nullptr;                  // 110 ms, made once, kept in PSRAM (the chip's own memory is for the radios)
+  if (!tink) {
+    tink = (int16_t *)heap_caps_malloc(1760 * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!tink) return;
+    sfxTink(tink, 1760, (float)SAMPLE_RATE, 5200.0f);
+  }
+  xStreamBufferSend(playBuffer, tink, 1760 * 2, 0);
+#endif
+}
+// After a moment is skipped: wait (up to 1.5 s) for the finger or the small button to be let go, so the skipping press isn't also
+// taken as talking (the small button held) or as a tap on the screen that comes back.
+static int touchRead(int *x, int *y);
+static void momentLetGo() {
+  const unsigned long t0 = millis();
+  int x, y;
+  while (millis() - t0 < 1500 && (digitalRead(BUTTON) == LOW || touchRead(&x, &y) == 1)) delay(10);
+}
+// A new notice on paper (neddy_ui.h asks with uiNoticeIntro): Neddy knocks on the glass and the sheet rises with him holding it,
+// about 2 s, then the card writes the notice on it. A tap or the small button skips to the card (the big button isn't read here: its
+// press would open the menu once this ends). Neddy's connection is kept up meanwhile.
+static void noticeIntroLoop() {
+  if (!uiNoticeIntro) return;
+  if (!(uiCard.on && uiCard.kind == UI_CARD_NOTICE) || !moMemory()) { uiNoticeIntro = false; uiAll = true; return; }
+  uiMarksOff();
+  int x, y, w, peekTop;
+  uiPaperScreen(&x, &y, &w, &peekTop);
+  moNoticeIntroStart(x, y, w, peekTop);
+  const uint32_t t0 = millis();
+  for (;;) {
+    const uint32_t t = millis() - t0;
+    if (!moNoticeIntroDraw(t)) break;
+    if (moTinkDue) { moTinkDue = 0; if (noticeIntroSound) playTink(); }
+    if (socketStarted) ws.loop();
+    if (!(uiCard.on && uiCard.kind == UI_CARD_NOTICE)) break;   // answered elsewhere or cleared meanwhile: no blank sheet
+    int tx, ty;
+    if (t > 300 && (touchRead(&tx, &ty) == 1 || digitalRead(BUTTON) == LOW)) { momentLetGo(); break; }
+    delay(1);
+  }
+  noticeIntroSound = false;
+  uiNoticeIntro = false;
+  uiNotice.drawnAt = millis();                    // a tap in the next 600 ms landed on the sheet as it arrived: ignored
+  uiActivity(millis());
+  uiAll = true;                                   // the card writes the notice on the sheet
+}
+
+// Neddy's low-battery moment (neddy_moment.h; when, uiBatteryMomentDue in neddy_ui.h): about 8 s, only on the idle face while it's
+// bright (a quiet watch someone has just looked at, or that has just finished something: never over words still being read), never
+// in the first 20 s after starting, not with Settings > Animation on Saver or the moment turned off ("lb"). A tap or the small button
+// ends it, and so does a notice arriving (it comes first). Neddy's connection is kept up while it plays.
+static void batteryMomentLoop() {
+  static unsigned long lastLook = 0;
+  if (millis() - lastLook < 1000 || millis() < 20000) return;
+  lastLook = millis();
+  const int level = uiBatteryMomentDue(uiIdle.bat, uiIdle.chg || statUsb || statCharging);
+  if (!level) return;
+  if (uiFpsLevel == 0 || !uiBatMoOn) { uiBatteryMomentDone(level); return; }   // Saver, or turned off: no moment for this one
+  if (!uiIdleOn || uiScreenOff || uiDimmed || (mode != M_READY && mode != M_LINK) || held || uiTouchTalk || recState != RS_IDLE ||
+      uiRec.state != UI_RECS_OFF || uiCard.on || pendingDo != DO_NONE || uiNoticeIntro || uiNoticeWant) return;
+  moAlloc = [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
+  uiBatteryMomentDone(level);
+  if (!moMemory()) return;
+  LOGF("[battery] low-battery moment at %d%%\n", uiIdle.bat);
+  uiMarksOff();
+  moBatteryStart(uiIdle.bat);
+  const uint32_t t0 = millis();
+  for (;;) {
+    const uint32_t t = millis() - t0;
+    if (!moBatteryDraw(t)) break;
+    if (moTinkDue) { moTinkDue = 0; playTink(); }
+    if (socketStarted) ws.loop();                 // Neddy's connection stays up (its pings are answered)
+    if (uiNoticeIntro || uiNoticeWant || (uiCard.on && uiCard.kind == UI_CARD_NOTICE)) break;   // a notice came: it goes first
+    int tx, ty;
+    if (t > 400 && (touchRead(&tx, &ty) == 1 || digitalRead(BUTTON) == LOW)) { momentLetGo(); break; }
+    delay(1);
+  }
+  uiActivity(millis());
+  uiAll = true;                                   // the usual screen comes back
+}
+
+// The start-up entrance (neddy_moment.h): Neddy flies up on his jetpack with a soft whoosh, lands and waves, about 4.5 s, each time the
+// watch is switched on or restarts. Not when it's turned off (by voice or chat, "skip the entrance": the idle fact "in", kept in
+// "intro"), when the last start crashed (that screen says why and must stay readable), or when the small button is held (the
+// pairing reset). A tap or a press of either button skips it. It runs before Wi-Fi starts, so nothing waits on it but the first look for
+// Wi-Fi. Afterwards the screen fades, shows the usual start screen and fades back in.
+static void entranceRun() {
+  if (!prefs.getBool("intro", true) || lastStop.length() || lastPanic.length() || digitalRead(BUTTON) == LOW) return;
+  moAlloc = [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
+  if (!moMemory()) return;
+  uiMarksOff();                                   // (the round watch's button marks come back with the first screen after it)
+#if PLAY_ANSWERS
+  if (playBuffer && speakerVolume > 0) {          // muted: silent
+    const int n = SAMPLE_RATE * 13 / 10;          // 1.3 s: swells as he rises, fades as he settles (42 KB: the play buffer holds 48)
+    int16_t *w = (int16_t *)heap_caps_malloc(n * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (w) { sfxWhoosh(w, n, (float)SAMPLE_RATE, 2600.0f); xStreamBufferSend(playBuffer, w, n * 2, 0); free(w); }
+  }
+#endif
+  moEntranceStart();
+  const uint32_t t0 = millis();
+  bool pwrHeld = digitalRead(PIN_PWR_KEY) == HIGH;  // still held from switching on: that press isn't a skip
+  for (;;) {
+    if (!moEntranceDraw(millis() - t0)) break;
+    const bool pwr = digitalRead(PIN_PWR_KEY) == HIGH;
+    int tx, ty;
+    if (digitalRead(BUTTON) == LOW || (pwr && !pwrHeld) || (millis() - t0 > 300 && touchRead(&tx, &ty) == 1)) { momentLetGo(); break; }
+    if (!pwr) pwrHeld = false;
+    delay(1);
+  }
+  for (int k = 7; k >= 0; k--) { uiOut.brightness(uiFullLevel() * k / 8); delay(20); }
+  screenBoot("Starting");
+  for (int k = 1; k <= 8; k++) { uiOut.brightness(uiFullLevel() * k / 8); delay(20); }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(300);
@@ -2659,6 +2789,10 @@ void setup() {
   // for secure connections. Without PSRAM the allocation fails and the screens keep their drawn pictures.
   scAlloc = [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
   uiOut.scene = scFrame;
+  // Neddy's moments (the entrance, the knock, the notice's sheet) use the same big memory.
+  moAlloc = [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
+  uiOut.peek = moPeekDraw;
+  uiPaperColour = MO_PAPER_565;
   uiMotion = NEDDY_MOTION != 0;
   uiShowDiag = NEDDY_DIAG != 0 || NEDDY_IDLE_DEBUG != 0 || NEDDY_RAISE_DEBUG != 0 || (NEDDY_ROUND && NEDDY_ROTATE_DEBUG != 0);
   screenBoot("Starting");
@@ -2698,6 +2832,10 @@ void setup() {
       uiIdle.have = true; uiIdle.baseUtc = (uint32_t)now; uiIdle.baseMs = millis(); uiIdle.off = prefs.getInt("tzoff", 0);
     }
   }
+  speakerVolume = prefs.getInt("vol", SPEAKER_VOLUME);   // (before the audio chip starts: it sets this volume)
+  uiBatMoOn = prefs.getBool("lowbat", true);
+  knockSound = prefs.getBool("knock", true);
+  uiVolume = speakerVolume;
   deviceToken = prefs.getString("token", "");
   String savedName = prefs.getString("name", "");
   if (savedName.length()) deviceName = savedName;
@@ -2711,6 +2849,8 @@ void setup() {
   xTaskCreatePinnedToCore(playTask, "play", 6144, NULL, 3, NULL, 1);
   step("touch");
   touchInit();
+  step("entrance");
+  entranceRun();
   step("recorder");
   recInit();
   step("main loop");
@@ -3530,6 +3670,8 @@ void loop() {
   touchLoop();
   step("battery");
   batteryLoop();
+  batteryMomentLoop();
+  noticeIntroLoop();
   step("status");
   statusLoop();
   infoLoop();
