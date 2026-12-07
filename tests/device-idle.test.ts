@@ -92,6 +92,7 @@ test("the idle facts: the time and offset, the weather in brief, the next meetin
     fps: 2,
     face: 0,
     rw: 0,
+    dt: 1,
     ar: 1,
     po: 0,
     vol: 85,
@@ -449,6 +450,7 @@ test("the chat changes a device's idle screen by what's said", async () => {
     doublePress: "record",
     notices: true,
     noticeChime: true,
+    wakeDoubleTap: true,
   });
   assert.equal(seen.length, 1);
   // Asking without changing anything just says how it is; 0 turns the idle screen off; silly numbers are held to the limits.
@@ -779,9 +781,22 @@ test("by voice, the watch starts a recording or turns its screen off; a watch th
 
   const dark = await run({ do: "screen_off" });
   assert.equal(dark.asked, true);
+  assert.match(
+    String(dark.message),
+    /double tap/,
+    "a dark screen wakes on a double tap (the default)",
+  );
   await until(
     () => text.some((event) => event.type === "device.do" && event.do === "screen_off"),
     "the screen-off request",
+  );
+
+  const off = await run({ do: "power_off" });
+  assert.equal(off.asked, true);
+  assert.match(String(off.message), /big button/, "it says how to turn the watch back on");
+  await until(
+    () => text.some((event) => event.type === "device.do" && event.do === "power_off"),
+    "the power-off request",
   );
 
   const wifi = await run({ do: "add_wifi" });

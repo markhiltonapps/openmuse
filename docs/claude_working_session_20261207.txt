@@ -24,3 +24,51 @@ The square watch, removed and stuck (afternoon)
 - Help ("Pair a device"): removal recovers by itself; the two kinds of code (Your devices vs the phone's Bluetooth box) explained.
 - Real arduino-cli build for the 1.75C (globals 98,716); arduino_names_check ok; help.test passes. Untried on the real watches.
 - Not done, to ask: the app's Remove could warn more plainly that the watch must be paired again afterwards.
+
+Double tap to wake, Turn off, and the phone link's sleep (evening)
+==================================================================
+Why: the owner's screen kept coming on in his pocket, he wanted a way to switch the watch off completely, and the battery drained
+about 20%/h even away from Wi-Fi (Railway status lines: 96 -> 88% in 22 min). His choices: double tap or a button wakes a dark screen;
+Turn off as a hold on the watch plus voice; the phone link sleeps like Wi-Fi does.
+
+Watch (firmware/neddy_device)
+- neddy_ui.h: a dark screen wakes only on a double tap (two short, still taps within 500 ms) or either button; a single touch or a
+  hold does nothing (uiDarkTouch / uiDarkWaiting). The setting is the idle fact "dt" (uiWakeDouble), on by default. Raise-to-wake is
+  unchanged. Screen off says "Double tap to wake" (or "Tap to wake" with the setting off).
+- neddy_shell.h, Info > Actions: RESTART (accent colour, hold 1 s) above TURN OFF (red, hold 2 s); a white bar fills inside the button;
+  26 px dead gap between them; caption "Hold a button until its bar fills". Info > System shows "fast" (internal) memory and the power
+  chip's power-on press setting as it was found (raw 0x27).
+- neddy_device.ino:
+  - powerOffNow(): plugged in, it says "Unplug me first" and goes back; otherwise "Turning off" (with a line when a recording waits to
+    be sent), then the AXP2101's soft power off (0x10 bit 0); if still running, "Couldn't turn off" and a restart. Voice: device.do
+    power_off.
+  - The power-on press time (0x27 bits 1:0) is set to 512 ms at the first PMU contact; the press that switched the watch on is
+    cleared (0x49) and a PWR pin held at start doesn't count as a menu press.
+  - phoneSleepCheck(): a minute after the screen goes dark (battery saver, sleep when idle, on battery, idle), Bluetooth stops
+    (deinit(false), memory kept) and Wi-Fi sleeps too (napSleepWifi). napWifiOff is set first so dropping the phone doesn't light the
+    screen (round 1 found that loop). The small button (or a double tap then a hold) wakes it; if it was talking through the phone,
+    the phone takes over again at once (noNeddySince backdated). The "bye" says "why":"asleep".
+  - napSleep(): on the round watch the touch line (PIN_TP_INT, GPIO 11) also wakes it, armed only while no finger is down and the
+    line is high. The 2.06 has no touch interrupt defined (keeps 100 ms ticks: a very quick tap can be missed there).
+Phone app (apps/android-bridge, versionCode 2 / 0.1.1, same signing key): after "bye" with why asleep, it says "The watch is asleep to
+save its battery. Press its small button (BOOT on the 2.06) to wake it…" instead of "on Wi-Fi" / "went out of reach". APK rebuilt to
+apps/mobile/public/downloads/neddy-watch-link.apk; lint: no errors.
+Server: DeviceSettings.wakeDoubleTap (manage_devices double_tap_to_wake), WatchAction power_off (manage_devices do power_off), idle
+fact dt; tool text for screen off and power off.
+Help: watch-screens picture now has 7 (Actions) and 8 (Screen off), retaken from the simulator (720x1420); text for the double tap,
+Turn off (half-second press to turn on, unplug first, untried), the phone link's sleep (also in watch-phone), new say chips "Turn my
+watch off." and "Wake my watch on any touch.".
+
+Tests: touch_test 227 (2.06) / 230 (round) checks pass (dark-screen double tap, single/hold/swipe do nothing, setting off = any touch,
+Turn off at 2 s only, gap and swipe do nothing); ui_sim 0 odd windows, 0 content under a mark; arduino_names_check ok; real arduino-cli
+build for the 1.75C (globals 98,772). tests/device-idle.test.ts and help.test pass; full pnpm test: see below.
+Reviews: round 1 visual (two buttons read as one, no visible fill), copy (5 blockers: "Tap to wake", stale tool text, PWR naming,
+untested promises, the watch-phone topic), usability (3 blockers: the phone sleep relit the screen and looped, a quick tap missed in a
+nap, the power-on press time unknown; plus plugged-in, waiting recording, app wording, memory). All fixed; round 2: all three signed off.
+
+For the owner to check on the board (none tried yet):
+- TURN OFF really cuts power on battery; the big button turns it on with about half a second; Info > System's "POWER KEY WAS" value.
+- The round watch's touch line wakes it from a nap (a quick double tap on a dark screen works first time).
+- After many naps, Bluetooth still starts (watch "fast" memory on Info > System); how long the phone takes to come back after waking.
+- The battery drain afterwards: Railway's status lines ("battery X%", "slept Y%").
+Known limits: the audio chip (ES8311) still isn't powered down in a nap (left until measurements); the 2.06's touch interrupt pin.

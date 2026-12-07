@@ -561,6 +561,7 @@ static int uiBright = 100;                       // the screen's brightness when
 static int uiFullLevel() { return (uiBright < 10 ? 10 : uiBright > 100 ? 100 : uiBright) * 255 / 100; }
 static bool uiScreenOff = false;                 // the menu's Screen off: dark and not drawing until any touch, press or words
 static bool uiScreenOffAuto = false;             // the screen went dark by itself (battery saver): unlike the menu's Screen off, a raise of the wrist wakes it too
+static bool uiWakeDouble = true;                // a dark screen wakes only on a double tap (or a button); false: any touch, as before (idle fact "dt")
 static bool uiSaver = false;                     // the battery saver is on (the sketch sets this; off here so the tests of the old behaviour still hold)
 static uint32_t uiDimmedAt = 0;                  // when the idle face dimmed
 static void uiActivity(uint32_t ms) {
@@ -1718,8 +1719,37 @@ static int uiNoticeButton(int x, int y) {
   return -2;
 }
 
+// A dark screen wakes only on a double tap (owner, 2026-12-07: a pocket kept turning it on). Single touches, holds and swipes do
+// nothing while it's dark; two quick taps (each short and still, the second within 500 ms of the first) bring it back, as does a
+// press of either button (the sketch). uiWakeDouble = false: any touch wakes it, as before (the "double tap to wake" setting, "dt").
+// (uiWakeDouble is declared with uiScreenOff, above.)
+static struct { bool down; uint32_t downAt, tapAt; int x0, y0, move; } uiDark;
+#define UI_DARK_TAP_MS 300
+#define UI_DARK_GAP_MS 500
+static bool uiDarkTouch(uint32_t ms, bool down, int x, int y) {   // true: the touch was used here (the screen stays dark, or just woke)
+  if (!uiScreenOff || !uiWakeDouble) { uiDark.down = false; uiDark.tapAt = 0; return false; }
+  if (down && !uiDark.down) { uiDark.down = true; uiDark.downAt = ms; uiDark.x0 = x; uiDark.y0 = y; uiDark.move = 0; }
+  else if (down) { int m = abs(x - uiDark.x0) + abs(y - uiDark.y0); if (m > uiDark.move) uiDark.move = m; }
+  else if (uiDark.down) {                                           // lifted (a lifted finger has no position: only time and the moves seen)
+    uiDark.down = false;
+    bool tap = ms - uiDark.downAt < UI_DARK_TAP_MS && uiDark.move < 2 * UI_SLOP;
+    if (!tap) uiDark.tapAt = 0;
+    else if (uiDark.tapAt && ms - uiDark.tapAt < UI_DARK_GAP_MS) {
+      uiDark.tapAt = 0;
+      uiTchWas = false;
+      uiActivity(ms);                                               // the second tap: the screen comes back
+    } else uiDark.tapAt = ms;
+  }
+  uiTchWas = false;                                                 // nothing here starts a gesture once the screen is on
+  return true;
+}
+// Waiting for a second tap (the sketch doesn't nap meanwhile, so it isn't missed). A long press (a pocket) doesn't count.
+static bool uiDarkWaiting(uint32_t ms) {
+  return uiScreenOff && uiWakeDouble && ((uiDark.down && ms - uiDark.downAt < UI_DARK_TAP_MS) || (uiDark.tapAt && ms - uiDark.tapAt < UI_DARK_GAP_MS));
+}
 static void uiTouch(uint32_t ms, bool down, int x, int y) {
   if (uiOffNoticeAt && down) { uiOffNoticeAt = 0; uiActivity(ms); uiAll = true; }   // touched during "Screen off": stays on
+  if (uiDarkTouch(ms, down, x, y)) return;
   if (uiRec.state != UI_RECS_OFF) { uiRecTouch(ms, down, x, y); return; }
   if (uiMenuOn() || uiSt.was) { uiShellTouch(ms, down, x, y); uiTchWas = down; return; }   // the launcher and its pages have their own gestures
   // A touch that wakes the watch with a notice waiting only shows the notice (it mustn't land on it and clear it at once).

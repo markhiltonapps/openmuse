@@ -218,7 +218,7 @@ int main(int argc, char **argv) {
   uiShellGo(UI_SHL_HOME, 0); uiTick(500410); save(dir, "m1b_launcher_blue");
   uiAccentIdx = 0;
   // Info, three pages
-  strcpy(uiInfo.fw, "0.2.0"); strcpy(uiInfo.wifi, "Home Wi-Fi"); uiInfo.heapKb = 172; uiInfo.board = "1.75C round";
+  strcpy(uiInfo.fw, "0.2.0"); strcpy(uiInfo.wifi, "Home Wi-Fi"); uiInfo.heapKb = 172; uiInfo.fastKb = 64; uiInfo.pwrOnWas = 0x26; uiInfo.board = "1.75C round";
   snprintf(uiInfo.wifi, sizeof(uiInfo.wifi), "%s", "Mark's iPhone"); uiInfo.wifiSaved = 3;
   for (int pg = 0; pg < UI_INFO_N; pg++) { uiShellGo(UI_SHL_INFO, pg); uiTick(500500 + pg); char nm[40]; snprintf(nm, sizeof nm, "q%d_info", pg); save(dir, nm); }
   uiInfo.phone = "Talking through it"; uiInfo.phoneOk = true; uiInfo.phoneKnown = true;
@@ -228,7 +228,11 @@ int main(int argc, char **argv) {
     uiPhoneOnly = false; memcpy(uiInfo.wifi, was, sizeof(was)); }
   uiInfo.phone = nullptr; uiInfo.phoneOk = false; uiInfo.phoneKnown = false;
   uiShellGo(UI_SHL_INFO, UI_INFO_ACTIONS); uiTick(500570);
+  save(dir, "q3a_actions");
   for (int k = 1; k <= 2; k++) { uiDrawRestart(k * 0.5f); char nm[40]; snprintf(nm, sizeof nm, "q3_restart_hold_%d", k * 50); save(dir, nm); }
+  uiDrawRestart(0); uiDrawPowerOff(0.6f); save(dir, "q3c_poweroff_hold_60");
+  uiScreenOffSoon(500600); save(dir, "q4_screen_off_notice");   // the menu's Screen off: what it says for a second before going dark
+  uiOffNoticeTick(501700); uiScreenOff = false; uiAll = true;
   // Linking a phone (Info > Phone > LINK A PHONE)
   uiPhoneScreen(UI_PHONE_WAIT, ""); save(dir, "y1_phone_wait");
   uiPhoneScreen(UI_PHONE_CODE, "482913"); save(dir, "y2_phone_code");

@@ -316,7 +316,7 @@ class BridgeService : Service() {
                         show(Status(watch = "The watch keeps turning this phone away. It may have been reset or linked to another phone. On the watch, open Info › Phone › LINK A PHONE, then tap Find my watch.", problem = true))
                         return@post
                     }
-                    lostWatch("The watch went out of reach or restarted. It connects again by itself when it’s close and has no Wi-Fi.")
+                    lostWatch(if (watchAsleep) ASLEEP_WORDS else "The watch went out of reach or restarted. It connects again by itself when it’s close and has no Wi-Fi.")
                     // A fresh connection that Android keeps trying in the background until the watch is near again.
                     work.postDelayed({ if (!stopping && gatt == null && !scanning) connectSaved() }, 2_000)
                 }
@@ -389,6 +389,10 @@ class BridgeService : Service() {
         }
     }
 
+    // The watch said it's going to sleep (its screen has been dark a minute; battery saver): its Bluetooth goes off until it's woken.
+    private var watchAsleep = false
+    private val ASLEEP_WORDS = "The watch is asleep to save its battery. Press its small button (BOOT on the 2.06) to wake it, and it connects to this phone again by itself."
+
     private fun lostWatch(words: String, problem: Boolean = false) {
         queue.clear()
         writing = false
@@ -425,17 +429,20 @@ class BridgeService : Service() {
                 }
             }
             "token" -> {
+                watchAsleep = false
                 token = message.optString("t")
                 if (token.isNotBlank() && server.isNotBlank()) openSocket()
             }
             "bye" -> {
-                // The watch is back on Wi-Fi: it talks to Neddy itself now. Forget the token, so no retry takes the connection back.
+                // The watch is back on Wi-Fi (or, with "why":"asleep", going to sleep with its screen dark): it talks to Neddy itself
+                // now. Forget the token, so no retry takes the connection back.
+                watchAsleep = message.optString("why") == "asleep"
                 token = ""
                 socketTries = 0
                 gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
                 socket?.close(1000, "watch on wifi")
                 socket = null
-                show(status.copy(neddy = "The watch is on Wi-Fi. It switches to this phone when there’s none.", online = false))
+                show(status.copy(neddy = if (watchAsleep) ASLEEP_WORDS else "The watch is on Wi-Fi. It switches to this phone when there’s none.", online = false))
             }
         }
     }

@@ -954,3 +954,10 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   remember a charged battery means unplugging doesn't restart the watch anyway. Recovery actions (forget the pairing) are a hold of
   the small button on the screen that needs them, while the program is running (`pairAgainCheck`). And a paragraph's line step must
   be at least its font's height, or each line's background clips the descenders above it.
+- **Putting a link to sleep must not look like losing it (2026-12-07):** the phone link's sleep called the normal "link lost" path,
+  which lit the screen (a pocket wake) and the screen-on then started Bluetooth again, so it never slept. A deliberate sleep sets its
+  "asleep on purpose" flag (napWifiOff) BEFORE dropping anything, and wakes only on the same gestures as the Wi-Fi nap. Any new
+  low-power state: walk it in both directions and ask what each side effect of the shared "disconnected" path does to the screen.
+  A chip setting a feature depends on (the power key's turn-on time, 0x27) is set explicitly and its old value shown on the watch,
+  never assumed.
+

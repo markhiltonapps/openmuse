@@ -19,15 +19,15 @@
 
 enum { UI_SET_ANIM = 1, UI_SET_FACE = 2, UI_SET_VOLUME = 3, UI_SET_BRIGHT = 4, UI_SET_DIM = 5, UI_SET_OFF = 6, UI_SET_ACCENT = 7,
        UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11, UI_SET_PHONE = 12 };
-enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_LINKPHONE = 3 };
+enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_LINKPHONE = 3, UI_ACT_POWEROFF = 4 };
 enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO, UI_SHL_FACE };
 static int uiShl = UI_SHL_HOME, uiShlPage = 0;
 
 static int uiDoublePress = 0;                    // a double press of PWR: 0 starts a recording (the mode used last), 1 talks hands-free, 2 nothing
 static bool uiRecAvailable = false;              // the sketch found the recording storage
 static char uiRecSub[28] = "Up to 1 h 40 min";       // how long it can record, or that one is waiting to be sent
-struct UiInfo { char fw[16]; char wifi[28]; int rssi; int heapKb; int psramKb; const char *board; int wifiSaved; const char *phone; bool phoneOk; bool phoneKnown; };
-static UiInfo uiInfo = { "", "", 0, 0, 0, "", 0 };
+struct UiInfo { char fw[16]; char wifi[28]; int rssi; int heapKb; int fastKb; int pwrOnWas; int psramKb; const char *board; int wifiSaved; const char *phone; bool phoneOk; bool phoneKnown; };
+static UiInfo uiInfo = { "", "", 0, 0, 0, -1, 0, "", 0 };
 static bool uiMenuOn() { return uiCard.on && uiCard.kind == UI_CARD_MENU; }
 static bool uiShellHome() { return uiMenuOn() && uiShl == UI_SHL_HOME; }
 
@@ -285,16 +285,27 @@ static void uiDrawSettings() {
 }
 
 // ---- Info: three pages, up and down
-// The Restart button; `f` (0..1) is how far a hold has got: it fills from the left, and a full second restarts the watch.
-static void uiDrawRestart(float f) {
-  // Held, the whole button glows from dark to full red (one colour at a time, so the word sits on a plain background).
-  const uint16_t fill = uiBlend(uiRgb(90, 16, 12), UI_REC_RED, f < 0 ? 0 : f > 1 ? 1 : f);
+// The Actions page: RESTART above TURN OFF, each a hold. RESTART wears the accent colour (like ADD WI-FI); TURN OFF alone is red, the
+// more drastic one. `f` (0..1) is how far a hold has got: a white bar inside the button's foot fills from left to right under the word
+// (so the word keeps a plain background); full after a second restarts, after two seconds turns it off. 118 px apart centre to centre:
+// a 26 px gap between them, which no touch area reaches (each is the button's height and no more).
+#define UI_RESTART_Y (UI_CY - 40)
+#define UI_POWEROFF_Y (UI_CY + 78)
+#define UI_ACT_HALF_H 46
+static void uiDrawHoldButton(int cy, const char *label, float f, bool red) {
+  const uint16_t ring = red ? UI_REC_RED : uiAcc();
+  const uint16_t fill = red ? uiRgb(90, 16, 12) : uiBlend(UI_BLACK, uiAcc(), 0.32f);
+  const float g = f < 0 ? 0 : f > 1 ? 1 : f;
   uiShClear();
-  uiShAdd(UI_SH_BOX, UI_CX, UI_CY + 10, 150, 46, 46, 0, fill);
-  uiShAdd(UI_SH_BOXRING, UI_CX, UI_CY + 10, 150, 46, 46, 3, UI_REC_RED);
-  uiShPaint(UI_CX - 154, UI_CY - 40, 308, 100);
-  uiTrackedCentered(NFONT_MID, UI_CX, UI_CY + 10 - NFONT_MID.h / 2, "RESTART", UI_WHITE, 4, fill);
+  uiShAdd(UI_SH_BOX, UI_CX, cy, 150, UI_ACT_HALF_H, UI_ACT_HALF_H, 0, fill);
+  uiShAdd(UI_SH_BOXRING, UI_CX, cy, 150, UI_ACT_HALF_H, UI_ACT_HALF_H, 3, ring);
+  uiShAdd(UI_SH_SEG, UI_CX - 100, cy + 30, UI_CX + 100, cy + 30, 6, 0, uiBlend(fill, UI_WHITE, 0.18f));   // the bar's empty track
+  if (g > 0.01f) uiShAdd(UI_SH_SEG, UI_CX - 100, cy + 30, UI_CX - 100 + 200 * g, cy + 30, 6, 0, UI_WHITE);
+  uiShPaint(UI_CX - 154, cy - 50, 308, 100);
+  uiTrackedCentered(NFONT_MID, UI_CX, cy - 6 - NFONT_MID.h / 2, label, UI_WHITE, 4, fill);
 }
+static void uiDrawRestart(float f) { uiDrawHoldButton(UI_RESTART_Y, "RESTART", f, false); }
+static void uiDrawPowerOff(float f) { uiDrawHoldButton(UI_POWEROFF_Y, "TURN OFF", f, true); }
 #define UI_INFO_N 5
 enum { UI_INFO_MAIN, UI_INFO_SYSTEM, UI_INFO_WIFI, UI_INFO_PHONE, UI_INFO_ACTIONS };
 // Add Wi-Fi: a plain tap (it only opens the setup, which the big button closes again). A little smaller than Restart (it sits lower on the
@@ -332,9 +343,13 @@ static void uiDrawInfo() {
     snprintf(c, sizeof(c), "%s", !uiRecAvailable ? "Not available" : strncmp(uiRecSub, "Up to ", 6) == 0 ? uiRecSub + 6 : uiRecSub);   // "1 h 40 min" under RECORDING
     uiInfoRow(y + 54, "BATTERY", a); uiInfoRow(y + 140, "FIRMWARE", b); uiInfoRow(y + 226, "RECORDING", c);
   } else if (uiShlPage == UI_INFO_SYSTEM) {
-    snprintf(b, sizeof(b), "%d KB free", uiInfo.heapKb);
+    snprintf(b, sizeof(b), "%d KB, fast %d", uiInfo.heapKb, uiInfo.fastKb);
     snprintf(c, sizeof(c), "%s", uiInfo.board && uiInfo.board[0] ? uiInfo.board : "-");
     uiInfoRow(y + 54, "MEMORY", b); uiInfoRow(y + 140, "BOARD", c);
+    // The power chip's power-on press setting as the watch found it (register 0x27, raw), before it set 512 ms: shown once so a
+    // wrong register shows up on the real board. "-" until the chip has answered.
+    if (uiInfo.pwrOnWas < 0) snprintf(a, sizeof(a), "-"); else snprintf(a, sizeof(a), "0x%02X, now 512 ms", uiInfo.pwrOnWas);
+    uiInfoRow(y + 226, "POWER KEY WAS", a, true);
   } else if (uiShlPage == UI_INFO_WIFI) {
     if (uiInfo.wifi[0]) snprintf(a, sizeof(a), "%s", uiInfo.wifi); else snprintf(a, sizeof(a), uiPhoneOnly ? "Off: phone only" : uiNet == UI_NET_LOOKING ? "Looking..." : "Not connected");
     if (uiInfo.wifiSaved == 1) snprintf(b, sizeof(b), "1 network"); else snprintf(b, sizeof(b), "%d networks", uiInfo.wifiSaved);
@@ -347,7 +362,8 @@ static void uiDrawInfo() {
     uiDrawAddWifi(uiInfo.phoneKnown ? "CHANGE PHONE" : "LINK A PHONE");
   } else {
     uiDrawRestart(0);
-    uiTextCentered(NFONT_MID, UI_CY + 84, "Hold to restart the watch", UI_LABEL);
+    uiDrawPowerOff(0);
+    uiTextCentered(NFONT_MID, UI_POWEROFF_Y + 64, "Hold a button until its bar fills", UI_LABEL);
   }
 }
 
@@ -541,7 +557,7 @@ static void uiSettingsTap(int x, int y) {
     uiDrawSettingValue();
   }
 }
-// Screen off from the launcher: "Screen off / Tap to wake" for a second first, so a dark screen isn't taken for a watch that is off.
+// Screen off from the launcher: "Screen off / Double tap to wake" (or "Tap to wake") for a second first, so a dark screen isn't taken for a watch that is off.
 static uint32_t uiOffNoticeAt = 0;
 static void uiOffNoticeTick(uint32_t ms) {
   if (!uiOffNoticeAt || (int32_t)(ms - uiOffNoticeAt) < 0) return;
@@ -553,7 +569,7 @@ static void uiScreenOffSoon(uint32_t ms) {
   uiClearCard();
   uiOut.fill(0, 0, UI_W, UI_H, UI_BLACK);
   uiTextCentered(NFONT_TITLE, UI_CY - 50, "Screen off", UI_WHITE);
-  uiTextCentered(NFONT_MID, UI_CY + 8, "Tap to wake", UI_LABEL);
+  uiTextCentered(NFONT_MID, UI_CY + 8, uiWakeDouble ? "Double tap to wake" : "Tap to wake", UI_LABEL);
   uiOffNoticeAt = ms + 1000;
 }
 // A short card that names something for a moment (the new watch face), then the face itself.
@@ -631,10 +647,17 @@ static void uiDrawRecHold(float f) {
 
 // The finger on the launcher and its pages. Swipes turn pages (sideways for Record and Settings, up and down for Info); a finger
 // that starts on a slider moves it instead; a hold on Neddy in the launcher talks, as on his own screen.
-static struct { bool was, drag, hold, ignore, restart, recHold; int x0, y0, x, y, step, samples; uint32_t at; } uiSt;
+static struct { bool was, drag, hold, ignore, recHold; int restart; int x0, y0, x, y, step, samples; uint32_t at; } uiSt;
 static uint32_t uiFaceTurnAt;                                       // when the face picker last turned a page
 #define UI_RESTART_HOLD_MS 1000
-static bool uiOnRestart(int x, int y) { return uiShl == UI_SHL_INFO && uiShlPage == UI_INFO_ACTIONS && abs(x - UI_CX) < 160 && abs(y - (UI_CY + 10)) < 60; }
+#define UI_POWEROFF_HOLD_MS 2000
+// 1 = Restart, 2 = Turn off, 0 = neither. Each place to touch is the button's own height (a touch in the gap between them is neither).
+static int uiOnRestart(int x, int y) {
+  if (uiShl != UI_SHL_INFO || uiShlPage != UI_INFO_ACTIONS || abs(x - UI_CX) >= 160) return 0;
+  if (abs(y - UI_RESTART_Y) <= UI_ACT_HALF_H) return 1;
+  if (abs(y - UI_POWEROFF_Y) <= UI_ACT_HALF_H) return 2;
+  return 0;
+}
 // A tap in the face picker. It must be a real tap (the finger seen down twice, so a quick flick read once isn't one); one near the
 // round watch's BACK mark does nothing (it must not choose). In the band at the bottom, beside the name, it is the arrow there: the
 // face before or after (nothing at the ends, where the arrow is hidden). Anywhere else it chooses the face showing, but not straight
@@ -665,12 +688,14 @@ static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
   } else if (down) {
     uiSt.x = x; uiSt.y = y; uiSt.samples++;
     if (uiSt.drag) uiSliderSet(x, y, false);
-    else if (uiSt.restart) {                                        // hold Restart: the button fills; a full second restarts
-      if (abs(x - uiSt.x0) > UI_SLOP || abs(y - uiSt.y0) > UI_SLOP) { uiSt.restart = false; uiDrawRestart(0); }
+    else if (uiSt.restart) {                                        // hold Restart or Turn off: the button fills; held long enough, it acts
+      const bool off = uiSt.restart == 2;
+      const uint32_t need = off ? UI_POWEROFF_HOLD_MS : UI_RESTART_HOLD_MS;
+      if (abs(x - uiSt.x0) > UI_SLOP || abs(y - uiSt.y0) > UI_SLOP) { uiSt.restart = 0; if (off) uiDrawPowerOff(0); else uiDrawRestart(0); }
       else {
-        int step = (int)((ms - uiSt.at) * 10 / UI_RESTART_HOLD_MS);
-        if (step != uiSt.step) { uiSt.step = step; uiDrawRestart(step >= 10 ? 1.0f : step / 10.0f); }
-        if (ms - uiSt.at >= UI_RESTART_HOLD_MS) { uiSt.restart = false; uiSt.ignore = true; if (uiOut.action) uiOut.action(UI_ACT_RESTART); }
+        int step = (int)((ms - uiSt.at) * 10 / need);
+        if (step != uiSt.step) { uiSt.step = step; float f = step >= 10 ? 1.0f : step / 10.0f; if (off) uiDrawPowerOff(f); else uiDrawRestart(f); }
+        if (ms - uiSt.at >= need) { uiSt.restart = 0; uiSt.ignore = true; if (uiOut.action) uiOut.action(off ? UI_ACT_POWEROFF : UI_ACT_RESTART); }
       }
     } else if (uiSt.recHold) {                                      // hold the Record circle: the ring fills; a full second starts it
       if (abs(x - uiSt.x0) > UI_SLOP || abs(y - uiSt.y0) > UI_SLOP) { uiSt.recHold = false; if (uiSt.step) uiDrawRecHold(0); }   // a swipe
@@ -686,7 +711,7 @@ static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
   } else if (uiSt.was) {
     if (uiSt.drag) uiSliderSet(uiSt.x, uiSt.y, true);
     else if (uiSt.hold) uiTouchTalk = false;
-    else if (uiSt.restart) { uiSt.restart = false; uiDrawRestart(0); }   // let go too soon: nothing happens
+    else if (uiSt.restart) { if (uiSt.restart == 2) uiDrawPowerOff(0); else uiDrawRestart(0); uiSt.restart = 0; }   // let go too soon: nothing happens
     else if (uiSt.recHold) { uiSt.recHold = false; uiRecHintUntil = ms + 700; uiAll = true; }   // let go too soon (or a tap): nothing starts; "HOLD TO START" lights up
     else if (!uiSt.ignore) {
       int dx = uiSt.x - uiSt.x0, dy = uiSt.y - uiSt.y0, adx = abs(dx), ady = abs(dy);

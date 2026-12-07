@@ -206,8 +206,25 @@ int main() {
   CHECK(!uiScreenOff && !uiScreenOffAuto && !uiDimmed && level == 255, "(saver) a raise of the wrist wakes a screen that went dark by itself");
   for (int sec = 0; sec < 70; sec++) pause(1000);
   CHECK(uiScreenOff && uiScreenOffAuto, "(saver) and it goes dark again after the same waits");
-  uiTouch(now, true, 100, 100); frame(); now += 16; uiTouch(now, false, 100, 100); frame();
-  CHECK(!uiScreenOff && level == 255, "(saver) a touch wakes it too");
+  uiTouch(now, true, 100, 100); frame(); now += 16; uiTouch(now, false, 100, 100); frame(); now += 16;
+  CHECK(uiScreenOff, "(saver) one touch on a dark screen does nothing (a pocket)");
+  for (int i = 0; i < 40; i++) { uiTouch(now, true, 100, 100); frame(); now += 16; }
+  uiTouch(now, false, 0, 0); frame(); now += 16;
+  CHECK(uiScreenOff && !uiTouchTalk, "(saver) nor does holding it (no talking from a pocket)");
+  pause(700);
+  finger(100, 100, 60); pause(120); finger(110, 104, 60);
+  CHECK(!uiScreenOff && level == 255, "(saver) a double tap wakes it");
+  pause(600); uiTouch(now, false, 0, 0);
+  for (int sec = 0; sec < 140 && !uiScreenOff; sec++) pause(1000);
+  CHECK(uiScreenOff, "(saver) dark again after the waits");
+  finger(100, 100, 60); pause(700); finger(100, 100, 60);
+  CHECK(uiScreenOff, "(saver) two taps too far apart don't");
+  pause(700); finger(100, 100, 60); pause(120); finger(300, 300, 60, 100, 100);
+  CHECK(uiScreenOff, "(saver) nor does a tap and a swipe");
+  uiWakeDouble = false;
+  finger(100, 100, 60);
+  CHECK(!uiScreenOff, "(saver) with double tap to wake turned off, one touch wakes it, as before");
+  uiWakeDouble = true;
   uiScreenOff = true; uiScreenOffAuto = false; level = 7; uiDimmed = true;
   CHECK(!uiWantsRaise(), "(saver) the menu's Screen off is not woken by a raise");
   uiRaise(now);
@@ -398,12 +415,24 @@ int main() {
   CHECK(actAsked == 0 && uiMenuOn(), "a tap away from Link a phone does nothing");
   finger(UI_CX, UI_CY + UI_ADDWIFI_DY, 200, UI_CX, UI_CY - 60);
   CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == 0, "a swipe up that starts on Link a phone turns the page instead");
-  actAsked = 0; finger(UI_CX, UI_CY + 10, 60);
+  actAsked = 0; finger(UI_CX, UI_RESTART_Y, 60);
   CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == 0, "a tap on Restart does nothing (it's a hold)");
-  finger(UI_CX, UI_CY + 10, 500);
+  finger(UI_CX, UI_RESTART_Y, 500);
   CHECK(actAsked == 0, "let go after half a second: still nothing");
-  finger(UI_CX, UI_CY + 10, 1100);
+  finger(UI_CX, UI_RESTART_Y, 1100);
   CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == UI_ACT_RESTART, "holding Restart a full second asks the watch to restart");
+  uiClearCard(); uiMenuOpen(now); uiShellGo(UI_SHL_INFO, UI_INFO_ACTIONS); actAsked = 0;
+  finger(UI_CX, UI_POWEROFF_Y, 60);
+  CHECK(actAsked == 0, "a tap on Turn off does nothing");
+  finger(UI_CX, UI_POWEROFF_Y, 1100);
+  CHECK(actAsked == 0, "Turn off held one second: still nothing (it takes two)");
+  finger(UI_CX, UI_POWEROFF_Y, 2100);
+  CHECK(actAsked == UI_ACT_POWEROFF, "holding Turn off two full seconds turns the watch off");
+  uiClearCard(); uiMenuOpen(now); uiShellGo(UI_SHL_INFO, UI_INFO_ACTIONS); actAsked = 0;
+  finger(UI_CX, (UI_RESTART_Y + UI_POWEROFF_Y) / 2, 2100);
+  CHECK(actAsked == 0, "a hold between the two buttons does nothing");
+  finger(UI_CX, UI_POWEROFF_Y, 2100, UI_CX, UI_POWEROFF_Y - 200);
+  CHECK(actAsked == 0, "a swipe that starts on Turn off doesn't turn it off");
   uiClearCard();
   // Without Wi-Fi: the line says so, the menu mark stays (talking doesn't), and the idle face still comes.
   {
@@ -513,8 +542,8 @@ int main() {
   CHECK(!uiCard.on && !uiScreenOff, "Screen off first says so (and how to wake it) for a second");
   pause(1100);
   CHECK(uiScreenOff && level == 0, "then the screen goes dark");
-  finger(UI_CX, UI_CY, 60);
-  CHECK(!uiScreenOff && level == uiFullLevel() && level < 255, "a touch wakes it at the chosen brightness (70%)");
+  finger(UI_CX, UI_CY, 60); pause(120); finger(UI_CX, UI_CY, 60);
+  CHECK(!uiScreenOff && level == uiFullLevel() && level < 255, "a double tap wakes it at the chosen brightness (70%)");
   uiBright = 100;
   // The BOOT button: a quarter-second hold talks, a tap doesn't, a double-click opens the launcher (not while recording).
   uiClearCard();

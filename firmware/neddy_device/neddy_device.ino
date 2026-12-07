@@ -392,7 +392,7 @@ static bool waitingFirstSound = false;
 static String problem;
 static unsigned long problemUntil = 0;
 // Something Neddy asked the watch to do (by voice or chat): done once its answer has finished playing.
-enum { DO_NONE, DO_RECORD, DO_SCREEN_OFF, DO_ADD_WIFI };
+enum { DO_NONE, DO_RECORD, DO_SCREEN_OFF, DO_ADD_WIFI, DO_POWER_OFF };
 static int pendingDo = DO_NONE, pendingDoMode = 0;
 static unsigned long pendingDoAt = 0;
 static bool socketStarted = false;
@@ -487,6 +487,10 @@ static bool pmuKeyShort() {
       pmuWrite(0x41, v | 0x0F);
       armed = true;
       LOGLN("[pwr] power chip key watch on");
+      // How long a press of the big button turns a switched-off watch on: 0x27 bits 1:0 (128 ms, 512 ms, 1 s, 2 s; XPowersLib's
+      // setPowerKeyPressOnTime). Set to 512 ms, so "press it until the screen lights" is about half a second whatever the factory chose.
+      if (pmuByte(0x27, v)) { uiInfo.pwrOnWas = v; pmuWrite(0x27, (uint8_t)((v & 0xFC) | 0x01)); LOGF("[pwr] power-on press was 0x%02X, now 512 ms\n", v); }
+      if (pmuByte(0x49, v) && v) pmuWrite(0x49, v);   // forget the press that switched the watch on (it isn't a press for the menu)
     }
     return false;
   }
@@ -496,7 +500,7 @@ static bool pmuKeyShort() {
   return (v & 0x08) != 0;
 }
 static void pwrLoop() {
-  static bool was = false;
+  static bool was = false, first = true, skipRelease = false;
   static unsigned long downAt = 0, changed = 0;
 #if DEBUG_SERIAL
   static unsigned long beat = 0;
@@ -507,10 +511,12 @@ static void pwrLoop() {
 #endif
   if (pmuKeyShort()) pwrShortPress(UI_PWR_CHIP);
   bool raw = digitalRead(PIN_PWR_KEY) == HIGH;
+  if (first) { first = false; was = raw; skipRelease = raw; }   // still held from switching the watch on: letting go isn't a press
   if (raw != was && millis() - changed > 30) {
     LOGF("[pwr] PWR pin is now %d\n", raw ? 1 : 0);
     changed = millis();
     if (raw) downAt = millis();
+    else if (skipRelease) skipRelease = false;
     else if (millis() - downAt < 1200) pwrShortPress(UI_PWR_PIN);
     was = raw;
   }
@@ -521,6 +527,33 @@ static void pmuWrite(uint8_t reg, uint8_t value) {
   Wire.write(reg);
   Wire.write(value);
   Wire.endTransmission();
+}
+// Turn off (Info > Actions > TURN OFF, or by voice): the power chip cuts the power to everything, so nothing drains the battery.
+// The AXP2101's "soft power off" is bit 0 of register 0x10 (what XPowersLib's shutdown() sets). A short press of the big button (its
+// PWRON key) turns the watch on again. Untried on the boards until the owner's first run: if the chip doesn't switch off, the screen
+// says so instead of pretending.
+static void screenProblem(const String &title, const String &detail);
+static void screenBoot(const String &line);
+static bool recWaitingToSend();
+static void setMode(int m);
+static void powerOffNow() {
+  if (statUsb || statCharging) {                            // plugged in, the power chip keeps it on: say so at once instead of trying
+    screenProblem("Unplug me first", "While I'm plugged in I stay on. Unplug the cable, then turn me off again.");
+    delay(5000);
+    mode = M_BOOT; setMode(wsUp ? M_READY : M_LINK);
+    return;
+  }
+  screenProblem("Turning off", recWaitingToSend()
+    ? "To turn me back on, press the " BTN_MENU " until the screen lights. Your recording stays on me and is sent then."
+    : "To turn me back on, press the " BTN_MENU " until the screen lights.");
+  if (wsUp) ws.disconnect();
+  delay(2500);
+  uint8_t v = 0;
+  if (pmuByte(0x10, v)) pmuWrite(0x10, v | 0x01);
+  delay(1500);                                              // still here: the chip didn't switch off (USB power can keep it on)
+  screenProblem("Couldn't turn off", statUsb || statCharging ? "Unplug the cable, then try again." : "It didn't switch off, so it restarts instead.");
+  delay(5000);
+  ESP.restart();
 }
 // Reads the power chip (AXP2101) every 30 s (the first two looks come sooner): percent, charging, USB, battery volts. Without a battery
 // reading the watch says so on screen, with the two raw status bytes, so a wrong register shows up at once.
@@ -1444,6 +1477,7 @@ static bool rpWrite(uint32_t off, const uint8_t *d, uint32_t len) { return recPa
 static bool rpRead(uint32_t off, uint8_t *d, uint32_t len) { return recPart && esp_partition_read(recPart, off, d, len) == ESP_OK; }
 
 static bool recPending() { return recPart && recFound.present && !recFound.sent && recFound.slots > 0; }
+static bool recWaitingToSend() { return recState == RS_SEND || recPending(); }   // (Turn off says it is kept)
 static void recMinutesText(char *dst, size_t cap, uint32_t ms) { unsigned m = (unsigned)((ms + 59999UL) / 60000UL); snprintf(dst, cap, "%u %s", m, m == 1 ? "minute" : "minutes"); }
 static void recRefreshSub() {
   if (recPending()) { snprintf(uiRecSub, sizeof(uiRecSub), "Waiting to send"); return; }
@@ -1824,6 +1858,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         if (fresh) {
           uiIdle.dim = jsonInt(text, "dim", 1) != 0;
           uiIdle.raise = jsonInt(text, "rw", 0) != 0;
+          uiWakeDouble = jsonInt(text, "dt", 1) != 0;
           uiIdle.rotate = jsonInt(text, "ar", 1) != 0;
           uiIdle.dimAfter = jsonInt(text, "da", 0);
           uiIdle.offAfter = jsonInt(text, "oa", uiIdle.offAfter);
@@ -1877,6 +1912,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
           pendingDoMode = m == "idea" ? 1 : m == "meeting" ? 2 : m == "dream" ? 3 : 0;   // the Record page's order
         } else if (what == "screen_off") pendingDo = DO_SCREEN_OFF;
         else if (what == "add_wifi") pendingDo = DO_ADD_WIFI;
+        else if (what == "power_off") pendingDo = DO_POWER_OFF;
         pendingDoAt = millis();
       } else if (kind == "wifi.add" || kind == "wifi.remove" || kind == "wifi.list") {
         wifiAppMessage(kind, text);
@@ -1910,6 +1946,7 @@ static void doLoop() {
   int what = pendingDo;
   pendingDo = DO_NONE;
   if (what == DO_SCREEN_OFF) { uiScreenOffSoon(millis()); return; }
+  if (what == DO_POWER_OFF) { if (uiRec.state == UI_RECS_OFF && recState == RS_IDLE) powerOffNow(); return; }   // (never in the middle of a recording)
   if (what == DO_ADD_WIFI) { if (uiRec.state == UI_RECS_OFF) wifiAddStart(); return; }
   if (uiRec.state != UI_RECS_OFF) return;                         // already recording
   if (!uiRecAvailable) {
@@ -2545,6 +2582,9 @@ void setup() {
   step("screen");
   pinMode(BUTTON, INPUT_PULLUP);
   pinMode(PIN_PWR_KEY, INPUT);   // PWR button: high while pressed
+#ifdef PIN_TP_INT
+  pinMode(PIN_TP_INT, INPUT_PULLUP);   // the touch chip's interrupt line (low on a touch): wakes a napping watch
+#endif
 
   if (!uiBuffersInit([](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); },
                      [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }))
@@ -2608,6 +2648,7 @@ void setup() {
   };
   uiOut.action = [](int what) {
     if (what == UI_ACT_RESTART) { screenBoot("Restarting"); delay(400); ESP.restart(); }
+    else if (what == UI_ACT_POWEROFF) powerOffNow();
     else if (what == UI_ACT_ADDWIFI) wifiAddStart();
     else if (what == UI_ACT_LINKPHONE) phoneLinkAsked = true;   // (the loop runs it: not from inside the touch handling)
   };
@@ -2684,6 +2725,7 @@ static void infoLoop() {
   else uiInfo.wifi[0] = 0;
   uiInfo.rssi = WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0;
   uiInfo.heapKb = (int)(ESP.getFreeHeap() / 1024);
+  uiInfo.fastKb = (int)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);   // the fast memory Bluetooth needs (it ran out once)
   uiInfo.wifiSaved = wifiFromSettings ? 0 : wifiList.n;
   uiInfo.phoneOk = phoneKnown && !phoneRefused && !phoneNoNet && !(bleMemoryReleased && !phoneRunning);   // good news in the accent colour; problems and "Not set up" in grey
   uiInfo.phoneKnown = phoneKnown;
@@ -2764,9 +2806,16 @@ static void napCheck() {
 static bool napSleep() {
   if (!(napWifiOff || awayResting()) || !uiScreenOff || held || recState != RS_IDLE || uiRec.state != UI_RECS_OFF || statUsb || statCharging) return false;
   if (digitalRead(BUTTON) == LOW) return false;
+  if (uiDarkWaiting(millis())) return false;                // a first tap on the dark screen: stay awake for the second
   napHwDown();
   esp_sleep_enable_timer_wakeup(NAP_TICK_US);
   gpio_wakeup_enable((gpio_num_t)BUTTON, GPIO_INTR_LOW_LEVEL);
+#ifdef PIN_TP_INT
+  // A touch wakes it at once too (a quick tap can be shorter than one nap). Only while no finger is down and the line is quiet:
+  // a finger left on the glass (or a line held low) would wake it over and over, so then the 100 ms ticks carry on instead.
+  const bool tpWake = !uiDark.down && digitalRead(PIN_TP_INT) == HIGH;
+  if (tpWake) gpio_wakeup_enable((gpio_num_t)PIN_TP_INT, GPIO_INTR_LOW_LEVEL);
+#endif
   esp_sleep_enable_gpio_wakeup();
   unsigned long long t0 = (unsigned long long)esp_timer_get_time();
   if (!napSinceUs) napSinceUs = t0;
@@ -2774,6 +2823,9 @@ static bool napSleep() {
   esp_err_t e = esp_light_sleep_start();
   SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);
   if (e == ESP_OK) napAsleepUs += (unsigned long long)esp_timer_get_time() - t0; else napRefused++;
+#ifdef PIN_TP_INT
+  if (tpWake) gpio_wakeup_disable((gpio_num_t)PIN_TP_INT);
+#endif
   return true;
 }
 
@@ -2948,8 +3000,10 @@ static char phoneStartNote[48] = "";
 // asked: the person tapped LINK A PHONE (always tries). The automatic starts wait a minute after a failed try, so a watch
 // whose Bluetooth can't start doesn't retry it on every turn of the loop.
 static uint32_t phoneFailedAt = 0;
+static bool phoneSlept = false;                  // Bluetooth was put to sleep with the screen dark: waking the watch starts it again
 static bool phoneStart(bool asked = false) {
   if (phoneRunning) return true;
+  if (phoneSlept && !asked) return false;
   if (!asked && phoneFailedAt && millis() - phoneFailedAt < 60000UL) return false;
   phoneStartNote[0] = 0;
   if (bleMemoryReleased) return false;
@@ -3049,6 +3103,7 @@ static void netAudio(const int16_t *mono, size_t frames) {
 
 // Leaving the phone: back to looking for Wi-Fi. `giveBack`: tell the app to close its connection and forget the token (the watch is
 // taking over itself), so no retry of the app's takes Neddy's connection back from the watch.
+static const char *phoneByeWhy = nullptr;        // "asleep": the "bye" tells the app the watch is sleeping (not back on Wi-Fi)
 static void phoneDrop(const char *why, bool giveBack) {
   if (onPhone) {
     onPhone = false;
@@ -3061,7 +3116,7 @@ static void phoneDrop(const char *why, bool giveBack) {
     if (phoneScanning) { WiFi.scanDelete(); phoneScanning = false; }
     if (giveBack) wjNext = 0;                              // join at once (no back-off left over from before)
   }
-  if (giveBack && phoneSentToken && phoneConnected) phoneControl("{\"c\":\"bye\"}");
+  if (giveBack && phoneSentToken && phoneConnected) phoneControl(phoneByeWhy ? "{\"c\":\"bye\",\"why\":\"asleep\"}" : "{\"c\":\"bye\"}");
   if (giveBack) phoneSentToken = false;
 }
 
@@ -3160,6 +3215,43 @@ static void phoneMessage(char type, uint8_t *msg, int length) {
       phoneDrop("the phone has no internet", false);
     }
   }
+}
+
+// The phone link sleeps like Wi-Fi does (owner, 2026-12-07): with the screen dark for a minute and nothing going on, Bluetooth stops
+// (keeping its memory, so it can start again without a restart) and the watch can nap. Waking the watch (a double tap or a button)
+// starts it again, and the phone app reconnects by itself. A conversation through the phone is handed back first ("bye"); what Neddy
+// says meanwhile waits until the watch is woken, as on Wi-Fi.
+static unsigned long phoneDarkSince = 0;
+static bool phoneSleptOnPhone = false;           // it was talking through the phone when Bluetooth went to sleep
+static void phoneSleepCheck() {
+  const unsigned long now = millis();
+  if (phoneSlept) {                                       // woken properly (the small button, or a double tap then a hold): linkTurn starts it
+    if (!uiScreenOff && !napWifiOff) {
+      phoneSlept = false;
+      if (phoneSleptOnPhone && now > 130000UL) noNeddySince = now - 125000UL;   // it was talking through the phone: go back to it at once
+      phoneSleptOnPhone = false;
+      LOGLN("[phone] awake: Bluetooth comes back");
+    }
+    return;
+  }
+  if (!phoneRunning || phonePairing || !uiScreenOff) { phoneDarkSince = 0; return; }
+  if (!phoneDarkSince) phoneDarkSince = now;
+  const bool plugged = statUsb || statCharging;
+  const bool idle = !held && recState == RS_IDLE && uiRec.state == UI_RECS_OFF && !plugged && batterySaver && napEnabled && !uiTouchTalk &&
+                    pendingDo == DO_NONE && mode != M_LISTEN && mode != M_THINK && mode != M_SPEAK;
+  if (!idle || now - phoneDarkSince < NAP_WIFI_OFF_AFTER_MS) return;
+  // As with Wi-Fi's nap: napWifiOff first, so dropping the phone doesn't light the screen (that woke it in a pocket and started it all
+  // again), and Wi-Fi sleeps too (away from it, looking for it would only spend the battery). Waking it takes the small button.
+  phoneSleptOnPhone = onPhone;
+  napWifiOff = true;
+  if (onPhone) { phoneByeWhy = "asleep"; phoneDrop("the watch is asleep", true); phoneByeWhy = nullptr; delay(200); }   // (the "bye" goes out first)
+  napWifiOff = false;
+  napSleepWifi();
+  BLEDevice::deinit(false);
+  phoneRunning = false; phoneConnected = false; phoneAuthOk = false; phoneSubscribed = false;
+  phoneAppReady = false; phoneSentToken = false; phoneTx = nullptr; phoneAdvHold = false;
+  phoneSlept = true; phoneDarkSince = 0;
+  LOGLN("[phone] screen dark for a minute: Bluetooth off, sleeping");
 }
 
 // Linking a phone: LINK A PHONE on the watch, Find my watch in the app, the code typed on the phone. The big button goes back.
@@ -3429,6 +3521,7 @@ void loop() {
   // 1-3. Wi-Fi, pairing and the connection to Neddy (skipped while the watch sleeps with Wi-Fi off)
   step("sleep check");
   napCheck();
+  phoneSleepCheck();
   if (phoneLinkAsked) { phoneLinkAsked = false; step("phone link"); phoneLinkRun(); return; }
   if (!napWifiOff && !linkTurn()) return;
 
