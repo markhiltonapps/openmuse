@@ -1,0 +1,12 @@
+Claude working session, 2026-12-07
+====================================
+
+Weekly upstream check (Dec 7, routine)
+- CopilotKit/OpenMuse main has 93 commits we don't have (91 at the Nov 16 check). The two new ones are README/docs only:
+  67580f1 (Nov 17, links point at the repository's new name) and 34007f1 (Nov 25, README says OpenFuse is "no longer
+  maintained" and now lives in CopilotKit's OpenBot as a skin).
+- A whole merge (git merge-tree) now conflicts in 35 files (30 on Nov 16; our side keeps growing): our chat, chat agent, job
+  engine, computer screens, app.ts, config.ts, auth.ts, files.ts, package.json/lockfile, the Google integration and tests.
+- Recommendation unchanged for the 91 older commits (port the security and reliability fixes by hand in small batches; skip
+  the OpenFuse rename, SDK telemetry, E2B desktop and Parallel search). New: since upstream has stopped, no more fixes will
+  come; the weekly check could be turned off once the wanted fixes are ported. Nothing merged or pushed.
