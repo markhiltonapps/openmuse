@@ -7,7 +7,8 @@
 //     pocket or a press of PWR never starts one (owner, 2026-11-28). Asking Neddy by voice starts at once. Each is filed differently
 //     in the Neddy app (written down word for word, a sorted list, a write-up, a dream journal entry).
 //   Settings: one setting a page, swiped sideways: brightness, volume, dim after, screen off after, colour, battery saver,
-//     raise to wake, animation and what a double press of PWR does. Every one can also be changed by asking Neddy.
+//     raise to wake, animation, what a double press of PWR does, phone only, and the Demo (PLAY DEMO: Neddy's moments, about 20 s).
+//     Every one can also be changed (or played) by asking Neddy.
 //   Watch face (the clock icon): each face full size; swipe sideways through Info, Analog, Neon and Neddy (his arms are the hands), tap to choose.
 //   Info: swiped up and down: battery, firmware and recording room; memory and the board; Wi-Fi (the one in use, how many are saved,
 //     and Add Wi-Fi, which opens the Wi-Fi setup to save another, such as a phone's hotspot); Phone (the link through the Neddy watch
@@ -19,7 +20,7 @@
 
 enum { UI_SET_ANIM = 1, UI_SET_FACE = 2, UI_SET_VOLUME = 3, UI_SET_BRIGHT = 4, UI_SET_DIM = 5, UI_SET_OFF = 6, UI_SET_ACCENT = 7,
        UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11, UI_SET_PHONE = 12 };
-enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_LINKPHONE = 3, UI_ACT_POWEROFF = 4 };
+enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_LINKPHONE = 3, UI_ACT_POWEROFF = 4, UI_ACT_DEMO = 5 };
 enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO, UI_SHL_FACE };
 static int uiShl = UI_SHL_HOME, uiShlPage = 0;
 
@@ -139,9 +140,9 @@ static void uiDrawRecPage() {
 
 // ---- Settings: one a page
 #if NEDDY_ROUND
-enum { UI_PG_BRIGHT, UI_PG_VOLUME, UI_PG_DIM, UI_PG_OFF, UI_PG_COLOUR, UI_PG_SAVER, UI_PG_RAISE, UI_PG_ROTATE, UI_PG_ANIM, UI_PG_DOUBLE, UI_PG_PHONE, UI_PG_N };
+enum { UI_PG_BRIGHT, UI_PG_VOLUME, UI_PG_DIM, UI_PG_OFF, UI_PG_COLOUR, UI_PG_SAVER, UI_PG_RAISE, UI_PG_ROTATE, UI_PG_ANIM, UI_PG_DOUBLE, UI_PG_PHONE, UI_PG_DEMO, UI_PG_N };
 #else
-enum { UI_PG_BRIGHT, UI_PG_VOLUME, UI_PG_DIM, UI_PG_OFF, UI_PG_COLOUR, UI_PG_SAVER, UI_PG_RAISE, UI_PG_ANIM, UI_PG_DOUBLE, UI_PG_PHONE, UI_PG_N, UI_PG_ROTATE = 99 };   // (the rectangle doesn't turn)
+enum { UI_PG_BRIGHT, UI_PG_VOLUME, UI_PG_DIM, UI_PG_OFF, UI_PG_COLOUR, UI_PG_SAVER, UI_PG_RAISE, UI_PG_ANIM, UI_PG_DOUBLE, UI_PG_PHONE, UI_PG_DEMO, UI_PG_N, UI_PG_ROTATE = 99 };   // (the rectangle doesn't turn)
 #endif
 // Phone only: Wi-Fi stays off and the watch talks through the linked phone (to try the phone link at home, or to save the
 // watch's battery while the phone is with you anyway). Saved on the watch; the sketch keeps it and tells the server.
@@ -157,6 +158,7 @@ static void uiSecondsText(char *out, size_t n, int s, const char *never) {
 }
 static int uiStepIndex(const int *steps, int v) { int best = 0; for (int i = 0; i < 6; i++) if (abs(steps[i] - v) < abs(steps[best] - v)) best = i; return best; }
 
+#define UI_DEMO_DY 40                            // PLAY DEMO's middle, below the centre
 // The slider pages: an arc along the bottom, its middle `UI_ARC_R` below this point.
 #define UI_ARC_R 170
 static int uiArcCY() { return NEDDY_ROUND ? UI_CY - 36 : UI_CY - 26; }
@@ -238,9 +240,9 @@ static void uiDrawChoices(int n, int chosen, const int *icons, const uint16_t *c
   uiShPaint(UI_CX - 200, (int)y - 52, 400, 104);
 }
 #if NEDDY_ROUND
-static const char *const UI_PG_TITLES[UI_PG_N] = { "BRIGHTNESS", "VOLUME", "DIM AFTER", "SCREEN OFF AFTER", "COLOR", "BATTERY SAVER", "RAISE TO WAKE", "AUTO-ROTATE", "ANIMATION", "DOUBLE PRESS", "PHONE ONLY" };
+static const char *const UI_PG_TITLES[UI_PG_N] = { "BRIGHTNESS", "VOLUME", "DIM AFTER", "SCREEN OFF AFTER", "COLOR", "BATTERY SAVER", "RAISE TO WAKE", "AUTO-ROTATE", "ANIMATION", "DOUBLE PRESS", "PHONE ONLY", "DEMO" };
 #else
-static const char *const UI_PG_TITLES[UI_PG_N] = { "BRIGHTNESS", "VOLUME", "DIM AFTER", "SCREEN OFF AFTER", "COLOR", "BATTERY SAVER", "RAISE TO WAKE", "ANIMATION", "DOUBLE PRESS", "PHONE ONLY" };
+static const char *const UI_PG_TITLES[UI_PG_N] = { "BRIGHTNESS", "VOLUME", "DIM AFTER", "SCREEN OFF AFTER", "COLOR", "BATTERY SAVER", "RAISE TO WAKE", "ANIMATION", "DOUBLE PRESS", "PHONE ONLY", "DEMO" };
 #endif
 static void uiDrawSettingValue() {
   char t[24];
@@ -264,6 +266,21 @@ static void uiDrawSettingValue() {
     case UI_PG_ANIM: {
       static const int icons[3] = { UI_IC_BARS1, UI_IC_BARS2, UI_IC_BARS3 };
       uiDrawChoices(3, uiFpsLevel, icons, nullptr, uiFpsLevel == 0 ? "Saver" : uiFpsLevel == 2 ? "Smooth" : "Normal", uiAcc());
+      break;
+    }
+    case UI_PG_DEMO: {
+      // PLAY DEMO: a plain tap (it only plays; a tap or a button stops it). In the accent colour, like ADD WI-FI.
+      uiFillE(UI_CX - 190, UI_CY - 80, 380, 2 * NFONT_MID.h + 8, UI_BLACK);
+      uiTextCentered(NFONT_MID, UI_CY - 80, "Neddy's moves, with sound.", UI_LABEL);
+      uiTextCentered(NFONT_MID, UI_CY - 80 + NFONT_MID.h + 4, "About 20 seconds", UI_LABEL);
+      const uint16_t fill = uiBlend(UI_BLACK, uiAcc(), 0.32f);
+      uiShClear();
+      uiShAdd(UI_SH_BOX, UI_CX, UI_CY + UI_DEMO_DY, 130, 40, 40, 0, fill);
+      uiShAdd(UI_SH_BOXRING, UI_CX, UI_CY + UI_DEMO_DY, 130, 40, 40, 3, uiAcc());
+      uiShPaint(UI_CX - 134, UI_CY + UI_DEMO_DY - 44, 268, 88);
+      uiTrackedCentered(NFONT_MID, UI_CX, UI_CY + UI_DEMO_DY - NFONT_MID.h / 2, "PLAY DEMO", UI_WHITE, 4, fill);
+      uiFillE(UI_CX - 170, UI_CY + UI_DEMO_DY + 58, 340, NFONT_MID.h + 2, UI_BLACK);
+      uiTextCentered(NFONT_MID, UI_CY + UI_DEMO_DY + 58, "A tap or a button stops it", UI_LABEL);
       break;
     }
     case UI_PG_DOUBLE: {
@@ -479,7 +496,7 @@ static bool uiBootDown = false, uiBootTalking = false;
 static uint32_t uiBootDownAt = 0, uiBootTapAt = 0;
 // Called every turn with the button's state; returns whether BOOT wants the microphone now.
 static bool uiBoot(uint32_t ms, bool down) {
-  if (down && !uiBootDown) { uiBootDownAt = ms; uiActivity(ms); }
+  if (down && !uiBootDown) { uiBootDownAt = ms; if (uiIdleOn || uiScreenOff || uiDimmed) uiWokeByPerson(ms); uiActivity(ms); }
   if (down && !uiBootTalking && ms - uiBootDownAt >= UI_BOOT_HOLD_MS) { uiBootTalking = true; uiBootTapAt = 0; }
   if (!down && uiBootDown) {
     if (uiBootTalking) uiBootTalking = false;
@@ -528,7 +545,9 @@ static bool uiOnSlider(int x, int y) {
 static bool uiNear(int x, int y, float cx, float cy, float r) { return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r; }
 static void uiSettingsTap(int x, int y) {
   int p = uiShlPage;
-  if (p == UI_PG_DIM || p == UI_PG_OFF) {
+  if (p == UI_PG_DEMO) {
+    if (abs(x - UI_CX) < 150 && abs(y - (UI_CY + UI_DEMO_DY)) < 56 && uiOut.action) { uiClearCard(); uiOut.action(UI_ACT_DEMO); }
+  } else if (p == UI_PG_DIM || p == UI_PG_OFF) {
     int dir = uiNear(x, y, UI_CX - 150, UI_CY, 62) ? -1 : uiNear(x, y, UI_CX + 150, UI_CY, 62) ? 1 : 0;
     if (!dir) return;
     const int *steps = p == UI_PG_DIM ? UI_DIM_STEPS : UI_OFF_STEPS;

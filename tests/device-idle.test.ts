@@ -846,6 +846,16 @@ test("by voice, the watch starts a recording or turns its screen off; a watch th
     () => text.some((event) => event.type === "device.do" && event.do === "add_wifi"),
     "the add-Wi-Fi request",
   );
+
+  // "Show me a demo": the watch plays its moments once the answer has played; they're told a tap stops it.
+  const demo = await run({ do: "demo" });
+  assert.equal(demo.asked, true);
+  assert.match(String(demo.message), /about 20 seconds/);
+  assert.match(String(demo.message), /a tap or a press of either button stops it/);
+  await until(
+    () => text.some((event) => event.type === "device.do" && event.do === "demo"),
+    "the demo request",
+  );
   ws.close();
   bridge.stop();
   server.close();

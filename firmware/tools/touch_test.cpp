@@ -778,6 +778,76 @@ int main() {
     uiClearCard(); pause(100);
     CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE, "closing the menu brings the notice back");
     uiNoticeAct(UI_NOTICE_DISMISS);
+    // Knocking again (on paper): a new heads-up is brought with three knocks; while it's unanswered he knocks again each time the
+    // watch is woken, up to 3 times; and once 30 s after it came if the screen is still on (never a dark one).
+    {
+      void (*keepPeek)(int, int) = uiOut.peek;
+      uiOut.peek = [](int, int) {};
+      const int keepFps = uiFpsLevel; uiFpsLevel = 2;
+      auto played = []() { bool was = uiNoticeIntro; uiNoticeIntro = false; return was; };   // what the sketch does: plays it, then clears it
+      uiIdle.have = true; uiIdle.after = 10; uiIdle.offAfter = 0;
+      uiShowNotice(now, "k1", "Leave at 5", "Traffic is heavy.", false);
+      CHECK(uiNoticeIntro && !uiNoticeAgain, "a new heads-up on paper: Neddy brings it (its arrival, not a knock again)");
+      played(); pause(700);
+      pause(12000);
+      CHECK(!uiCard.on && uiIdleOn, "unanswered: the clock face comes back");
+      int knocks = 0;
+      uiNoticeNudged = true;                                         // (the 30 s knock is tested below)
+      for (int i = 0; i < 4; i++) {
+        finger(UI_CX, UI_CY, 60); pause(50);
+        CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE, "waking brings the card back");
+        const bool again = uiNoticeAgain;
+        if (played()) { CHECK(again, "it's a knock again"); knocks++; }
+        uiNoticeAgain = false;
+        pause(12000);
+      }
+      CHECK(knocks == 3, "he knocks again on the first three wakes, not the fourth");
+      uiNoticeAct(UI_NOTICE_DISMISS);
+      // The same heads-up sent again (Neddy reconnecting) wakes the screen, but that isn't them looking: no knock again for it.
+      uiShowNotice(now, "k2", "Receipt?", "Add the lunch receipt.", false); played(); pause(700); pause(12000);
+      uiShowNotice(now, "k2", "Receipt?", "Add the lunch receipt.", false); pause(50);
+      CHECK(uiCard.on && !uiNoticeIntro, "resent while the clock showed: the card comes back without knocking");
+      uiNoticeAct(UI_NOTICE_DISMISS);
+      // 30 s after it came, on a lit clock face: the card comes back with a knock, once.
+      uiShowNotice(now, "k3", "Promise due", "You said you'd send the deck by 5.", false); played(); pause(700);
+      pause(12000);
+      CHECK(!uiCard.on && uiIdleOn && !uiScreenOff, "the clock face, lit");
+      pause(18000);
+      CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE && uiNoticeIntro && uiNoticeAgain, "30 s on: the card comes back and he knocks");
+      played(); uiNoticeAgain = false;
+      pause(12000); pause(30000);
+      CHECK(!uiNoticeIntro && !uiCard.on, "only once (no knock every 30 s)");
+      uiNoticeAct(UI_NOTICE_DISMISS);
+      // A dark screen at 30 s: no knock (he never wakes a dark screen by himself).
+      uiShowNotice(now, "k4", "Gap", "No break between meetings.", false); played(); pause(700);
+      pause(12000);
+      uiScreenOff = true; uiScreenOffAuto = true;
+      pause(20000);
+      CHECK(uiScreenOff && !uiNoticeIntro, "a dark screen stays dark at 30 s");
+      uiWokeByPerson(now); uiActivity(now); pause(50);               // a press of the small button wakes it (as uiBoot does)
+      CHECK(uiCard.on && uiNoticeIntro && uiNoticeAgain, "waking it later: he knocks again then");
+      played(); uiNoticeAgain = false;
+      uiNoticeAct(UI_NOTICE_DISMISS);
+      // Something that isn't them (a Wi-Fi drop and back, a server card) brings the clock face to life: no knock for that.
+      uiShowNotice(now, "k5", "Leave at 5", "Traffic is heavy.", false); played(); pause(700);
+      uiNoticeNudged = true;
+      pause(12000);
+      uiActivity(now); pause(50);
+      CHECK(uiCard.on && !uiNoticeIntro && uiNoticeKnocks == 0, "a wake that wasn't them: the card, but no knock (and none counted)");
+      uiNoticeAct(UI_NOTICE_DISMISS);
+      // Woken by a hold that becomes talking: their press is theirs; no knock, and it isn't counted.
+      uiShowNotice(now, "k6", "Leave at 5", "Traffic is heavy.", false); played(); pause(700);
+      uiNoticeNudged = true;
+      pause(12000);
+      uiTouch(now, true, UI_CX, UI_CY); frame(); now += 16;
+      for (int i = 0; i < 40; i++) { uiTouch(now, true, UI_CX, UI_CY); frame(); now += 16; }
+      CHECK(!uiNoticeIntro, "no knock while the finger is still down");
+      uiTouch(now, true, UI_CX, UI_CY); uiTouchTalk = true; frame(); now += 16;   // it became talking
+      uiTouch(now, false, 0, 0); frame(); now += 16; uiTouchTalk = false; pause(100);
+      CHECK(!uiNoticeIntro && uiNoticeKnocks == 0, "it became talking: no knock afterwards, and none counted");
+      uiNoticeAct(UI_NOTICE_DISMISS);
+      uiOut.peek = keepPeek; uiFpsLevel = keepFps;
+    }
     uiOut.notice = nullptr;
   }
 

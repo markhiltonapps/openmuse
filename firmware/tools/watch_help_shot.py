@@ -15,8 +15,9 @@ The Help guide's picture of the watch's own screens (topic "watch-screens"), mad
   the phone, 3 the code to type on the phone, 4 the Phone page once the watch talks through the phone, 5 Settings > Phone only
   switched on, 6 the screen while Phone only waits for the phone (3 rows).
   With "notices" it makes watch-notices-{light,dark}.webp (topic "watch-notices"): 1 a notice that can't wait, 2 an ordinary one, on
-  Neddy's sheet of paper. With "moments" it makes watch-moments-{light,dark}.webp (topic "watch-moments"), three across: 1 the entrance,
-  2 the low battery, 3 a notice on paper. Both need the frames of the scenes build (-DSIM_SCENES, linking neddy_jpg.c: see ui_sim.cpp).
+  Neddy's sheet of paper. With "moments" it makes watch-moments-{light,dark}.webp (topic "watch-moments"), two rows of three: 1 the
+  entrance, 2 a knock on the glass, 3 the low battery, 4 a new notice's sheet rising (after his knocks), 5 the notice on it, 6 Settings > Demo. Both
+  need the frames of the scenes build (-DSIM_SCENES, linking neddy_jpg.c: see ui_sim.cpp).
 """
 import os, sys
 from PIL import Image, ImageDraw, ImageFont
@@ -29,7 +30,7 @@ WIFI = KIND == 'wifi'
 NOTICES = KIND == 'notices'
 MOMENTS = KIND == 'moments'
 SCREENS = (['n_notice_paper', 'n_notice_paper_short'] if NOTICES else
-           ['e_entrance_1500', 'b_battery_6400', 'n_notice_paper'] if MOMENTS else
+           ['e_entrance_1500', 'b_battery_1110', 'b_battery_6400', 'n_notice_intro_2120', 'n_notice_paper', 'p11_setting'] if MOMENTS else
            ['q2_info', 'w6_add_join', 's6b_no_wifi', 's6e_rec_saved'] if WIFI else
            ['q3_info', 'y1_phone_wait', 'y2_phone_code', 'q3b_info_phone_linked', 'p_phone_only_on', 's6e_phone_only_waiting'] if KIND == 'phone' else
            ['m1_launcher', 'n2_record_2', 'p0_setting', 'q0_info', 'p1_face_picker', 'f3b_neddy_1010', 'q3a_actions', 'q4_screen_off_notice'])   # the numbers, in order

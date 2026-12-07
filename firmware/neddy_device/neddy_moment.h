@@ -190,29 +190,13 @@ static bool moEntranceDraw(uint32_t t) {
 }
 
 // ---- the knock, and the low battery
-// Neddy walks up to the glass and knocks twice. The drawn clip can't show glass, so the watch sells it, as an animator would: at each
-// knock a ring ripples out from his knuckles across the glass, the picture jolts a couple of pixels, and the sketch plays a glassy
-// "tink" (moTinkDue). Then, for a low battery, he droops, yawns and points at a battery drawn beside him that needs filling, with how
-// much is left above. The knocks are at the clip's frames 11 and 17 (half a second apart), his knuckles at (186, 96) in the frame
-// (measured from the art: his raised hand, on the right).
-#define MO_KNOCK_A 11
-#define MO_KNOCK_B 17
-#define MO_KNUCKLE_X 186
-#define MO_KNUCKLE_Y 96
-#define MO_BAT_TEXT_BOTTOM 156                    // the words above stay put; only the rows below this change while he's tired
-static struct { int bat, frame, clip; uint32_t knockAt[2]; bool knocked[2]; bool worded; } moBat;
-static int moTinkDue = 0;                         // a knock just landed: the sketch plays a tink and sets this back to 0
-static uint32_t moKnockLength() { return (uint32_t)MO_CLIPS[MO_KNOCK].count * 1000 / MO_CLIPS[MO_KNOCK].fps; }
-static uint32_t moTiredLength() { return (uint32_t)MO_CLIPS[MO_TIRED].count * 1000 / MO_CLIPS[MO_TIRED].fps; }
-#define MO_BAT_GAP_MS 150                         // black between the knock and the battery (a cut, as in a film)
-#define MO_BAT_HOLD_MS 2200                       // how long the battery stays once he has pointed at it
-#define MO_BAT_SHOW_FRAME 14                      // the tired clip's frame where his arm starts to point: the battery pops in
-static uint32_t moBatteryLength() { return moKnockLength() + MO_BAT_GAP_MS + moTiredLength() + MO_BAT_HOLD_MS; }
-static void moBatteryStart(int bat) {
-  memset(&moBat, 0, sizeof(moBat));
-  moBat.bat = bat < 0 ? 0 : bat > 100 ? 100 : bat; moBat.frame = -1; moBat.clip = -1;
-  moTinkDue = 0;
-}
+// Neddy walks up to the glass and knocks three times: "tink, tink, tink". In the clip his knuckles curl onto the glass at frames 8
+// and 13 (his fingers bend towards us); the watch plays the swing between them (frames 9 to 13) once more for the third knock, so the
+// three are evenly spaced, about 0.4 s apart, then he lowers his hand (frames 14 to 21; later in the clip he would knock again).
+// The drawn clip can't show glass, so the watch sells it, as an animator would: at each knock a ring ripples out from his knuckles
+// across the glass, the picture jolts a couple of pixels, and the sketch plays a glassy "tink" (moTinkDue). Then, for a low battery,
+// he droops, yawns and points at a battery drawn beside him that needs filling, with how much is left above. His knuckles are at
+// (186, 96) in the frame (measured from the art: his raised hand, on the right).
 // A ring on the glass, drawn over everything (it's on the glass, in front of him): a bright outer edge and a dark inner one, as a
 // ripple in glass bends the light, so it shows over his cream body as well as over black. Fades as it grows.
 static void moRipple(float cx, float cy, float rad, float bright) {
@@ -234,6 +218,50 @@ static void moRipple(float cx, float cy, float rad, float bright) {
     }
     moCanvas[y * UI_W + x] = (uint16_t)(((r > 31 ? 31 : r) << 11) | ((g > 63 ? 63 : g) << 5) | (b > 31 ? 31 : b));
   }
+}
+static const uint8_t MO_KN_SEQ[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21 };
+#define MO_KN_STEPS ((int)sizeof(MO_KN_SEQ))
+#define MO_KN_HITS 3
+static const uint8_t MO_KN_HIT[MO_KN_HITS] = { 8, 13, 18 };        // the steps where a knuckle meets the glass (frames 8, 13, 13)
+#define MO_KNUCKLE_X 186
+#define MO_KNUCKLE_Y 96
+#define MO_BAT_TEXT_BOTTOM 156                    // the words above stay put; only the rows below this change while he's tired
+static int moTinkDue = 0;                         // a knock just landed: the sketch plays a tink and sets this back to 0
+struct MoKnock { int first, frame; uint32_t at[MO_KN_HITS]; bool hit[MO_KN_HITS]; };
+static void moKnockStart(MoKnock &k, int first) { memset(&k, 0, sizeof(k)); k.first = first; k.frame = -1; moTinkDue = 0; }
+static uint32_t moKnockLength(int first = 0) { return (uint32_t)(MO_KN_STEPS - first) * 1000 / MO_CLIPS[MO_KNOCK].fps; }
+// Draws the knock full screen at t ms after it started (at step k.first). False if a frame couldn't be read.
+static bool moKnockDraw(MoKnock &k, uint32_t t) {
+  const MoClip &c = MO_CLIPS[MO_KNOCK];
+  int s = k.first + (int)(t * c.fps / 1000); if (s >= MO_KN_STEPS) s = MO_KN_STEPS - 1;
+  const int f = MO_KN_SEQ[s];
+  if (f != k.frame) { if (!moDecode(MO_KNOCK, f)) return false; k.frame = f; }
+  for (int i = 0; i < MO_KN_HITS; i++) if (s >= MO_KN_HIT[i] && !k.hit[i]) { k.hit[i] = true; k.at[i] = t; moTinkDue = 1; }
+  int sx = UI_CX - c.w / 2, sy = UI_CY - c.h / 2;
+  for (int i = 0; i < MO_KN_HITS; i++) if (k.hit[i] && t - k.at[i] < 90) { sx += (t - k.at[i]) < 45 ? -3 : 2; sy += 2; }   // the jolt
+  memset(moCanvas, 0, (size_t)UI_W * UI_H * 2);
+  moPutSprite(MO_KNOCK, sx, sy);
+  for (int i = 0; i < MO_KN_HITS; i++) {
+    if (!k.hit[i]) continue;
+    const float age = (t - k.at[i]) / 1000.0f;
+    if (age > 0.5f) continue;
+    const float q = age / 0.5f;
+    moRipple(sx + MO_KNUCKLE_X, sy + MO_KNUCKLE_Y, 10 + 110 * q, (1 - q) * 0.9f);
+    if (q < 0.6f) moRipple(sx + MO_KNUCKLE_X, sy + MO_KNUCKLE_Y, 6 + 60 * q, (1 - q / 0.6f) * 0.5f);
+  }
+  uiOut.blit(0, 0, UI_W, UI_H, moCanvas);
+  return true;
+}
+static struct { int bat, frame, clip; bool worded; MoKnock knock; } moBat;
+static uint32_t moTiredLength() { return (uint32_t)MO_CLIPS[MO_TIRED].count * 1000 / MO_CLIPS[MO_TIRED].fps; }
+#define MO_BAT_GAP_MS 150                         // black between the knock and the battery (a cut, as in a film)
+#define MO_BAT_HOLD_MS 2200                       // how long the battery stays once he has pointed at it
+#define MO_BAT_SHOW_FRAME 14                      // the tired clip's frame where his arm starts to point: the battery pops in
+static uint32_t moBatteryLength() { return moKnockLength() + MO_BAT_GAP_MS + moTiredLength() + MO_BAT_HOLD_MS; }
+static void moBatteryStart(int bat) {
+  memset(&moBat, 0, sizeof(moBat));
+  moBat.bat = bat < 0 ? 0 : bat > 100 ? 100 : bat; moBat.frame = -1; moBat.clip = -1;
+  moKnockStart(moBat.knock, 0);
 }
 static void moFillRect(int x, int y, int w, int h, uint16_t c) {
   for (int r = y; r < y + h; r++) { if (r < 0 || r >= UI_H) continue; for (int k = x; k < x + w; k++) if (k >= 0 && k < UI_W) moCanvas[r * UI_W + k] = c; }
@@ -259,25 +287,8 @@ static bool moBatteryDraw(uint32_t t) {
   if (t >= moBatteryLength()) return false;
   const uint32_t knockEnd = moKnockLength(), tiredAt = knockEnd + MO_BAT_GAP_MS;
   if (t < knockEnd) {                                                             // the knock, in the middle of the screen
-    const MoClip &c = MO_CLIPS[MO_KNOCK];
-    int f = (int)(t * c.fps / 1000); if (f >= c.count) f = c.count - 1;
-    if (f != moBat.frame || moBat.clip != MO_KNOCK) { if (!moDecode(MO_KNOCK, f)) return false; moBat.frame = f; moBat.clip = MO_KNOCK; }
-    const int ks[2] = { MO_KNOCK_A, MO_KNOCK_B };
-    for (int i = 0; i < 2; i++) if (f >= ks[i] && !moBat.knocked[i]) { moBat.knocked[i] = true; moBat.knockAt[i] = t; moTinkDue = 1; }
-    int sx = UI_CX - c.w / 2, sy = UI_CY - c.h / 2;
-    for (int i = 0; i < 2; i++) if (moBat.knocked[i] && t - moBat.knockAt[i] < 90) { sx += (t - moBat.knockAt[i]) < 45 ? -3 : 2; sy += 2; }   // the jolt
-    memset(moCanvas, 0, (size_t)UI_W * UI_H * 2);
-    moPutSprite(MO_KNOCK, sx, sy);
-    for (int i = 0; i < 2; i++) {
-      if (!moBat.knocked[i]) continue;
-      const float age = (t - moBat.knockAt[i]) / 1000.0f;
-      if (age > 0.5f) continue;
-      const float k = age / 0.5f;
-      moRipple(sx + MO_KNUCKLE_X, sy + MO_KNUCKLE_Y, 10 + 110 * k, (1 - k) * 0.9f);
-      if (k < 0.6f) moRipple(sx + MO_KNUCKLE_X, sy + MO_KNUCKLE_Y, 6 + 60 * k, (1 - k / 0.6f) * 0.5f);
-    }
-    uiOut.blit(0, 0, UI_W, UI_H, moCanvas);
-    return true;
+    moBat.clip = MO_KNOCK;
+    return moKnockDraw(moBat.knock, t);
   }
   if (t < tiredAt) {                                                              // the cut
     if (moBat.clip != -2) { memset(moCanvas, 0, (size_t)UI_W * UI_H * 2); uiOut.blit(0, 0, UI_W, UI_H, moCanvas); moBat.clip = -2; }
@@ -313,44 +324,23 @@ static void moPeekDraw(int x, int y) {
   const MoClip &c = MO_CLIPS[MO_PEEK];
   uiOut.blit(x & ~1, y & ~1, c.w, c.h, moSprite);
 }
-// The intro: the knock's middle (frames 6 to 22: his fist comes up, two knocks), a cut, then the blank sheet rises from below with him
-// holding it, with a little overshoot, to exactly where the card will draw it; then the card writes the notice on it.
+// The intro: the knock from step 6 (his hand comes up, three knocks), a cut, then the blank sheet rises from below with him holding it,
+// with a little overshoot, to exactly where the card will draw it; then the card writes the notice on it.
 #define MO_NI_FIRST 6
-#define MO_NI_LAST 22
 #define MO_NI_RISE_MS 520
-static struct { int frame, phase; uint32_t knockAt[2]; bool knocked[2]; int px, py, pw, peekTop; } moNi;
-static uint32_t moNoticeKnockLength() { return (uint32_t)(MO_NI_LAST - MO_NI_FIRST + 1) * 1000 / MO_CLIPS[MO_KNOCK].fps; }
+static struct { int phase; MoKnock knock; int px, py, pw, peekTop; } moNi;
+static uint32_t moNoticeKnockLength() { return moKnockLength(MO_NI_FIRST); }
 static uint32_t moNoticeIntroLength() { return moNoticeKnockLength() + MO_BAT_GAP_MS + MO_NI_RISE_MS; }
 static void moNoticeIntroStart(int paperX, int paperY, int paperW, int peekTop) {
   memset(&moNi, 0, sizeof(moNi));
-  moNi.frame = -1; moNi.px = paperX; moNi.py = paperY; moNi.pw = paperW; moNi.peekTop = peekTop;
-  moTinkDue = 0;
+  moNi.px = paperX; moNi.py = paperY; moNi.pw = paperW; moNi.peekTop = peekTop;
+  moKnockStart(moNi.knock, MO_NI_FIRST);
 }
 static bool moNoticeIntroDraw(uint32_t t) {
   if (!moMemory()) return false;
   if (t >= moNoticeIntroLength()) return false;
   const uint32_t knockEnd = moNoticeKnockLength();
-  if (t < knockEnd) {
-    const MoClip &c = MO_CLIPS[MO_KNOCK];
-    int f = MO_NI_FIRST + (int)(t * c.fps / 1000); if (f > MO_NI_LAST) f = MO_NI_LAST;
-    if (f != moNi.frame) { if (!moDecode(MO_KNOCK, f)) return false; moNi.frame = f; }
-    const int ks[2] = { MO_KNOCK_A, MO_KNOCK_B };
-    for (int i = 0; i < 2; i++) if (f >= ks[i] && !moNi.knocked[i]) { moNi.knocked[i] = true; moNi.knockAt[i] = t; moTinkDue = 1; }
-    int sx = UI_CX - c.w / 2, sy = UI_CY - c.h / 2;
-    for (int i = 0; i < 2; i++) if (moNi.knocked[i] && t - moNi.knockAt[i] < 90) { sx += (t - moNi.knockAt[i]) < 45 ? -3 : 2; sy += 2; }
-    memset(moCanvas, 0, (size_t)UI_W * UI_H * 2);
-    moPutSprite(MO_KNOCK, sx, sy);
-    for (int i = 0; i < 2; i++) {
-      if (!moNi.knocked[i]) continue;
-      const float age = (t - moNi.knockAt[i]) / 1000.0f;
-      if (age > 0.5f) continue;
-      const float k = age / 0.5f;
-      moRipple(sx + MO_KNUCKLE_X, sy + MO_KNUCKLE_Y, 10 + 110 * k, (1 - k) * 0.9f);
-      if (k < 0.6f) moRipple(sx + MO_KNUCKLE_X, sy + MO_KNUCKLE_Y, 6 + 60 * k, (1 - k / 0.6f) * 0.5f);
-    }
-    uiOut.blit(0, 0, UI_W, UI_H, moCanvas);
-    return true;
-  }
+  if (t < knockEnd) return moKnockDraw(moNi.knock, t);
   if (t < knockEnd + MO_BAT_GAP_MS) {
     if (moNi.phase != 1) { memset(moCanvas, 0, (size_t)UI_W * UI_H * 2); uiOut.blit(0, 0, UI_W, UI_H, moCanvas); moNi.phase = 1; }
     return true;

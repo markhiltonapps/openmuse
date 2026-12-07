@@ -972,3 +972,8 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   Clips on the page carry captions that never promise what they don't show (no "whoosh" on a silent clip; "from the watch's
   software", not "real screens", until it's tried on the real watch). Headless Chromium won't repaint a paused video after a seek:
   screenshot clips while they play. A sideways swipe row hides its scrollbar, so keep it to widths where people swipe (≤760 px).
+- **Sound timed to art must be timed to what the art does (2026-12-07):** the knock's tinks were set to frames where his hand was open
+  and still, and the speaker amplifier (asleep under battery saver) swallowed the first ~100 ms, so the owner heard one "dink" of two.
+  Find the contact frames by looking (a close-up sheet of the hand), loop a stroke for more hits only when its ends match (measure
+  the jump), and wake the amplifier when a moment starts. A demo that borrows the one heads-up slot must put the real one aside and
+  give it back, and its sample must never reach the server.

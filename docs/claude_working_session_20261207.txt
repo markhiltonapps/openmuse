@@ -147,3 +147,39 @@ Owner asked to put the watch animations on the home page; chose "Both" and "Comi
 - Help: no change (the watch moments topic already covers the behaviour; this is the marketing page).
 - Known/pending: the page's sea backdrop video still has no pause control (was so before; worth a page-wide "Pause motion"). A faint smoke
   wisp stays beside his hand in the landed frame.
+
+== Three knocks, knocking again, and a Demo (owner: "dink, dink, dink"; "a demo mode somewhere in the settings") ==
+Why he knocked "once": the tinks were timed to clip frames 11 and 17, where his hand is open and still (his fingers curl onto the
+glass at frames 8 and 13), and with battery saver on the speaker amplifier sleeps until sound arrives, losing the first ~100 ms, which
+swallowed the first tink.
+- Three knocks (firmware/neddy_device/neddy_moment.h): the knock plays clip frames 0..13, the swing 9..13 again, then 14..21; tinks
+  on steps 8, 13, 18 (about 0.42 s apart), each with the ripple and jolt. One shared moKnockDraw for the low-battery moment and the
+  notice intro. speakerWake() in the sketch wakes the amplifier as each moment starts (the whoosh too).
+- Knocking again (owner chose "when you look"): a heads-up still unanswered comes back with three knocks each time they wake the
+  screen, up to 3 times, plus once 30 s after it came if the screen is still on (bright or dimmed, never dark); not during a
+  conversation, the menu or a recording; the same heads-up resent by the server (a reconnect) doesn't count as a wake. Its knocks
+  are heard if the heads-up came with its sound on (neddy_ui.h: uiNoticeAgain/Woke/Nudge/Knocks/Nudged/Since, uiNoticeNudgeTick).
+- Demo (owner chose "play once, then clock"): Settings, the last page, PLAY DEMO, or "show me a demo on my watch" (manage_devices
+  do 'demo', after the answer has played). About 20 s: the entrance with its whoosh, three knocks and a sample heads-up on paper
+  ("Demo: This is a heads-up", never sent to Neddy), the low-battery knock at a sample 18%, then the usual screen. A tap or either
+  button stops it; a real heads-up waiting is put aside and comes back; one arriving ends it. Plays even on Animation Saver; muted
+  is silent; its knocks are heard even with the notice sound off.
+- Server: devices.ts do 'demo', the notices wording for knocking again, "Settings, Phone only (the page before Demo)".
+- Help: watch-moments (6 marks: entrance, a knock, the battery, the sheet rising, the notice, the Demo page), watch-notices (three
+  knocks, knocking again), phone topic's "last page" wording. Pictures retaken: watch-moments, watch-screens and watch-phone (the
+  Settings page dots now count 12).
+- Website: the watch section's battery and notice clips regenerated with three knocks.
+- Tests: touch_test (knock again: three wakes knock, the fourth doesn't; a resend doesn't; 30 s once; dark stays dark), 256/259
+  checks, 0 failed; ui_sim 3 knocks in both moments, 0 odd windows; device-idle test for the demo action; real arduino-cli build of
+  the round watch (globals 99,300 bytes); arduino names check ok. The 2.06 real build still needs its board header (not installed).
+- To check on the real watch: three tinks heard (with battery saver on), knocks again after waking, the 30 s knock, the Demo from
+  Settings and by voice, a tap stopping each part, a real heads-up surviving a demo.
+- Review round 1 found: the demo's sample title split at its colon and cut the message off (now "A demo heads-up", one Got it);
+  anything that lit the clock face (a Wi-Fi drop, a server card) counted as "they looked" and made him knock (now only their own
+  touch, double tap, small button or raised wrist: uiWokeByPerson, honoured for 2 s); the knock again swallowed the press that woke
+  the watch, so hold-to-talk failed (it now waits until nothing is held, and a press that became talking cancels it uncounted); the
+  big button didn't stop the battery moment or a notice's knocks (momentPwr, and that press isn't also the menu; during the demo the
+  big button only stops it); the heads-up the demo put aside came back even if answered meanwhile, and one arriving during the
+  entrance didn't end the demo (both fixed; the real one now returns on the next wake, not under the finger that stopped the demo);
+  no Wi-Fi: the demo skips the sample; a recording ends it; knocking again is silent after the heads-up's first hour; Help says
+  "a tap or either button", and that the demo plays even on Saver; the agent's text covers Saver and a muted watch.

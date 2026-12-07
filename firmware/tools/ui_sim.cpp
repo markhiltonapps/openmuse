@@ -466,12 +466,12 @@ int main(int argc, char **argv) {
            (blitPixels - px0) * 2.0 / 1024 / shown);
     if (moEntranceDraw(len)) printf("ENTRANCE CHECK FAILED: still drawing after its end\n");
   }
-  // 18. The low battery: the knock (with its two tinks), the cut, then tired beside the battery with what's left above it.
+  // 18. The low battery: the knock (with its three tinks), the cut, then tired beside the battery with what's left above it.
   {
     for (int i = 0; i < UI_W * UI_H; i++) fb[i] = 0;
     moBatteryStart(18);
     const uint32_t len = moBatteryLength();
-    static const uint32_t keep[] = { 600, 1000, 1080, 1500, 1600, 3500, 4500, 5000, 6400 };
+    static const uint32_t keep[] = { 690, 1110, 1530, 1800, 3500, 4500, 5000, 6400 };
     int tinks = 0;
     for (uint32_t t = 0; t < len; t += 33) {
       if (!moBatteryDraw(t)) { printf("BATTERY CHECK FAILED: stopped at %u ms of %u\n", t, len); break; }
@@ -479,7 +479,7 @@ int main(int argc, char **argv) {
       for (uint32_t k : keep) if (t <= k && k < t + 33) { char nm[40]; snprintf(nm, sizeof nm, "b_battery_%04u", k); save(dir, nm); }
     }
     printf("battery moment: %u ms, %d knocks heard\n", len, tinks);
-    if (tinks != 2) printf("BATTERY CHECK FAILED: %d knocks, not 2\n", tinks);
+    if (tinks != 3) printf("BATTERY CHECK FAILED: %d knocks, not 3\n", tinks);
   }
   // 19. A notice on paper: Neddy brings it (the knock, the sheet rising), then the card writes it on the sheet he holds.
   {
@@ -492,19 +492,23 @@ int main(int argc, char **argv) {
     moNoticeIntroStart(x, y, w, peekTop);
     const uint32_t len = moNoticeIntroLength();
     int tinks = 0;
-    static const uint32_t keep[] = { 500, 1250, 1500, 1800 };
+    static const uint32_t keep[] = { 190, 610, 1030, 2120 };
     for (uint32_t t = 0; t < len; t += 33) {
       if (!moNoticeIntroDraw(t)) { printf("NOTICE CHECK FAILED: the intro stopped at %u ms of %u\n", t, len); break; }
       if (moTinkDue) { tinks++; moTinkDue = 0; }
       for (uint32_t k : keep) if (t <= k && k < t + 33) { char nm[40]; snprintf(nm, sizeof nm, "n_notice_intro_%04u", k); save(dir, nm); }
     }
-    if (tinks != 2) printf("NOTICE CHECK FAILED: %d knocks, not 2\n", tinks);
+    if (tinks != 3) printf("NOTICE CHECK FAILED: %d knocks, not 3\n", tinks);
     uiNoticeIntro = false; uiAll = true; uiTick(990000 + len + 40); save(dir, "n_notice_paper");
     // Seen before: straight to its sheet, no knock.
     uiClearCard(); uiNoticeWant = true; uiTick(990000 + len + 80); uiTick(990000 + len + 120);
     if (uiNoticeIntro) printf("NOTICE CHECK FAILED: a notice already brought asked for the knock again\n");
     uiShowNotice(990000 + len + 200, "pp2", "Add the receipt for Joe's Diner?", "", false, "Neddy", false, 600);
     uiNoticeIntro = false; uiAll = true; uiTick(990000 + len + 260); save(dir, "n_notice_paper_short");
+    uiNoticeAct(UI_NOTICE_DISMISS);
+    // The demo's sample heads-up (the same words as demoLoop in the sketch): it must fit whole.
+    uiShowNotice(990000 + len + 400, "demo", "A demo heads-up", "When something needs you, I knock and hold it up like this.", false, "Neddy", false, 0);
+    uiNoticeIntro = false; uiAll = true; uiTick(990000 + len + 460); save(dir, "n_demo_card");
     uiNoticeAct(UI_NOTICE_DISMISS); uiOut.peek = nullptr;
   }
 #endif

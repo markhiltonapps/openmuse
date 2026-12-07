@@ -473,6 +473,21 @@ static char uiNoticeIntroId[16] = "";
 static bool uiNoticeOnPaper = false;     // the card showing is on paper: decided once as it appears, so its drawing and its touch areas
                                          // never disagree (a change of Settings > Animation applies from the next notice)
 static bool uiNoticeWant = false;   // show the notice card again at the next chance: it arrived, the watch woke, or a conversation ended
+// Knocking again (owner, 2026-12-07): a heads-up still unanswered comes back with Neddy knocking again each time they wake the screen,
+// up to UI_REKNOCKS times, and once UI_NUDGE_MS after it came if the screen is still on (bright or dimmed, never dark: he doesn't wake
+// a dark screen by himself). uiNoticeAgain tells the sketch the intro it plays is one of these, not the heads-up arriving.
+#define UI_REKNOCKS 3
+#define UI_NUDGE_MS 30000UL
+static bool uiNoticeAgain = false;
+static uint32_t uiNoticeWokeAt = 0; // when the person themselves last woke the watch (a touch, a double tap, the small button, a raised
+                                    // wrist): only that counts as looking. A Wi-Fi drop, a server card or the watch's own wake doesn't.
+static bool uiNoticeNudge = false;  // the card is coming back because of the knock 30 s after it came
+static bool uiNoticeAgainWant = false, uiNoticeAgainNudge = false;   // a knock again is due: it waits until nothing is held
+static uint32_t uiNoticeAgainAt = 0;
+static int uiNoticeKnocks = 0;      // knocks again so far for this heads-up
+static bool uiNoticeNudged = false; // the 30 s knock is done (or wasn't wanted)
+static uint32_t uiNoticeSince = 0;  // when this heads-up first came
+static void uiWokeByPerson(uint32_t ms) { uiNoticeWokeAt = ms ? ms : 1; }
 struct UiCard {
   bool on;
   int kind;
@@ -1116,7 +1131,8 @@ static uint16_t uiPaperColour = uiRgb(237, 220, 215);   // the sketch sets it to
 static constexpr uint16_t UI_INK = uiRgb(42, 47, 69), UI_INK_SOFT = uiRgb(84, 90, 112), UI_INK_LABEL = uiRgb(122, 120, 138);   // blue-black ink
 #define UI_PP_DX 80                              // the buttons' middles, either side of the sheet's middle
 #define UI_PP_HW 70                              // half a button's width (the touch area is the same)
-static bool uiPaperWanted() { return uiOut.peek != nullptr && uiFpsLevel > 0; }   // for the next notice
+static bool uiPaperForce = false;                 // the demo: its sample is on paper even with Animation on Saver
+static bool uiPaperWanted() { return uiOut.peek != nullptr && (uiFpsLevel > 0 || uiPaperForce); }   // for the next notice
 static bool uiPaper() { return uiNoticeOnPaper && uiOut.peek != nullptr; }        // the one showing
 static int uiNbScreenY() { return uiPaper() ? UI_PP_BY + UI_NB_OY : UI_NB_SCREEN_Y; }
 static int uiNbLaterX() { return uiPaper() ? UI_NB_CX - UI_PP_DX + UI_NB_OX : UI_NB_LATER_X; }
@@ -1428,7 +1444,7 @@ static void uiRaise(uint32_t ms) {
   if (uiDimmed) { uiDimmed = false; uiIdleSince = ms; uiLastActive = ms; did = true; }   // the idle face stays, bright, and its dimming wait starts again
   if (uiRec.state == UI_RECS_RUN && uiRec.dimmed) { uiRec.dimmed = false; uiRec.lastTouch = ms; did = true; }
   if (did) { uiRaises++; if (uiOut.brightness) uiOut.brightness(uiFullLevel()); }
-  if (did && uiNotice.on) uiActivity(ms);                  // ...except with a notice waiting: raising the wrist is how they look at it
+  if (did && uiNotice.on) { uiWokeByPerson(ms); uiActivity(ms); }   // ...except with a notice waiting: raising the wrist is how they look at it
 }
 // The recording mode (chosen on the Record pages, kept for a double press of PWR): 0 voice note, 1 idea, 2 meeting, 3 dream.
 static int uiRecMode = 2;
@@ -1789,14 +1805,30 @@ static void uiNoticeCard(uint32_t ms) {
   uiNoticeOnPaper = uiPaperWanted();
   if (uiPaper() && strcmp(uiNoticeIntroId, uiNotice.id) != 0) {   // new: Neddy brings it first (the sketch plays that, then the card shows)
     uiCopyTrim(uiNoticeIntroId, sizeof(uiNoticeIntroId), uiNotice.id);
-    uiNoticeIntro = true;
+    uiNoticeIntro = true; uiNoticeAgain = false;
+  } else if (uiPaper() && (uiNoticeNudge || (uiNoticeWokeAt && ms - uiNoticeWokeAt < 2000 && uiNoticeKnocks < UI_REKNOCKS))) {
+    uiNoticeAgainWant = true; uiNoticeAgainNudge = uiNoticeNudge; uiNoticeAgainAt = ms;   // still unanswered: he knocks again (uiNoticeAgainTick)
   }
+  uiNoticeWokeAt = 0; uiNoticeNudge = false;
+}
+// A knock again starts only once nothing is held: the press or touch that woke the watch is theirs (to talk, to hold the sheet and
+// ask, to double-click for the menu), never swallowed by the knock. If it became talking, or it's still held after 2.5 s, or the card
+// went, there's no knock (and it isn't counted).
+static void uiNoticeAgainTick(uint32_t ms) {
+  if (!uiNoticeAgainWant) return;
+  if (!(uiCard.on && uiCard.kind == UI_CARD_NOTICE) || uiMode != UI_READY || uiTouchTalk || uiBootTalking || uiTchHold || uiNoticeIntro) { uiNoticeAgainWant = false; return; }
+  if (uiTchWas || uiBootDown) { if (ms - uiNoticeAgainAt > 2500) uiNoticeAgainWant = false; return; }
+  uiNoticeAgainWant = false;
+  if (!uiNoticeAgainNudge) uiNoticeKnocks++;
+  uiNoticeIntro = true; uiNoticeAgain = true;
 }
 // Can the notice card take the screen now? Not over a conversation, the menu, a recording or another card.
 static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff; }
 // `ttl` = seconds it still matters (0 = not said); `from` = who sent it; `later` = Later is offered.
 static void uiShowNotice(uint32_t ms, const char *id, const char *title, const char *body, bool urgent,
                          const char *from = "", bool later = true, uint32_t ttl = 0) {
+  const bool fresh = !uiNotice.on || strcmp(uiNotice.id, id) != 0;
+  if (fresh) { uiNoticeSince = ms ? ms : 1; uiNoticeKnocks = 0; uiNoticeNudged = false; }
   uiNotice.on = true;
   uiCopyTrim(uiNotice.id, sizeof(uiNotice.id), id);
   uiCopyTrim(uiNotice.title, sizeof(uiNotice.title), title);
@@ -1809,6 +1841,17 @@ static void uiShowNotice(uint32_t ms, const char *id, const char *title, const c
   if (uiIdleOn || uiScreenOff) uiActivity(ms);
   if (uiCard.on && uiCard.kind != UI_CARD_MENU && uiMode == UI_READY) uiCard.on = false;   // a stale card gives way
   if (uiNoticeRoom()) uiNoticeCard(ms); else uiNoticeWant = true;
+}
+// The one knock UI_NUDGE_MS after a heads-up came, if it's still unanswered and the screen is still on (bright or dimmed). Over the
+// clock face it brings the card back; over the card itself he knocks again. Not while they're talking, in the menu or recording (then
+// it's simply skipped), and never on a dark screen (then only waking it brings the knock).
+static void uiNoticeNudgeTick(uint32_t ms) {
+  if (!uiNotice.on || uiNoticeNudged || !uiNoticeSince || ms - uiNoticeSince < UI_NUDGE_MS) return;
+  uiNoticeNudged = true;
+  if (uiScreenOff || !uiNoticeOnPaper || !uiPaperWanted() || uiMode != UI_READY || uiRec.state != UI_RECS_OFF || uiNoticeIntro) return;
+  if (uiCard.on && uiCard.kind == UI_CARD_NOTICE) { uiActivity(ms); uiNoticeAgainWant = true; uiNoticeAgainNudge = true; uiNoticeAgainAt = ms; return; }
+  if (uiCard.on || !uiIdleOn) return;                                    // another card, or busy: skipped
+  uiActivity(ms); uiNoticeNudge = true;                                  // the clock face gives way to the card, and he knocks
 }
 // The server took it back (answered on another watch, or past its time).
 static void uiNoticeClear(const char *id) {
@@ -1857,6 +1900,7 @@ static bool uiDarkTouch(uint32_t ms, bool down, int x, int y) {   // true: the t
     else if (uiDark.tapAt && ms - uiDark.tapAt < UI_DARK_GAP_MS) {
       uiDark.tapAt = 0;
       uiTchWas = false;
+      uiWokeByPerson(ms);
       uiActivity(ms);                                               // the second tap: the screen comes back
     } else uiDark.tapAt = ms;
   }
@@ -1874,6 +1918,7 @@ static void uiTouch(uint32_t ms, bool down, int x, int y) {
   if (uiMenuOn() || uiSt.was) { uiShellTouch(ms, down, x, y); uiTchWas = down; return; }   // the launcher and its pages have their own gestures
   // A touch that wakes the watch with a notice waiting only shows the notice (it mustn't land on it and clear it at once).
   bool wakesToNotice = down && !uiTchWas && uiNotice.on && (uiIdleOn || uiScreenOff);
+  if (down && !uiTchWas && (uiIdleOn || uiScreenOff || uiDimmed)) uiWokeByPerson(ms);   // they touched the clock face: they're looking
   if (down) { uiActivity(ms); if (uiCard.on && uiCard.kind == UI_CARD_MENU) uiCard.since = ms; }
   if (down && !uiTchWas) {                           // a finger just touched
     uiTchDownAt = ms; uiTchX0 = uiTchX = x; uiTchY0 = uiTchY = y; uiTchMove = 0;
@@ -2608,7 +2653,9 @@ static void uiTick(uint32_t ms) {
   if (uiLookupOn) uiActivity(ms);                   // a look-up in progress is activity: the idle face doesn't take over meanwhile
   if (uiCard.on && ms - uiCard.since >= uiCardMs()) { bool face = uiCard.thenFace; uiClearCard(); if (face) uiShowFaceNow(ms); }
   if (uiNotice.on && uiNotice.until && (int32_t)(ms - uiNotice.until) >= 0) uiNoticeClear(uiNotice.id);   // its time is up
+  uiNoticeNudgeTick(ms);
   if (uiNoticeWant && uiNotice.on && uiNoticeRoom()) uiNoticeCard(ms);   // a notice still unanswered, back after a wake or a conversation
+  uiNoticeAgainTick(ms);
   uiIdleTick(ms);
   bool wantSmall = uiCard.on || uiIdleOn || ((uiWords[0] || uiHeard[0]) && uiMode != UI_LISTEN && uiMode != UI_LINK);
   if (wantSmall != uiSmall) { uiSmall = wantSmall; uiAll = true; }
