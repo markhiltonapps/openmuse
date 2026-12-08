@@ -832,19 +832,22 @@
   onScroll();
 })();
 </script>
-<!-- Ask Neddy: the website chat (a Votel.ai agent that answers from the site and the Help guide). Bottom left, so it never meets
-     the corner guide on the right. -->
+<!-- Ask Neddy: the website's globe (a Votel.ai voice agent with a written transcript, answering from the site and the Help guide).
+     Bottom left, so it never meets the corner guide on the right. -->
 <script>
   (function(w,d,s,l,i){
     w[l]=w[l]||[];
     w[l].config = {
-      "id": "widget-1796763063550-3qnts3d8g",
+      "id": "widget-1796765628127-12dncuir4",
       "name": "Ask Neddy",
       "enabled": true,
-      "widgetMode": "chat-voice",
+      "widgetMode": "orb-transcript",
       "theme": "dark",
       "primaryColor": "#3d86f0",
       "textColor": "#ffffff",
+      "orbBackgroundColor": "#a8cbff",
+      "buttonBorderColor": "#f0eded",
+      "showOrbPanel": true,
       "fontFamily": "system",
       "customFontFamily": "",
       "fontSize": 15,
@@ -863,6 +866,32 @@
       "shortcutMessages": ["What can you do?", "How much does it cost?", "Is my data private?", "How do I get access?"],
       "targetDivId": "",
       "mountStrategy": "append",
+      "orbConfig": {
+        "sphereVisible": true,
+        "sphereSize": 3.8,
+        "sphereOpacity": 0.15,
+        "rimIntensity": 0.9,
+        "rimPower": 7.6,
+        "iridescence": 0,
+        "sphereColor1": "#e599e5",
+        "sphereColor2": "#4db3ff",
+        "blobCount": 24,
+        "distance": 3.1,
+        "intensity": 1.0,
+        "blurSize": 0.1,
+        "blobSize": 3,
+        "autoRotate": true,
+        "rotationSpeed": 0.01,
+        "floatSpeed": 1,
+        "pulseAmount": 0.06,
+        "orbSizeInactive": 48,
+        "orbSizeActive": 360,
+        "useGradientBackground": true,
+        "backgroundColor": "#000000",
+        "backgroundGradient": "linear-gradient(135deg,rgba(102, 126, 234, 0.12) 0%, #3366ff 50%, #764ba2 100%)",
+        "colors": ["#0896ff", "#03deb2", "#b0e4eb", "#ffffff"],
+        "layout": "nucleus"
+      },
       "autoOpen": false,
       "enableVisitorIdentity": true,
       "customCSS": "",
@@ -877,7 +906,7 @@
     j.async=true;
     j.src='https://agency.neatoventures.com/widget/embed.js?id='+i;
     f.parentNode.insertBefore(j,f);
-  })(window,document,'script','NocotelWidget','widget-1796763063550-3qnts3d8g');
+  })(window,document,'script','NocotelWidget','widget-1796765628127-12dncuir4');
 </script>
 </body>
 </html>

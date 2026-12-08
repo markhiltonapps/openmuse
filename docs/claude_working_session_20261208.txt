@@ -231,3 +231,9 @@ Ask Neddy on the website, and the bare address (owner, late evening)
   tab that had used the app. Now "/" is the website for everyone; only the installed app and sign-in links go to /app, and a
   signed-in device sees "Open Neddy" at the top. index.html moves the app's address to /app when "/?task=…" etc. opens it. Tested
   with the real Caddy config: visitor, signed-in (button "Open Neddy"), a tab that used the app, /?task=, /#login=, installed app.
+- Owner: use the GLOBE version of the chat. The Votel.ai agent now also runs on web voice (voice: Will, relaxed optimist, ElevenLabs;
+  owner's choice), and the home page uses its orb-transcript widget (widget-1796765628127-12dncuir4: a small "Ask Neddy" button with
+  the globe at the bottom left; opening it starts a voice call with the animated globe, mic, transcript toggle and End call). The
+  agent's tone now says not to read web addresses aloud. The earlier chat widget (widget-1796763063550-3qnts3d8g) is no longer on the
+  page (still in Votel.ai). Screenshots at 390x844 and 1440x900 looked at; the voice call itself wasn't heard here (no audio in the
+  sandbox), so the first real try is the owner's.
