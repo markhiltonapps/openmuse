@@ -2386,7 +2386,7 @@ footer a:hover {
 .guide {
   position: fixed;
   right: max(20px, env(safe-area-inset-right, 0px));
-  bottom: 20px;
+  bottom: 96px;
   z-index: 40;
   width: 80px;
   height: 100px;

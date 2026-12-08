@@ -237,3 +237,6 @@ Ask Neddy on the website, and the bare address (owner, late evening)
   agent's tone now says not to read web addresses aloud. The earlier chat widget (widget-1796763063550-3qnts3d8g) is no longer on the
   page (still in Votel.ai). Screenshots at 390x844 and 1440x900 looked at; the voice call itself wasn't heard here (no audio in the
   sandbox), so the first real try is the owner's.
+- Owner: the globe on the lower right. Moved it to bottom-right; the corner guide (screens 1440+) now sits above its button
+  (bottom 96px) and steps aside while the globe is open (NocotelWidget.isOpen and its open/close events). Checked at 390x844 and
+  1440x900: guide on, then off while the globe is open, then back on after it closes.

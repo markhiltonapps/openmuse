@@ -771,13 +771,15 @@
     var cur = -1, mid = vh * 0.5;
     gSecs.forEach((sec, i) => { var r = sec.getBoundingClientRect(); if (r.top <= mid && r.bottom > mid) cur = i; });
     var closeSeen = gCloseSec && gCloseSec.getBoundingClientRect().top < vh * 0.85;
-    var iw = window.innerWidth, y = window.scrollY || window.pageYOffset, show = iw >= 1440 && cur >= 0 && !closeSeen;
+    var askOpen = false;
+    try { askOpen = !!(window.NocotelWidget && window.NocotelWidget.isOpen && window.NocotelWidget.isOpen()); } catch (e) {}
+    var iw = window.innerWidth, y = window.scrollY || window.pageYOffset, show = iw >= 1440 && cur >= 0 && !closeSeen && !askOpen;
     // Never over anything people read or tap: he steps aside at once while his corner (bubble included) meets one, and
     // comes back only after his corner has been clear for a little scrolling, so he doesn't blink. Not while the pointer is on him.
     if (show && !guide.matches(':hover')) {
       var bub = guide.querySelector('.guide-bubble').offsetHeight || 40;
-      var gl = iw - 20 - 128, gt = vh - 20 - 100 - bub - 6;
-      var busy = gBusy.some((el) => { var r = el.getBoundingClientRect(); return r.width > 0 && r.right > gl && r.bottom > gt && r.left < iw - 20 && r.top < vh - 20; });
+      var gl = iw - 20 - 128, gt = vh - 96 - 100 - bub - 6;
+      var busy = gBusy.some((el) => { var r = el.getBoundingClientRect(); return r.width > 0 && r.right > gl && r.bottom > gt && r.left < iw - 20 && r.top < vh - 96; });
       if (busy) gClearAt = null; else if (gClearAt === null) gClearAt = y;
       show = !busy && (guide.classList.contains('on') || Math.abs(y - gClearAt) > 160);
     }
@@ -792,6 +794,14 @@
     }
     guide.classList.toggle('on', show);
   }
+  // The globe (Ask Neddy) shares the corner: the guide steps aside while it's open.
+  var askHooked = false;
+  function hookAsk() {
+    if (askHooked || !window.NocotelWidget || !window.NocotelWidget.on) return;
+    askHooked = true;
+    try { window.NocotelWidget.on('open', ask); window.NocotelWidget.on('close', ask); } catch (e) {}
+  }
+  var askTries = 0, askTimer = setInterval(() => { hookAsk(); if (askHooked || ++askTries > 30) clearInterval(askTimer); }, 1000);
   if (guide) {
     guide.addEventListener('click', () => {
       var next = gNow >= 0 ? nextOf(gNow) : null;
@@ -833,7 +843,7 @@
 })();
 </script>
 <!-- Ask Neddy: the website's globe (a Votel.ai voice agent with a written transcript, answering from the site and the Help guide).
-     Bottom left, so it never meets the corner guide on the right. -->
+     Bottom right; the corner guide sits above its button and steps aside while it's open. -->
 <script>
   (function(w,d,s,l,i){
     w[l]=w[l]||[];
@@ -852,7 +862,7 @@
       "customFontFamily": "",
       "fontSize": 15,
       "labelFontWeight": 600,
-      "position": "bottom-left",
+      "position": "bottom-right",
       "companyName": "Neddy",
       "agentName": "Neddy",
       "buttonText": "Ask Neddy",
