@@ -240,3 +240,10 @@ Ask Neddy on the website, and the bare address (owner, late evening)
 - Owner: the globe on the lower right. Moved it to bottom-right; the corner guide (screens 1440+) now sits above its button
   (bottom 96px) and steps aside while the globe is open (NocotelWidget.isOpen and its open/close events). Checked at 390x844 and
   1440x900: guide on, then off while the globe is open, then back on after it closes.
+- Owner: the globe's "keyboard" button doesn't let you type. It's Votel's "Show transcript" (subtitles); the orb widget is voice only
+  and the loader allows one widget per page. Owner's choice: keep the globe and add a small keyboard button beside it. Tapping it
+  turns the same widget into the typed chat (NocotelWidget.destroy() + init() with the chat widget's config); closing the chat
+  brings the globe back; the button hides while either is open. Tested at 390x844 and 1440x900.
+- Found while testing: the agent wasn't searching its knowledge ("not sure" about Outlook). Attached the search_knowledgebase inline
+  tool (@search_knowledge, the agent's knowledge base) and a "# Tool use" section telling it to search before answering. Now
+  "Does Neddy work with Outlook?" and "How many countries does the travel help cover?" (44) are answered from the site. Live at once.

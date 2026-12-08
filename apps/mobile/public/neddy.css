@@ -2642,3 +2642,22 @@ footer .links a {
 .signed-in .bar .soft .in {
   display: inline;
 }
+
+/* The keyboard button beside Ask Neddy's globe (bottom right). */
+.ask-type {
+  position: fixed;
+  right: calc(max(20px, env(safe-area-inset-right, 0px)) + 192px);
+  bottom: 22px;
+  z-index: 2147483000;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  cursor: pointer;
+}
+.ask-type[hidden] {
+  display: none;
+}
