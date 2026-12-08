@@ -403,6 +403,10 @@ static void tourRestarted();
 static bool idleSeen = false;                     // the first idle facts have come (they carry the name; up to ~8 s after connecting)
 static int pendingDo = DO_NONE, pendingDoMode = 0;
 static unsigned long pendingDoAt = 0;
+// When Neddy's voice last arrived from the server. A requested action waits for his reply to it, and his voice always comes before
+// a moment: the demo once started in the pause before he answered, and his words then shared the speaker with its sounds (choppy).
+static volatile uint32_t voiceAt = 0;
+static bool voiceSince(uint32_t t0) { return voiceAt != 0 && (int32_t)(voiceAt - t0) > 0; }
 static bool socketStarted = false;
 
 // ---------------------------------------------------------------- tiny helpers
@@ -2014,21 +2018,29 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         lastAnswerMs = (long)(millis() - releasedAt);
         LOGF("[latency] first sound %ld ms after release\n", lastAnswerMs);
       }
-      if (length) xStreamBufferSend(playBuffer, payload, length, 0);
+      if (length) {
+        voiceAt = millis();
+        if (demoStep) { LOGLN("[demo] Neddy is talking: the demo stops"); demoEnd(); }   // his words never share the speaker with it
+        xStreamBufferSend(playBuffer, payload, length, 0);
+      }
       break;
     default:
       break;
   }
 }
 
-// Waits for Neddy's answer to finish (its words played, nothing thinking or speaking), then does what was asked; never
-// while the button is held, and at most 20 seconds late (an answer that never comes doesn't hold it up for ever).
+// Waits for Neddy's answer to finish, then does what was asked; never while the button is held. Asked on the watch, his reply comes
+// after the request reaches it (often after a few quiet seconds while he works), so it waits for that reply (12 s at most) and then
+// for 1.5 s of quiet after his last word; never over his words unless he is still talking a minute later.
 static void doLoop() {
   if (pendingDo == DO_NONE) return;
   unsigned long waited = millis() - pendingDoAt;
   if (held || uiTouchTalk) { pendingDoAt = millis(); return; }
-  bool quiet = mode != M_SPEAK && mode != M_THINK && mode != M_LISTEN && (!playBuffer || xStreamBufferIsEmpty(playBuffer));
-  if (waited < 1500 || (!quiet && waited < 20000)) return;
+  bool quiet = mode != M_SPEAK && mode != M_THINK && mode != M_LISTEN && (!playBuffer || xStreamBufferIsEmpty(playBuffer)) &&
+               (voiceAt == 0 || millis() - voiceAt >= 1500);
+  const bool talkedJustBefore = releasedAt != 0 && pendingDoAt - releasedAt < 60000UL;   // asked on the watch (not from the app)
+  if (waited < 1500 || (!quiet && waited < 60000)) return;
+  if (talkedJustBefore && !voiceSince(pendingDoAt) && waited < 12000) return;          // his reply to it hasn't come yet
   int what = pendingDo;
   pendingDo = DO_NONE;
   if (what == DO_SCREEN_OFF) { uiScreenOffSoon(millis()); return; }
@@ -2703,6 +2715,7 @@ static void noticeIntroLoop() {
     if (moTinkDue) { moTinkDue = 0; if (noticeIntroSound) playTink(); }
     if (socketStarted) ws.loop();
     if (!(uiCard.on && uiCard.kind == UI_CARD_NOTICE)) break;   // answered elsewhere or cleared meanwhile: no blank sheet
+    if (voiceSince(t0)) break;                    // Neddy is talking: his words come first
     int tx, ty;
     if (momentPwr(pwrHeld)) { momentSkipped = true; break; }
     // The small button during a knock again is left to the talk code (they want to ask about it); otherwise a skip is waited out.
@@ -2732,6 +2745,7 @@ static bool batteryMomentPlay(int level) {
     if (moTinkDue) { moTinkDue = 0; playTink(); }
     if (socketStarted) ws.loop();                 // Neddy's connection stays up (its pings are answered)
     if (uiNoticeIntro || uiNoticeWant || (uiCard.on && uiCard.kind == UI_CARD_NOTICE)) { whole = false; break; }   // a notice came: it goes first
+    if (voiceSince(t0)) { whole = false; break; } // Neddy is talking: his words come first
     int tx, ty;
     if (momentPwr(pwrHeld)) { momentSkipped = true; whole = false; break; }
     if (t > 400 && (touchRead(&tx, &ty) == 1 || digitalRead(BUTTON) == LOW)) { momentSkipped = true; whole = false; momentLetGo(); break; }
@@ -2791,6 +2805,7 @@ static bool chargeMomentPlay(int kind, int level) {
     if (socketStarted) ws.loop();                 // Neddy's connection stays up (its pings are answered)
     if (!demoOn && (uiNoticeIntro || uiNoticeWant || (uiCard.on && uiCard.kind == UI_CARD_NOTICE))) { whole = false; break; }   // a notice came: it goes first
     if (demoOn && !demoStep) { whole = false; break; }
+    if (voiceSince(t0)) { whole = false; break; } // Neddy is talking: his words come first
     int tx, ty;
     if (momentPwr(pwrHeld)) { momentSkipped = true; whole = false; break; }
     if (!demoOn && digitalRead(BUTTON) == LOW) { momentSkipped = true; whole = false; break; }   // the small button: left to the talk code (hold to talk works)
@@ -2898,6 +2913,7 @@ static void tourLoop() {
       const uint32_t t = millis() - t0;
       if (!moChargeDraw(t)) break;
       if (socketStarted) ws.loop();
+      if (voiceSince(t0)) break;                  // Neddy is talking: his words come first
       int tx, ty;
       if (momentPwr(pwrHeld)) break;
       if (t > 600 && (touchRead(&tx, &ty) == 1 || digitalRead(BUTTON) == LOW)) { momentLetGo(); break; }

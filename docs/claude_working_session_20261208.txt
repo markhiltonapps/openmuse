@@ -70,3 +70,17 @@ Known limits (said in Help where they matter)
 
 Pending
 - Nothing pushed. The commit is local until the owner says "push it".
+
+Choppy voice during the demo (owner's report, after the push)
+- Railway's log: "Asked a device to demo". The watch started the demo 1.5 s after it heard the request. On a voice request that
+  quiet gap is the pause while Neddy works, before he speaks his reply, so his reply arrived mid-demo. His voice and the demo's
+  sounds shared one speaker stream (interleaved: choppy), and the picture decoding competed with playback.
+- Firmware (neddy_device.ino):
+  - voiceAt records when his voice last arrived.
+  - A requested action (demo, tour, record, screen off, power off, add Wi-Fi) asked on the watch now waits for his reply to it
+    (12 s at most), then for 1.5 s of quiet after his last word. It never starts over his words, unless he is still talking a
+    minute later (it was 20 s).
+  - His voice arriving stops the demo, and every moment loop (notice, low battery, charging, the tour's "We did it!") stops for
+    it too.
+- Help (watch-moments) and the manage_devices wording say so.
+- Real 1.75C build: 6,188,327 bytes. names check ok, help + device-idle tests 23/23. zip rebuilt. Not tried on the watch yet.

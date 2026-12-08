@@ -992,3 +992,7 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   from "busy"; the name only once the first idle facts have arrived (they come after the weather and calendar, up to ~8 s), and never
   an account placeholder ("Admin"). A flag that must survive a restart (tour due) goes in prefs, not memory. A voice request for
   something already running restarts it in place instead of queuing a second one.
+- **A watch action asked by voice waits for the reply, not for a pause (2026-12-08):** the reply to a request comes after the
+  tool runs, often after a few quiet seconds, so "1.5 s of quiet" started the demo before Neddy spoke and his words then shared
+  the speaker with the demo's sounds (choppy). Wait for voice that arrived after the request (`voiceSince(pendingDoAt)`) and quiet
+  after it; and anything that plays its own sounds stops when his voice arrives. One speaker stream never carries two sources.
