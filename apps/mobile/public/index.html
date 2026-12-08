@@ -31,6 +31,9 @@
             return;
           }
           window.sessionStorage.setItem("neddy.app", "1");
+          // The app lives at /app: a link like "/?task=…" opens it here, so move the address there (keeping what the link
+          // carried), or a reload after the app tidies the address would land on the website at "/".
+          if (l.pathname === "/") window.history.replaceState(null, "", "/app" + l.search + l.hash);
         } catch {}
       })();
     </script>

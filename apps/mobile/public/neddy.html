@@ -7,17 +7,14 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="canonical" href="https://neddy.neatoventures.com/">
 <script>
-// The bare address shows this page to visitors. Anyone using the app on this device goes on to it at once, with whatever the
-// link carried: signed in here, the installed app, a tab already using the app, or an app link (#login=…). Not when they came
-// here from the website's own pages (so people who are signed in can still read the site).
+// The bare address is the website for everyone (owner, 2026-12-08). Only the installed app and app links (#login=…, a sign-in
+// link from email) go on to the app at /app. People who are signed in on this device see "Open Neddy" in place of "Sign in".
 (function () {
   try {
-    var l = location, r = document.referrer, fromSite = false;
-    if (r) { var u = new URL(r); fromSite = u.origin === l.origin && /\.html$/.test(u.pathname); }
+    var l = location;
     var installed = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
-    var used = sessionStorage.getItem('neddy.app') === '1';
-    var signedIn = !!localStorage.getItem('openmuse.session');
-    if (l.pathname === '/' && !fromSite && (installed || used || signedIn || l.hash.indexOf('=') >= 0)) l.replace('/app' + l.search + l.hash);
+    if (l.pathname === '/' && (installed || l.hash.indexOf('=') >= 0)) { l.replace('/app' + l.search + l.hash); return; }
+    if (localStorage.getItem('openmuse.session')) document.documentElement.classList.add('signed-in');
   } catch (e) {}
 })();
 </script>
@@ -69,7 +66,7 @@
       <a href="pricing.html">Pricing</a>
       <a href="compare.html">Compare</a>
     </nav>
-    <a class="soft" href="/app">Sign in</a>
+    <a class="soft" href="/app"><span class="out">Sign in</span><span class="in">Open Neddy</span></a>
     <a class="cta gloss blue" href="/?request">Request access</a>
   </div>
 </header>

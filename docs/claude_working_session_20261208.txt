@@ -227,3 +227,7 @@ Ask Neddy on the website, and the bare address (owner, late evening)
   site's pages; site links now point to "/"; canonical "/"; manifest start_url "/app". Tested with the real Caddy 2.8.4 config locally:
   "/" = website, "/?request" "/?task=" "/app" = app, "/neddy.html" = website; in Chromium a visitor stays, a signed-in device and
   "/#login=abc" go to /app (hash kept), a signed-in person clicking Home on How it works stays on the website.
+- Fix (owner: "/" kept going to /app): the first version forwarded any device with a saved sign-in (even an expired one) and any
+  tab that had used the app. Now "/" is the website for everyone; only the installed app and sign-in links go to /app, and a
+  signed-in device sees "Open Neddy" at the top. index.html moves the app's address to /app when "/?task=…" etc. opens it. Tested
+  with the real Caddy config: visitor, signed-in (button "Open Neddy"), a tab that used the app, /?task=, /#login=, installed app.

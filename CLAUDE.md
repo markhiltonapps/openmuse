@@ -834,9 +834,10 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   your OK" ignored always-allow rules, and "the AI services don't train on it" wasn't enforced for every provider. Write the
   limit into the promise, or leave the promise out.
 - **The bare address is the website for visitors (2026-11-25; served at "/" itself since 2026-12-08):** on Railway, Caddy serves
-  neddy.html for `/` with no query (the address bar stays neddy.neatoventures.com), and neddy.html's first script sends anyone
-  signed in, the installed app, a tab already using the app, or an app link (`#login=…`) on to `/app`, except when they came from the
-  site's own pages. `/?task=`, `/?request` etc. are still the app; `/neddy.html` still shows the site; site links point to `/`.
+  neddy.html for `/` with no query (the address bar stays neddy.neatoventures.com). It is the website for EVERYONE (owner: a
+  first version also forwarded signed-in devices and tabs that had used the app, and the owner kept landing on /app); only the
+  installed app and app links (`#login=…`) go on to `/app`, and a signed-in device sees "Open Neddy" for "Sign in". The app moves
+  its own address from `/` to `/app` when a link like `/?task=` opens it (index.html), so a reload never lands on the website. `/?task=`, `/?request` etc. are still the app; `/neddy.html` still shows the site; site links point to `/`.
   Locally (python http.server, no Caddy) index.html's old forward still applies: Playwright scripts set
   `sessionStorage["neddy.app"]="1"` before `goto("/")` (help-shots.mjs does), or they land on the website. Test Caddy changes with a
   real caddy binary (`caddy validate`, then run it on a spare port), not by eye.

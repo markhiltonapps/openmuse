@@ -2635,3 +2635,10 @@ footer .links a {
     min-height: 44px;
   }
 }
+.bar .soft .in,
+.signed-in .bar .soft .out {
+  display: none;
+}
+.signed-in .bar .soft .in {
+  display: inline;
+}
