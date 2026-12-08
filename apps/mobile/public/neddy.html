@@ -471,11 +471,23 @@
 
 <section class="wrist" id="watch" aria-labelledby="watch-h">
   <div class="wrap">
-    <div class="copy rise">
-      <p class="soon"><span class="pip" aria-hidden="true"></span>Coming soon · in testing</p>
-      <h2 id="watch-h">Neddy on your wrist.</h2>
-      <p class="lead">We’re testing a round watch with Neddy inside. Hold its small button and talk to him, see your heads-ups, record a meeting from your wrist, or turn its screen into a flashlight. When you first pair it, he shows you its two buttons by having you try them. Away from Wi-Fi, it can talk through your Android phone: link the phone once in the Neddy app, with no Bluetooth pairing, and the two find each other by themselves. The clips below come from the watch’s own software.</p>
-      <p class="note">Not on sale yet, and early access is for the app, not the watch. We’ll share more when testing is done.</p>
+    <div class="wrist-top">
+      <div class="copy rise">
+        <p class="soon"><span class="pip" aria-hidden="true"></span>Coming soon · in testing</p>
+        <h2 id="watch-h">Neddy on your wrist.</h2>
+        <p class="lead">We’re testing a round watch with Neddy inside. Hold its small button and talk to him, see your heads-ups, record a meeting from your wrist, or turn its screen into a flashlight. When you first pair it, he shows you its two buttons by having you try them. Away from Wi-Fi, it can talk through your Android phone: link the phone once in the Neddy app, with no Bluetooth pairing, and the two find each other by themselves. The demo is filmed on our test watch; the short clips under it come from the watch’s own software.</p>
+        <p class="note">Not on sale yet, and early access is for the app, not the watch. We’ll share more when testing is done.</p>
+      </div>
+      <figure class="demo rise">
+        <div class="demo-frame">
+          <video id="watchdemo" preload="none" playsinline poster="home/watch-demo.webp" aria-label="Demo of the test watch, 46 seconds, narrated, with music">
+            <source src="home/watch-demo.mp4" type="video/mp4">
+            <track kind="captions" src="home/watch-demo.vtt" srclang="en" label="English">
+          </video>
+          <button type="button" class="demo-play" id="watchdemoplay" aria-label="Play the demo, 46 seconds, with sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>
+        </div>
+        <figcaption>Filmed on the test watch · 46 s · with sound</figcaption>
+      </figure>
     </div>
     <ul class="moments" role="list" aria-label="Four clips from the watch">
       <li class="rise">
@@ -636,10 +648,25 @@
     } else if (!seen()) stand();
   }
 
+  // The narrated demo: nothing loads until it's tapped; then the usual controls take over (and the clips below pause meanwhile, so
+  // only one thing moves at a time).
+  var demoOn = false;
+  var demo = document.getElementById('watchdemo'), demoPlay = document.getElementById('watchdemoplay');
+  if (demo && demoPlay) {
+    demoPlay.addEventListener('click', () => {
+      demo.controls = true;
+      demoPlay.hidden = true;
+      const p = demo.play(); if (p && p.catch) p.catch(() => { demoPlay.hidden = false; });
+    });
+    demo.addEventListener('play', () => { demoPlay.hidden = true; demoOn = true; watchesUpdate(); });
+    demo.addEventListener('pause', () => { demoOn = false; watchesUpdate(); });
+    demo.addEventListener('ended', () => { demo.controls = false; demoPlay.hidden = false; demoOn = false; try { demo.load(); } catch (e) {} watchesUpdate(); });
+  }
+
   // The watch screens play while they're on screen, and stop for less motion, data saving, or the Pause button.
   var watchVids = Array.prototype.slice.call(document.querySelectorAll('.watch video'));
   var watchBtn = document.getElementById('watchplay'), watchHeld = false, watchSeen = false;
-  function watchesRun() { return watchSeen && !watchHeld && !lessMotion() && !thrifty && !document.hidden; }
+  function watchesRun() { return watchSeen && !watchHeld && !demoOn && !lessMotion() && !thrifty && !document.hidden; }
   function watchesUpdate() {
     watchVids.forEach((v) => {
       if (watchesRun()) { const p = v.play(); if (p && p.catch) p.catch(() => {}); } else v.pause();

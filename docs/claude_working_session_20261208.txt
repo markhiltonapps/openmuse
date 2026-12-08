@@ -165,3 +165,20 @@ Watch and phone link, Version 2: no Bluetooth pairing (owner's report, afternoon
     installed"). Keep the signing key somewhere lasting before the next APK.
   - A claim whose reply is lost spends the code (tap Link this phone again).
   - No voice action to link a phone (the link has to be opened on the phone itself).
+
+Wearable demo video (owner's recording, evening)
+- The owner's 42 s phone video of the watch demo was cleaned up: the watch tracked in every frame (OpenCV Hough circles,
+  smoothed) and held centred at one size, a soft blurred background where the narrow video doesn't reach, the background's
+  brightness evened out (the camera dimmed when the white heads-up showed), highlights rolled off, voice cleaned and levelled
+  (-16 LUFS). Header "Coming soon · in testing" / "Neddy on your wrist", footer icon + neddy.neatoventures.com. Owner's choices:
+  the recommended header, footer, full tidy and vertical 9:16. The pause after "push Play demo" is the entrance playing, so kept.
+- Then (owner): light background music (the same track as the jetpack video, slowed ~7% to fit, ~13 dB under the voice and up
+  on the end) and a closing slide (Neddy's jetpack wave, "Neddy on your wrist", "Coming soon · in testing", a "Request early
+  access" button, neddy.neatoventures.com, "by Neato Ventures"). 46 s. Every word checked by transcribing the finished file.
+- Website (owner: "put that demo on the website"; choices: the watch section above the clips, tap to play with sound):
+  apps/mobile/public/home/watch-demo.mp4 (8.2 MB, loads only when tapped), watch-demo.webp (poster), watch-demo.vtt (captions
+  from the transcript). neddy.html: the demo beside the words on wide screens, under them on a phone; a play button under the
+  watch, then the usual controls; the short clips pause while it plays. The lead now says the demo is filmed on the test watch
+  and the clips come from its software. neddy.css: .wrist-top, .demo. Screenshots at 390x844 and 1280x800 looked at, play tested
+  in Chromium (plays, controls on, clips paused, no page errors). Scripts in the scratchpad (track_watch.py, demo2_render.py,
+  demo2_overlay.py, demo2_end.py); not in the repo.
