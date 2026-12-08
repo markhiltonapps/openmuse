@@ -996,3 +996,8 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   tool runs, often after a few quiet seconds, so "1.5 s of quiet" started the demo before Neddy spoke and his words then shared
   the speaker with the demo's sounds (choppy). Wait for voice that arrived after the request (`voiceSince(pendingDoAt)`) and quiet
   after it; and anything that plays its own sounds stops when his voice arrives. One speaker stream never carries two sources.
+- **A screen that takes over the watch must give way to every other owner (2026-12-08, the flashlight):** a new full-screen state
+  has to be counted as "busy" by the tour, turned off before any other voice action runs, wait for heads-ups, and heal itself when
+  something else draws over it (redraw on `uiAll`). The usability reviewer found the tour drawing over the light and stealing its
+  taps, and a demo or recording stuck behind it. List every other owner of the screen (tour, demo, moments, recorder, problem screens)
+  and walk each against the new one.

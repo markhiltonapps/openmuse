@@ -561,6 +561,43 @@ int main() {
   boot(80); pause(600); boot(80);
   CHECK(!uiMenuOn(), "two presses far apart are two single presses");
   pause(500);
+  // The flashlight (owner, 2026-12-08): the menu's flashlight icon makes the screen white at full brightness; a tap or either
+  // button turns it off (and does nothing else); it turns itself off after 5 minutes; a heads-up waits until it's off.
+  uiBright = 70;
+  uiClearCard(); uiMenuOpen(now); icon(UI_L_TORCH, &tx, &ty); finger(tx, ty, 60);
+  CHECK(uiTorch.on && !uiCard.on && level == 255, "the flashlight icon: on, menu closed, full brightness");
+  CHECK(fb[UI_CY * UI_W + UI_CX] == uiRgb(255, 255, 255) && fb[10 * UI_W + UI_CX] == uiRgb(255, 255, 255), "the whole screen is white");
+  pause(UI_TORCH_MS - 60000);
+  CHECK(uiTorch.on && !uiIdleOn && !uiScreenOff && level == 255, "it stays on and bright: no clock face, dimming or screen-off meanwhile");
+  uiShowNotice(now, "n-torch", "A heads-up", "While the light is on", false);
+  pause(200);
+  CHECK(uiTorch.on && !(uiCard.on && uiCard.kind == UI_CARD_NOTICE), "a heads-up waits while the flashlight is on");
+  finger(UI_CX, UI_CY, 60);
+  CHECK(!uiTorch.on && level == uiFullLevel() && level < 255, "a tap turns it off, back to their brightness");
+  pause(200);
+  CHECK(uiCard.on && uiCard.kind == UI_CARD_NOTICE, "and then the heads-up shows");
+  uiNoticeClear("n-torch"); uiClearCard(); pause(200);
+  uiMenuOpen(now); icon(UI_L_TORCH, &tx, &ty); finger(tx, ty, 60);
+  CHECK(uiTorch.on, "on again");
+  CHECK(!boot(400) && !uiTorch.on, "the small button turns it off, and that press doesn't talk");
+  pause(500);
+  CHECK(!uiMenuOn(), "nor open anything");
+  uiMenuOpen(now); icon(UI_L_TORCH, &tx, &ty); finger(tx, ty, 60);
+  uiPwrPress(now); pause(600);
+  CHECK(!uiTorch.on && !uiMenuOn(), "the big button turns it off, and doesn't open the menu");
+  uiMenuOpen(now); icon(UI_L_TORCH, &tx, &ty); finger(tx, ty, 60);
+  pause(UI_TORCH_MS + 500);
+  CHECK(!uiTorch.on, "after 5 minutes it turns itself off");
+  uiTorchOn(now); pause(100);
+  for (int i = 0; i < UI_W * UI_H; i++) fb[i] = 0;
+  uiAll = true; pause(100);
+  CHECK(fb[UI_CY * UI_W + UI_CX] == uiRgb(255, 255, 255), "drawn over (a problem screen): it puts itself back");
+  uiTorchOff(now); pause(100);
+  uiTorchOn(now); pause(100);
+  CHECK(uiTorch.on, "it can be turned on directly (by voice)");
+  uiTorchOff(now); pause(100);
+  CHECK(!uiTorch.on, "and off");
+  uiBright = 100; uiClearCard(); pause(300);
   // Holding Neddy in the launcher talks, as on his own screen.
   uiClearCard(); uiMenuOpen(now);
   for (int i = 0; i < 40; i++) { uiTouch(now, true, UI_CX, UI_CY); frame(); now += 16; }

@@ -907,6 +907,21 @@ test("by voice, the watch starts a recording or turns its screen off; a watch th
     () => text.some((event) => event.type === "device.do" && event.do === "tour"),
     "the tour request",
   );
+
+  // "Turn on the flashlight on my watch": the watch is asked, and told off again by voice.
+  const light = await run({ do: "torch" });
+  assert.equal(light.asked, true);
+  assert.match(String(light.message), /5 minutes/);
+  await until(
+    () => text.some((event) => event.type === "device.do" && event.do === "torch"),
+    "the flashlight request",
+  );
+  const dark2 = await run({ do: "torch_off" });
+  assert.equal(dark2.asked, true);
+  await until(
+    () => text.some((event) => event.type === "device.do" && event.do === "torch_off"),
+    "the flashlight-off request",
+  );
   ws.close();
   bridge.stop();
   server.close();

@@ -34,9 +34,10 @@ static bool uiShellHome() { return uiMenuOn() && uiShl == UI_SHL_HOME; }
 
 // ---- where the launcher's icons go: the battery at the top, seven icons along the bottom arc (a circle on the round screen, an
 // oval on the rectangle), like the reference: weather, watch face, next meeting, record, settings, info, screen off.
-enum { UI_L_BATTERY, UI_L_WEATHER, UI_L_FACE, UI_L_MEETING, UI_L_RECORD, UI_L_SETTINGS, UI_L_INFO, UI_L_OFF, UI_L_N };
-static const float UI_L_ANGLES[UI_L_N] = { -90, 190, 156.67f, 123.33f, 90, 56.67f, 23.33f, -10 };
-static const int UI_L_ICONS[UI_L_N] = { UI_IC_INFO, UI_IC_CLOUDSUN, UI_IC_CLOCK, UI_IC_CALENDAR, UI_IC_MIC, UI_IC_SLIDERS, UI_IC_INFO, UI_IC_SCREENOFF };
+// The flashlight (owner, 2026-12-08) sits beside the battery at the top.
+enum { UI_L_BATTERY, UI_L_WEATHER, UI_L_FACE, UI_L_MEETING, UI_L_RECORD, UI_L_SETTINGS, UI_L_INFO, UI_L_OFF, UI_L_TORCH, UI_L_N };
+static const float UI_L_ANGLES[UI_L_N] = { -110, 190, 156.67f, 123.33f, 90, 56.67f, 23.33f, -10, -70 };
+static const int UI_L_ICONS[UI_L_N] = { UI_IC_INFO, UI_IC_CLOUDSUN, UI_IC_CLOCK, UI_IC_CALENDAR, UI_IC_MIC, UI_IC_SLIDERS, UI_IC_INFO, UI_IC_SCREENOFF, UI_IC_TORCH };
 static void uiLauncherPos(int i, float *x, float *y) {
   float a = UI_L_ANGLES[i] * 0.0174533f;
 #if NEDDY_ROUND
@@ -468,6 +469,7 @@ static void uiPwrDouble(uint32_t ms) {
   else if (uiDoublePress == 1) { uiClearCard(); uiTchLatched = true; uiTouchTalk = true; }
 }
 static void uiPwrPress(uint32_t ms) {
+  if (uiTorch.on) { uiPwrFirst = 0; uiTorchOff(ms); return; }   // the flashlight: the big button turns it off, and nothing else
   if (uiDoublePress == 2 || (uiMenuOn() && uiShl != UI_SHL_HOME)) { uiPwrFirst = 0; uiPwrSingle(ms); return; }
   if (uiPwrFirst && ms - uiPwrFirst < UI_PWR_DOUBLE_MS) { uiPwrFirst = 0; uiPwrDouble(ms); return; }
   uiPwrFirst = ms ? ms : 1;
@@ -496,6 +498,8 @@ static bool uiBootDown = false, uiBootTalking = false;
 static uint32_t uiBootDownAt = 0, uiBootTapAt = 0;
 // Called every turn with the button's state; returns whether BOOT wants the microphone now.
 static bool uiBoot(uint32_t ms, bool down) {
+  if (uiTorch.on && down && !uiBootDown) { uiTorchOff(ms); uiTorch.bootHeld = true; }   // the flashlight: the small button turns it off
+  if (uiTorch.bootHeld) { if (!down) uiTorch.bootHeld = false; uiBootDown = down; return false; }   // (and that press doesn't talk)
   if (down && !uiBootDown) { uiBootDownAt = ms; if (uiIdleOn || uiScreenOff || uiDimmed) uiWokeByPerson(ms); uiActivity(ms); }
   if (down && !uiBootTalking && ms - uiBootDownAt >= UI_BOOT_HOLD_MS) { uiBootTalking = true; uiBootTapAt = 0; }
   if (!down && uiBootDown) {
@@ -631,6 +635,7 @@ static void uiLauncherTap(uint32_t ms, int x, int y) {
       case UI_L_SETTINGS: uiShellGo(UI_SHL_SET, 0); return;
       case UI_L_RECORD: uiShellGo(UI_SHL_REC, uiRecMode); return;
       case UI_L_OFF: uiScreenOffSoon(ms); return;
+      case UI_L_TORCH: uiTorchOn(ms); return;
       case UI_L_FACE: uiShellGo(UI_SHL_FACE, uiFace < UI_FACES ? uiFace : 0); return;   // the face picker, starting on the face in use
       case UI_L_MEETING: uiShowNextMeeting(ms); return;
       case UI_L_WEATHER:

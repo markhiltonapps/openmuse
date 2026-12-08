@@ -84,3 +84,35 @@ Choppy voice during the demo (owner's report, after the push)
     it too.
 - Help (watch-moments) and the manage_devices wording say so.
 - Real 1.75C build: 6,188,327 bytes. names check ok, help + device-idle tests 23/23. zip rebuilt. Not tried on the watch yet.
+
+Flashlight on the watch (owner's idea, evening)
+- Owner's choices: a 9th icon on the menu, and it turns itself off after 5 minutes.
+- Tap the flashlight (top of the menu, beside the battery, which moved left) and the whole screen turns white at full brightness,
+  with no marks. A tap or either button turns it off, and that press does nothing else (no talk, no menu). After 5 minutes it turns
+  itself off.
+- What happens around it:
+  - A heads-up waits until it's off, then shows.
+  - Anything that draws over it (a problem screen, a screen turn) is put back.
+  - Any other action asked for by voice turns it off first.
+  - The first-run tour waits for it.
+- By voice: "turn on the flashlight on my watch" (manage_devices 'torch', after the reply has played) and "turn the flashlight off"
+  ('torch_off'). The voice service's DEVICE_RULES list it as a watch request to hand off.
+- Code:
+  - neddy_ui.h: uiTorch, uiTorchOn/Off/Tick/Touch.
+  - neddy_shell.h: UI_L_TORCH, uiPwrPress, uiBoot.
+  - neddy_draw.h: UI_IC_TORCH.
+  - neddy_device.ino: DO_TORCH, DO_TORCH_OFF; the brightness push is skipped while it's on.
+- Tests:
+  - touch_test: 317/320 checks, 0 failed (14 new: on/off by tap and both buttons, 5-minute off, heads-up waits, overdraw heals).
+  - ui_sim: 0 odd windows, nothing under a mark.
+  - help + device-idle: 23/23.
+  - typecheck ok.
+  - Real 1.75C build: 6,189,231 bytes.
+- Help: watch-screens topic (summary, step 1, a Flashlight paragraph, say line, keywords). The picture was retaken (the menu with the
+  flashlight). There's no picture of the lit screen, on purpose: it's a plain white circle.
+- Website: "...or turn its screen into a flashlight."
+- Reviews: visual signed off in round 1. Copy and usability signed off in round 2. Round 1 found:
+  - the tour drawing over the light and taking its taps;
+  - a demo, recording or screen off left stuck behind it;
+  - the voice reply's timing.
+- Not tried on the real watch yet.

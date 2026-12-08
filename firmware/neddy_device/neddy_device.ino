@@ -396,7 +396,7 @@ static bool waitingFirstSound = false;
 static String problem;
 static unsigned long problemUntil = 0;
 // Something Neddy asked the watch to do (by voice or chat): done once its answer has finished playing.
-enum { DO_NONE, DO_RECORD, DO_SCREEN_OFF, DO_ADD_WIFI, DO_POWER_OFF, DO_DEMO, DO_TOUR };
+enum { DO_NONE, DO_RECORD, DO_SCREEN_OFF, DO_ADD_WIFI, DO_POWER_OFF, DO_DEMO, DO_TOUR, DO_TORCH, DO_TORCH_OFF };
 static bool tourWanted = false;                   // the first-run tour should start once the watch is ready (just paired, or asked for by voice)
 static String tourName;                          // what to call them (the idle fact "nm")
 static void tourRestarted();
@@ -1946,7 +1946,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
           uiIdle.rotate = jsonInt(text, "ar", 1) != 0;
           uiIdle.dimAfter = jsonInt(text, "da", 0);
           uiIdle.offAfter = jsonInt(text, "oa", uiIdle.offAfter);
-          { int b = jsonInt(text, "br", -1); if (b >= 10 && b <= 100 && b != uiBright) { uiBright = b; if (!uiDimmed && !uiScreenOff && uiOut.brightness) uiOut.brightness(uiFullLevel()); } }
+          { int b = jsonInt(text, "br", -1); if (b >= 10 && b <= 100 && b != uiBright) { uiBright = b; if (!uiDimmed && !uiScreenOff && !uiTorch.on && uiOut.brightness) uiOut.brightness(uiFullLevel()); } }   // (the flashlight stays at full)
           { int a = jsonInt(text, "ac", -1); if (a >= 0 && a <= 3 && a != uiAccentIdx) { uiAccentIdx = a; uiAll = true; } }
           { int d = jsonInt(text, "dp", -1); if (d >= 0 && d <= 2) uiDoublePress = d; }
           { int b = jsonInt(text, "bs", -1); if (b >= 0 && (b != 0) != batterySaver) applySaver(b != 0); }
@@ -2003,6 +2003,8 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         else if (what == "power_off") pendingDo = DO_POWER_OFF;
         else if (what == "demo") pendingDo = DO_DEMO;
         else if (what == "tour") pendingDo = DO_TOUR;
+        else if (what == "torch") pendingDo = DO_TORCH;
+        else if (what == "torch_off") pendingDo = DO_TORCH_OFF;
         pendingDoAt = millis();
       } else if (kind == "wifi.add" || kind == "wifi.remove" || kind == "wifi.list") {
         wifiAppMessage(kind, text);
@@ -2043,10 +2045,13 @@ static void doLoop() {
   if (talkedJustBefore && !voiceSince(pendingDoAt) && waited < 12000) return;          // his reply to it hasn't come yet
   int what = pendingDo;
   pendingDo = DO_NONE;
+  if (what != DO_TORCH && what != DO_TORCH_OFF && what != DO_TOUR) uiTorchOff(millis());   // anything else asked for: the flashlight goes off first
   if (what == DO_SCREEN_OFF) { uiScreenOffSoon(millis()); return; }
   if (what == DO_POWER_OFF) { if (uiRec.state == UI_RECS_OFF && recState == RS_IDLE) powerOffNow(); return; }   // (never in the middle of a recording)
   if (what == DO_ADD_WIFI) { if (uiRec.state == UI_RECS_OFF) wifiAddStart(); return; }
   if (what == DO_DEMO) { demoStart(); return; }
+  if (what == DO_TORCH) { if (uiRec.state == UI_RECS_OFF && !demoStep) uiTorchOn(millis()); return; }   // (never over a recording or the demo)
+  if (what == DO_TORCH_OFF) { uiTorchOff(millis()); return; }
   if (what == DO_TOUR) {                                          // asked for during a tour: start that one again, never a second one after it
     if (uiTour.step != UI_TOUR_OFF && uiTour.step != UI_TOUR_BYE) { uiTourStart(millis(), tourName.c_str()); tourRestarted(); }
     else tourWanted = true;
@@ -2878,7 +2883,7 @@ static void tourLoop() {
   static uint32_t readyAt = 0;
   if (uiTour.step == UI_TOUR_OFF) {
     if (!tourWanted) return;
-    if (mode != M_READY || !uiActive || demoStep || held || uiCard.on || uiMenuOn() || uiRec.state != UI_RECS_OFF || recState != RS_IDLE ||
+    if (mode != M_READY || !uiActive || demoStep || held || uiTorch.on || uiCard.on || uiMenuOn() || uiRec.state != UI_RECS_OFF || recState != RS_IDLE ||
         uiNoticeIntro || uiNoticeWant || pendingDo != DO_NONE) { readyAt = 0; return; }
     if (!readyAt) readyAt = millis();
     if (millis() - readyAt < 2500) return;
@@ -2899,7 +2904,7 @@ static void tourLoop() {
     return;
   }
   const bool talking = held || uiMode == UI_LISTEN || uiMode == UI_THINK || uiMode == UI_SPEAK;
-  const bool busy = talking || uiMenuOn() || uiCard.on || recState != RS_IDLE || pendingDo != DO_NONE || uiNoticeIntro || demoStep;
+  const bool busy = talking || uiMenuOn() || uiCard.on || recState != RS_IDLE || pendingDo != DO_NONE || uiNoticeIntro || demoStep || uiTorch.on;
   uiTourTick(millis(), uiMode == UI_READY && mode == M_READY, busy, talking);
   if (uiTour.step == UI_TOUR_OFF) { tourFinish(true); return; }   // skipped on the hello screen
   if (uiTour.step == UI_TOUR_BYE) {                // "We did it!": his cheer, the notes, then the clock

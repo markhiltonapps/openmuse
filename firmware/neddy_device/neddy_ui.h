@@ -1888,6 +1888,47 @@ static void uiLook(uint32_t ms, int x, int y) { uiLookX = x; uiLookY = y; uiLook
 // The sketch calls this when talking ended (the button, the time limit), so a hold or hands-free talk lets go.
 static void uiTouchTalkEnded() { uiTouchTalk = false; uiTchLatched = false; }
 
+// ---- the flashlight (owner, 2026-12-08): the menu's flashlight icon, or "turn on the flashlight on my watch". The whole screen white at
+// full brightness, with no marks or anything else over it. A tap or either button turns it off (the press does nothing else), and it
+// turns itself off after 5 minutes (a white screen at full brightness uses the battery fast and warms the watch).
+#define UI_TORCH_MS (5UL * 60UL * 1000UL)
+static struct { bool on, drawn, touched, bootHeld; uint32_t since; } uiTorch = { false, false, false, false, 0 };
+static void uiTorchOn(uint32_t ms) {
+  uiClearCard();                                   // (the menu it was turned on from)
+  uiTorch.on = true; uiTorch.drawn = false; uiTorch.touched = false; uiTorch.since = ms;
+  uiIdleOn = false; uiDimmed = false; uiScreenOff = false; uiScreenOffAuto = false;
+  uiLastActive = ms;
+}
+static void uiTorchOff(uint32_t ms) {
+  if (!uiTorch.on) return;
+  uiTorch.on = false;
+  if (uiOut.brightness) uiOut.brightness(uiFullLevel());   // back to their own brightness
+  uiMarksOff();                                    // (cleared, so the marks are rebuilt with the usual screen)
+  uiNoticeWant = uiNotice.on;                      // a heads-up it covered (or that waited) comes back
+  uiActivity(ms);
+  uiAll = true;
+}
+// Every turn while it's on: draws it once, and turns it off when its time is up. True while it owns the screen.
+static bool uiTorchTick(uint32_t ms) {
+  if (!uiTorch.on) return false;
+  if (ms - uiTorch.since >= UI_TORCH_MS) { uiTorchOff(ms); return false; }
+  uiLastActive = ms;                               // (no clock face, dimming or screen-off timer meanwhile)
+  if (!uiTorch.drawn || uiAll) {                   // (drawn again if anything else drew over it)
+    uiAll = false;
+    uiMarksOff();
+    uiOut.fill(0, 0, UI_W, UI_H, uiRgb(255, 255, 255));
+    if (uiOut.brightness) uiOut.brightness(255);
+    uiTorch.drawn = true;
+  }
+  return true;
+}
+// A touch while it's on: the lift of a finger that went down on it turns it off (the touch goes nowhere else).
+static bool uiTorchTouch(uint32_t ms, bool down) {
+  if (!uiTorch.on) return false;
+  if (down) uiTorch.touched = true;
+  else if (uiTorch.touched) uiTorchOff(ms);
+  return true;
+}
 #include "neddy_shell.h"
 
 // ---- heads-ups on the wrist (UiNotice above). Not kept in the swipe history: it has its own life.
@@ -1919,7 +1960,7 @@ static void uiNoticeAgainTick(uint32_t ms) {
   uiNoticeIntro = true; uiNoticeAgain = true;
 }
 // Can the notice card take the screen now? Not over a conversation, the menu, a recording or another card.
-static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff; }
+static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff && !uiTorch.on; }   // (the flashlight: it waits)
 // `ttl` = seconds it still matters (0 = not said); `from` = who sent it; `later` = Later is offered.
 static void uiShowNotice(uint32_t ms, const char *id, const char *title, const char *body, bool urgent,
                          const char *from = "", bool later = true, uint32_t ttl = 0) {
@@ -2008,6 +2049,7 @@ static bool uiDarkWaiting(uint32_t ms) {
   return uiScreenOff && uiWakeDouble && ((uiDark.down && ms - uiDark.downAt < UI_DARK_TAP_MS) || (uiDark.tapAt && ms - uiDark.tapAt < UI_DARK_GAP_MS));
 }
 static void uiTouch(uint32_t ms, bool down, int x, int y) {
+  if (uiTorchTouch(ms, down)) return;              // the flashlight: a tap turns it off, and nothing else
   if (uiOffNoticeAt && down) { uiOffNoticeAt = 0; uiActivity(ms); uiAll = true; }   // touched during "Screen off": stays on
   if (uiDarkTouch(ms, down, x, y)) return;
   if (uiRec.state != UI_RECS_OFF) { uiRecTouch(ms, down, x, y); return; }
@@ -2741,6 +2783,7 @@ static void uiTick(uint32_t ms) {
   uiBootTick(ms);
   if (uiOffNoticeAt) { uiOffNoticeTick(ms); return; }   // "Screen off" for a second, then dark
   if (uiScreenOff) return;
+  if (uiTorchTick(ms)) return;                      // the flashlight owns the screen (white, full brightness, no marks)
   if (uiMarksUpdate()) { uiAll = true; if (uiRec.state != UI_RECS_OFF) uiRec.full = true; }   // the marks changed: draw it all again with them
   if (uiTourOwns()) { uiLastActive = ms; return; }   // the first-run tour draws its own screen (and the clock face waits)
   if (uiRec.state != UI_RECS_OFF) {                 // the recorder owns the screen; nothing else is drawn or woken

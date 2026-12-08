@@ -410,10 +410,10 @@ export const HELP_TOPICS: HelpTopic[] = [
     group: "talk",
     title: "Your watch’s own screens",
     summary:
-      "Press the watch’s big button, or double-click the small one, for {agent} surrounded by icons: record, settings, info, your next meeting, the watch faces (swipe through them, tap to choose), today’s weather and screen off. Everything there can also be said.",
+      "Press the watch’s big button, or double-click the small one, for {agent} surrounded by icons: record, settings, info, your next meeting, the watch faces (swipe through them, tap to choose), today’s weather, a flashlight and screen off. Everything there can also be said.",
     shot: "watch-screens",
     steps: [
-      "Press the **big button** on the side of the watch (on the round watch, upper, at about 1 o’clock), or double-click the **small button** (lower, at about 4 o’clock). On the round watch the buttons have no labels; on the 2.06 the screen calls them **PWR** and **BOOT**. {agent} stands in the middle (the **1**) with the battery above and seven icons round the bottom, from left to right: today’s weather, the watch faces (the clock icon, which opens the face picker: the **5**), your next meeting, **Record**, **Settings**, **Info** and screen off. Tapping the battery opens Info too. Tap {agent} or press the big button again to close it.",
+      "Press the **big button** on the side of the watch (on the round watch, upper, at about 1 o’clock), or double-click the **small button** (lower, at about 4 o’clock). On the round watch the buttons have no labels; on the 2.06 the screen calls them **PWR** and **BOOT**. {agent} stands in the middle (the **1**) with the battery and the flashlight above {agent} and seven icons round the bottom, from left to right: today’s weather, the watch faces (the clock icon, which opens the face picker: the **5**), your next meeting, **Record**, **Settings**, **Info** and screen off. Tapping the battery opens Info too. Tap {agent} or press the big button again to close it.",
       "To talk, hold the **small button** (or hold {agent}) and let go when you’re done. A quick tap of it doesn’t start talking, so a bump in a pocket won’t start it. On the round watch a short line on the rim with the word **TALK** points at it, and **MENU**, **BACK** or **STOP** points at the big button (more in **Your round watch’s buttons**).",
       "**Record** (the **2**): swipe sideways for **Voice note**, **Idea**, **Meeting** or **Dream**, then **hold the circle** for about a second, until the white ring round it fills, to start. A quick tap or a single press of the big button never starts one (it just goes back). Two quick presses of the big button do start one, in the type you used last: change that under **Double press** in Settings. Asking {agent} by voice starts one straight away. While it records, {agent} acts it out above the time: a notepad for a voice note, a light bulb for an idea, a microphone for a meeting, a nightcap for a dream. To finish, hold the red **Stop** until its ring fills (under a second), or press the big button. The watch sends it when it has Wi-Fi again, and it shows up with your recordings under **☰ › Files › Meetings** (or say “show my meetings”): a voice note is written down word for word, an idea is sorted into things to add (like a brain dump), a meeting is written up, and a dream is kept with a short title.",
       "**Settings** (the **3**): one setting a page, swiped sideways. Drag the dot on the arc for **Brightness** and **Volume**; tap **−** or **+** for **Dim after** and **Screen off after**; tap a dot for the **Color**; tap the switch for **Battery saver**, **Raise to wake** and, on the round watch, **Auto-rotate**; then **Animation**, **Double press** (what two quick presses of the big button do: record, talk hands-free, or nothing) and, last, **Phone only** (Wi-Fi off; the watch talks through your linked Android phone; see **Use your watch through your phone**). Press the big button to go back.",
@@ -424,12 +424,14 @@ export const HELP_TOPICS: HelpTopic[] = [
     body: [
       "Everything here can be said instead, on the watch or in the chat: “make my watch brighter”, “set my watch color to blue”, “turn my watch’s screen off after 5 minutes of quiet”, “when I double press, talk”. A change made on the watch is kept, so {agent} knows it too.",
       "You can also start a recording or turn the screen off by voice: “record this meeting on my watch”, “start a voice note on my watch”, “turn my watch screen off”. The watch does it as soon as {agent} has finished answering. While it records, its Wi-Fi is off, so you can’t talk to {agent} on the watch until you stop it there. The watch has to be on and connected; if it’s asleep, press a button on it first.",
+      "**Flashlight**: tap the flashlight icon at the top, beside the battery, and the whole screen turns white at full brightness. Tap the screen or press either button to turn it off (that press does nothing else). It turns itself off after 5 minutes, because a white screen at full brightness uses the battery fast. A heads-up that arrives meanwhile waits until it’s off. Or say “turn on the flashlight on my watch” (it comes on once {agent} has finished answering) and, from the app, “turn the flashlight off” (on the watch, any press turns it off); the watch has to be on and connected, and it doesn’t come on while the watch is recording. It’s new and hasn’t been tried on a real watch yet.",
       "**Screen off** says so for a second (the **8**), then goes dark. Once the screen is dark (by itself or by **Screen off**), **double tap** it or press either button to wake it. A single touch, or holding the screen, does nothing while it’s dark, so a brush in a pocket doesn’t turn it on or start talking. To wake on any touch again, say “wake my watch on any touch”.",
       "Ask the watch about the weather and the card shows {agent} dressed for it: an umbrella in rain, a woolly hat in snow or freezing cold, a fan from 95°F, sunglasses in sun. Storms, weather warnings and other skies keep the usual picture, and so does a long forecast that needs the room. **Animation** in Settings sets how smoothly {agent} moves: **Saver** keeps the picture still, which saves battery.",
       "The same screens work on the round watch (Waveshare 1.75C) and the rectangular one (2.06); on the rectangular one the icons sit in an oval.",
       "Honest limits: the watch speaks English only. There’s no **Check for updates** button yet: new watch software still goes on with a USB cable. A recording waits on the watch until it has Wi-Fi and counts toward your monthly recording hours.",
     ],
     say: [
+      "Turn on the flashlight on my watch.",
       "Make my watch brighter.",
       "Set my watch color to blue.",
       "Turn my watch screen off after 5 minutes.",
@@ -442,6 +444,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       { text: "What are my watch settings?", send: true },
     ],
     keywords: [
+      "flashlight",
+      "torch",
       "watch",
       "pwr",
       "turn off",
