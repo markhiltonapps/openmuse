@@ -129,6 +129,7 @@ test("the idle facts: the time and offset, the weather in brief, the next meetin
     vol: 85,
     bs: 1,
     nap: 1,
+    dr: 1,
     br: 100,
     oa: 0,
     ac: 0,
@@ -475,6 +476,7 @@ test("the chat changes a device's idle screen by what's said", async () => {
     volume: 85,
     batterySaver: true,
     sleepWhenIdle: true,
+    deepRest: true,
     brightness: 100,
     screenOffAfter: 0,
     accent: "amber",
@@ -728,6 +730,29 @@ test("battery saver is on by default, goes on and off by voice and reaches the w
   assert.ok(third);
   assert.equal((await idleInfo(deps, "o", third)).nap, 0, "the watch is told to stay connected");
   await tool.execute({ do: "settings", sleep_when_idle: true });
+  // Deep rest: on by default, said in the settings, told to the watch, and turned off (and back on) by voice. Turning it on also turns
+  // on the sleep it is part of.
+  const rested = (await devices.list("o"))[0];
+  assert.ok(rested);
+  assert.equal((await idleInfo(deps, "o", rested)).dr, 1, "deep rest is on by default");
+  const noRest = (await tool.execute({ do: "settings", deep_rest: false })) as { message?: string };
+  assert.match(noRest.message ?? "", /deep rest is off, so a touch still wakes it/);
+  const fourth = (await devices.list("o"))[0];
+  assert.ok(fourth);
+  assert.equal((await idleInfo(deps, "o", fourth)).dr, 0, "the watch is told deep rest is off");
+  await tool.execute({ do: "settings", sleep_when_idle: false });
+  const both = (await tool.execute({ do: "settings", deep_rest: true })) as { message?: string };
+  assert.match(
+    both.message ?? "",
+    /only a press of either button wakes it, not a touch or a raise/,
+  );
+  const fifth = (await devices.list("o"))[0];
+  assert.ok(fifth);
+  assert.equal(
+    (await idleInfo(deps, "o", fifth)).nap,
+    1,
+    "deep rest needs the sleep it is part of",
+  );
   // Before any report the agent says so; after one it says what the watch reported, and how old it is.
   const before = (await tool.execute({ do: "list" })) as { devices: { report: string }[] };
   assert.match(before.devices[0]?.report ?? "", /no report yet/);
@@ -749,6 +774,28 @@ test("battery saver is on by default, goes on and off by voice and reaches the w
     /Wi-Fi -61 dBm, on for 34 minutes, connected 3 times/,
   );
   assert.match(after.devices[0]?.report ?? "", /reported 5 minutes ago/);
+  assert.doesNotMatch(
+    after.devices[0]?.report ?? "",
+    /deep rest/,
+    "nothing said until it has rested",
+  );
+  devices.setStatus(again.id, {
+    battery: 70,
+    millivolts: 3930,
+    charging: false,
+    usb: false,
+    wifiDbm: -61,
+    upSeconds: 60,
+    connects: 1,
+    saver: true,
+    deepRests: 3,
+    deepRestMinutes: 410,
+  });
+  const rests = (await tool.execute({ do: "list" })) as { devices: { report: string }[] };
+  assert.match(
+    rests.devices[0]?.report ?? "",
+    /3 deep rests \(410 minutes\) since its battery went in/,
+  );
   await db.close();
 });
 
@@ -788,10 +835,16 @@ test("a watch's status report over its socket is kept and logged (bad numbers ar
       up: 600,
       connects: 2,
       saver: 1,
+      rest: 4,
+      restMin: 380,
     }),
   );
   await until(() => devices.statusOf(id)?.battery === 64, "the status kept");
   assert.ok(lines.some((line) => line.includes("status: battery 64% 3890 mV on battery")));
+  assert.ok(
+    lines.some((line) => line.includes(", 4 deep rests (380 min)")),
+    "the deep rests are logged",
+  );
   assert.equal(devices.statusOf(id)?.saver, true);
   ws.send(JSON.stringify({ type: "device.status", battery: 900, mv: "x", rssi: 50, up: -4 }));
   await until(() => devices.statusOf(id)?.battery === null, "a nonsense battery is dropped");

@@ -490,6 +490,8 @@ export class DeviceBridge {
       saver?: unknown;
       nap?: unknown;
       rej?: unknown;
+      rest?: unknown;
+      restMin?: unknown;
       via?: unknown;
       phone?: unknown;
       id?: unknown;
@@ -545,12 +547,14 @@ export class DeviceBridge {
         saver: event.saver === 1,
         napPct: num(event.nap, 0, 100),
         napRefused: num(event.rej, 0, 10_000_000),
+        deepRests: num(event.rest, 0, 10_000_000),
+        deepRestMinutes: num(event.restMin, 0, 100_000_000),
         viaPhone: event.via === "phone",
         phoneLinked: event.phone === 1 || event.via === "phone",
       };
       this.devices.setStatus(connection.device.id, status);
       this.log(
-        `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, ${status.viaPhone ? "through the phone" : `Wi-Fi ${status.wifiDbm ?? "?"} dBm`}, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}`,
+        `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, ${status.viaPhone ? "through the phone" : `Wi-Fi ${status.wifiDbm ?? "?"} dBm`}, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}${status.deepRests ? `, ${status.deepRests} deep rests (${status.deepRestMinutes ?? 0} min)` : ""}`,
       );
       return;
     }

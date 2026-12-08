@@ -84,6 +84,7 @@ export async function idleInfo(deps: IdleDeps, owner: string, device: Device) {
     vol: settings.volume,
     bs: settings.batterySaver ? 1 : 0,
     nap: settings.sleepWhenIdle ? 1 : 0,
+    dr: settings.deepRest ? 1 : 0,
     br: settings.brightness,
     oa: settings.screenOffAfter,
     ac: Math.max(0, WATCH_ACCENTS.indexOf(settings.accent)),

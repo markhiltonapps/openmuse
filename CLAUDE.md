@@ -1018,3 +1018,10 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   can fetch again, a proof both ways on every connection, and encryption of our own (neddy_secure.h / Secure.kt, held to shared test
   vectors). Nothing on a device ever wipes itself on failure: it fetches again and backs off. A device link should have no state that only
   one side keeps.
+
+- **Battery while resting is the chips, not the processor (2026-12-08):** the watch slept 98% of the time with Wi-Fi off and still lost
+  4-5% an hour; the likely cause is the touch, speaker and motion chips left fully on (unmeasured). Anything a feature switches on needs a dark-screen
+  state (each chip's own low-power mode from its data sheet, not a guess) and come back when the screen lights. Deep rest (deep sleep
+  after 20 minutes dark) restarts the program on wake: release held pins (`gpio_hold_dis`), `rtc_gpio_deinit` the wake pins, skip
+  anything a held button means at power-on, and keep what must survive in RTC memory or prefs. The 2.06 now builds here with
+  Waveshare's board_config library in the scratchpad's Arduino libraries (pin_config.h).

@@ -348,6 +348,22 @@ esp_err_t es8311_init(es8311_handle_t dev, const es8311_clock_config_t *const cl
     return ESP_OK;
 }
 
+/* Neddy: the chip's low-power standby, Espressif's own stop sequence (esp_codec_dev's es8311_suspend). es8311_init starts it again. */
+esp_err_t es8311_suspend(es8311_handle_t dev)
+{
+    static const uint8_t seq[][2] = {
+        {ES8311_DAC_REG32, 0x00}, {ES8311_ADC_REG17, 0x00}, {ES8311_SYSTEM_REG0E, 0xFF}, {ES8311_SYSTEM_REG12, 0x02},
+        {ES8311_SYSTEM_REG14, 0x00}, {ES8311_SYSTEM_REG0D, 0xFA}, {ES8311_ADC_REG15, 0x00}, {ES8311_CLK_MANAGER_REG02, 0x10},
+        {ES8311_RESET_REG00, 0x00}, {ES8311_RESET_REG00, 0x1F}, {ES8311_CLK_MANAGER_REG01, 0x30}, {ES8311_CLK_MANAGER_REG01, 0x00},
+        {ES8311_GP_REG45, 0x00}, {ES8311_SYSTEM_REG0D, 0xFC}, {ES8311_CLK_MANAGER_REG02, 0x00},
+    };
+    esp_err_t ret = ESP_OK;
+    for (size_t i = 0; i < sizeof(seq) / sizeof(seq[0]); i++) {
+        if (es8311_write_reg(dev, seq[i][0], seq[i][1]) != ESP_OK) ret = ESP_FAIL;
+    }
+    return ret;
+}
+
 void es8311_delete(es8311_handle_t dev)
 {
     free(dev);

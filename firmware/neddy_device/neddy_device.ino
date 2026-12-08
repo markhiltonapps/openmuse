@@ -57,6 +57,7 @@
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "esp_sleep.h"
+#include "driver/rtc_io.h"
 #include "driver/gpio.h"
 #include "esp_timer.h"
 #include <time.h>
@@ -229,15 +230,27 @@ static bool statCharging = false, statUsb = false;
 static bool statRead = false;                     // the power chip has been read once (until then, plugged in or not is unknown)
 static bool statFull = false;                     // the power chip says charging is done (its gauge can stop at 99%)
 // All-day sleep (the "sleep when idle" setting, on with the battery saver): once the screen has been dark for a minute on battery, the watch turns its Wi-Fi
-// off and sleeps in 100 ms naps (a button press, a touch, the power chip's key and a raise are still looked at between naps). A press that needs Neddy
+// off and sleeps in naps: 100 ms ones while raise-to-wake watches the motion chip, half-second ones otherwise (a press of either button or a
+// touch wakes it at once; the power chip's key note is read between naps). The touch chip scans slowly and the speaker chip waits in its
+// standby meanwhile; after 20 minutes dark it goes into deep rest (deepRestOn below). A press that needs Neddy
 // (BOOT, a touch-and-hold, a recording to send) turns Wi-Fi back on; it takes a few seconds to join. Neddy can't reach the watch while it sleeps.
 #define NEDDY_NAP 1
 #define NAP_WIFI_OFF_AFTER_MS 60000UL
 #define NAP_TICK_US 100000
+#define NAP_TICK_LONG_US 500000           // when raise-to-wake isn't watching: a button or a touch wakes it at once anyway, so it looks around less often
 static bool napEnabled = NEDDY_NAP != 0;
 static bool napWifiOff = false;
 static unsigned long napDarkSince = 0;
 static int napSleeps = 0, napWakes = 0;
+// Deep rest (on with the all-day sleep, the person's "deep rest" setting): after 20 minutes with the screen dark on battery, every chip
+// that can sleep does (screen, touch, motion, speaker, microphone) and the processor goes into deep sleep (about 10 uA instead of the
+// nap's milliamps). Only a press of the small button (BOOT) or the big one (PWR, where its own pin sees it) wakes it: the watch starts
+// again quietly (no entrance), keeps the time from the chip's own clock and joins Wi-Fi in a few seconds. A touch or a raise doesn't.
+#define DEEP_REST_AFTER_MS (20UL * 60UL * 1000UL)
+static bool deepRestOn = true;            // "dr" in the idle facts; kept in prefs ("drest") for a start without Wi-Fi
+static RTC_DATA_ATTR uint32_t restCount = 0, restSecs = 0, restAt = 0;   // deep rests since the battery went in, their total length, and when the last began (UTC seconds)
+static bool wokeFromRest = false;         // this start is a wake from deep rest
+static bool restButtonHeld = false;       // the small button that woke it is still down: not a press to talk until it is let go
 // Sleep details found in other people's work on this same board: (1) the USB serial peripheral keeps light sleep from ever starting unless its pad is switched off
 // first (only done when no USB cable is attached); (2) an I2S port that is switched on blocks light sleep too, so it is stopped while asleep and started again on waking;
 // (3) the display chip is put into its own sleep (NEDDY_PANEL_SLEEP 1; set it to 0 if the screen ever stays black after waking).
@@ -669,6 +682,7 @@ static void statusLoop() {
   else m += String(",\"rssi\":") + (int)WiFi.RSSI();
   m += String(",\"up\":") + (now / 1000) + ",\"connects\":" + wsConnects + ",\"saver\":" + (batterySaver ? 1 : 0);
   if (lastNapPct >= 0) m += String(",\"nap\":") + lastNapPct + ",\"rej\":" + lastNapRefused;   // how much of the last Wi-Fi-off stretch the processor really slept
+  if (restCount) m += String(",\"rest\":") + restCount + ",\"restMin\":" + (restSecs / 60);         // deep rests since the battery went in, and their minutes
   m += "}";
   netText(m.c_str());
 }
@@ -747,8 +761,8 @@ static void raiseLoop() {
   static bool wasNeeded = false;
   static int seen = 0, g[3] = { 0, 0, 0 };
   uint32_t now = millis();
-  if (!uiIdle.raise && !(NEDDY_ROUND && uiIdle.rotate)) {        // nothing needs it: the chip stops measuring
-    if (imuOn) { imuWrite(0x08, 0x00); imuOn = false; wasNeeded = false; }
+  if (!uiIdle.raise && !(NEDDY_ROUND && uiIdle.rotate && !uiScreenOff)) {   // nothing needs it (auto-rotate only reads it while the screen is lit): the chip stops measuring
+    if (imuOn) { imuWrite(0x08, 0x00); imuWrite(0x02, 0x41); imuOn = false; wasNeeded = false; }   // (CTRL1 bit 0: its own clock off too, the data sheet's power-down)
     if (NEDDY_RAISE_DEBUG) snprintf(uiImuDbg, sizeof(uiImuDbg), "raise to wake: off");
     return;
   }
@@ -1022,10 +1036,26 @@ static void applyVolume(int v) {
     LOGF("[audio] volume %d (%s)\n", v, e == ESP_OK ? "ok" : "failed");
   }
 }
+static esp_err_t codecSetup(es8311_handle_t handle);
 static esp_err_t codecInit() {
   es8311_handle_t handle = es8311_create(0, ES8311_ADDRRES_0);
   ESP_RETURN_ON_FALSE(handle, ESP_FAIL, "codec", "es8311 create failed");
   codecHandle = handle;
+  return codecSetup(handle);
+}
+// The speaker chip's own standby while the watch naps with its screen dark (Espressif's stop sequence, es8311.c), and its start again
+// (the same steps as at power-on, a few milliseconds) when the screen comes back. The I2S port is stopped then anyway, so it plays nothing.
+static bool codecAsleep = false;
+static void codecSleep() {
+  if (!codecHandle || codecAsleep) return;
+  codecAsleep = es8311_suspend(codecHandle) == ESP_OK;
+}
+static void codecWake() {
+  if (!codecHandle || !codecAsleep) return;
+  codecAsleep = false;
+  if (codecSetup(codecHandle) != ESP_OK) LOGLN("[audio] the speaker chip didn't start again after its standby");
+}
+static esp_err_t codecSetup(es8311_handle_t handle) {
   const es8311_clock_config_t clk = {
     .mclk_inverted = false,
     .sclk_inverted = false,
@@ -1289,6 +1319,7 @@ static unsigned long lastLevelDraw = 0;
 static bool buttonDown() {
   static bool last = false;
   static unsigned long changed = 0;
+  if (restButtonHeld) { if (digitalRead(BUTTON) == LOW) return false; restButtonHeld = false; }   // the press that woke it from deep rest
   bool raw = digitalRead(BUTTON) == LOW;
   if (raw != last && millis() - changed > 30) {
     last = raw;
@@ -1342,6 +1373,41 @@ static void touchInit() {
 #endif
   Wire.setClock(400000);
   LOGF("[touch] %s\n", touchOk ? "ready" : "the touch chip didn't answer");
+}
+
+// The touch chip's power while the screen is dark. The 2.06's FT3168 has a monitor mode (its data sheet: 30 uA instead of 1.5 mA) that
+// still notices a finger and switches itself back to full scanning at once, so a double tap still wakes the screen. The 1.75C's CST9217
+// has no such mode (its only low-power state stops seeing touches), so it keeps scanning while the screen is dark and sleeps only in deep
+// rest, when the buttons are the only way back. Deep rest's sleep: the FT3168's hibernate (0xA5 = 3, 10 uA); the CST9217's sleep
+// command (D1 01 then D1 05, as SensorLib's TouchDrvCST92xx does). Either one wakes only with a reset, which touchInit gives at start-up.
+static bool touchQuiet = false;
+static bool touchWrite2(uint8_t a, uint8_t b) {
+  Wire.beginTransmission(TP_ADDR);
+  Wire.write(a);
+  Wire.write(b);
+  return Wire.endTransmission() == 0;
+}
+static void touchDark(bool dark) {
+#if TOUCH_CST9217
+  (void)dark;
+#else
+  if (!touchOk || dark == touchQuiet) return;
+  bool ok = false;
+  for (int i = 0; i < 3 && !ok; i++) { ok = touchWrite2(0xA5, dark ? 0x01 : 0x00); if (!ok) delay(5); }   // (in monitor mode it can miss a first message)
+  if (!ok && !dark) touchInit();                  // a chip that won't answer is woken with its reset, which leaves it scanning in full
+  touchQuiet = dark && ok;
+  LOGF("[touch] %s\n", dark ? (ok ? "monitor mode while dark" : "monitor mode refused") : "full scanning");
+#endif
+}
+static void touchHibernate() {
+  if (!touchOk) return;
+#if TOUCH_CST9217
+  touchWrite2(0xD1, 0x01);
+  delay(5);
+  touchWrite2(0xD1, 0x05);
+#else
+  touchWrite2(0xA5, 0x03);
+#endif
 }
 
 // 1 = a finger (x, y set), 0 = none, -1 = couldn't read this time.
@@ -1957,6 +2023,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
           { int b = jsonInt(text, "bs", -1); if (b >= 0 && (b != 0) != batterySaver) applySaver(b != 0); }
         }
         { int n = jsonInt(text, "nap", -1); if (n >= 0) napEnabled = n != 0; }
+        { int d = jsonInt(text, "dr", -1); if (d >= 0 && (d != 0) != deepRestOn) { deepRestOn = d != 0; prefs.putBool("drest", deepRestOn); } }
         { int v = jsonInt(text, "vol", -1); if (v >= 0 && v <= 100 && (volLocalAt == 0 || millis() - volLocalAt > 4000)) applyVolume(v); }
         if (fresh) {
           { int f = jsonInt(text, "fps", 1); uiFpsLevel = f < 0 ? 0 : f > 2 ? 2 : f; }
@@ -3163,8 +3230,25 @@ void setup() {
   LOGLN(resetWhy);
   readLastStop((int)esp_reset_reason());
   if (lastStop.length()) LOGLN(String("[start] the last start ended: ") + lastStop);
+  wokeFromRest = esp_reset_reason() == ESP_RST_DEEPSLEEP;
+  if (wokeFromRest) {                            // a button press woke it from deep rest: the held pins go back to normal, and it starts quietly
+    gpio_deep_sleep_hold_dis();
+    gpio_hold_dis((gpio_num_t)PIN_SPEAKER_AMP);
+    pinMode(PIN_SPEAKER_AMP, OUTPUT);
+    digitalWrite(PIN_SPEAKER_AMP, LOW);
+    gpio_hold_dis((gpio_num_t)PIN_TP_RESET);
+    rtc_gpio_deinit((gpio_num_t)BUTTON);
+    rtc_gpio_deinit((gpio_num_t)PIN_PWR_KEY);
+    quietStart = true;
+    time_t t = time(nullptr);
+    if (restAt && t > (time_t)restAt) restSecs += (uint32_t)(t - restAt);
+    restAt = 0;
+    LOGF("[rest] woken by the %s button (deep rest %u times, %u minutes in all)\n",
+         esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 ? "small" : "big", (unsigned)restCount, (unsigned)(restSecs / 60));
+  }
   step("screen");
   pinMode(BUTTON, INPUT_PULLUP);
+  restButtonHeld = wokeFromRest && digitalRead(BUTTON) == LOW;
   pinMode(PIN_PWR_KEY, INPUT);   // PWR button: high while pressed
 #ifdef PIN_TP_INT
   pinMode(PIN_TP_INT, INPUT_PULLUP);   // the touch chip's interrupt line (low on a touch): wakes a napping watch
@@ -3191,13 +3275,14 @@ void setup() {
   uiOut.brightness = [](int level) {
 #if NEDDY_PANEL_SLEEP
     static bool panelOff = false;
-    if (level <= 0 && !panelOff) {                      // dark for good: the display chip goes to sleep too
+    if (level <= 0 && !panelOff) {                      // dark for good: the display chip goes to sleep too, and the touch chip scans slowly
       bus->beginWrite(); bus->writeC8D8(0x51, 0); bus->endWrite();
       gfx->displayOff();
       panelOff = true;
+      touchDark(true);
       return;
     }
-    if (level > 0 && panelOff) { gfx->displayOn(); panelOff = false; uiAll = true; }
+    if (level > 0 && panelOff) { gfx->displayOn(); panelOff = false; uiAll = true; touchDark(false); }
 #endif
     bus->beginWrite();
     bus->writeC8D8(0x51, (uint8_t)level);
@@ -3254,8 +3339,9 @@ void setup() {
 
   step("settings");
   prefs.begin("neddy", false);
-  // Hold BOOT while plugging in to forget the pairing and start over.
-  if (digitalRead(BUTTON) == LOW) {
+  deepRestOn = prefs.getBool("drest", true);
+  // Hold BOOT while plugging in to forget the pairing and start over. (Not on a wake from deep rest: that press only woke it.)
+  if (!wokeFromRest && digitalRead(BUTTON) == LOW) {
     delay(1500);
     if (digitalRead(BUTTON) == LOW) {
       prefs.remove("token");
@@ -3353,12 +3439,14 @@ static bool awayResting() { return wifiAway && wj == WJ_IDLE && batterySaver && 
 static void napHwDown() {
   if (napHw) return;
   i2s.end();                    // an I2S port that is switched on keeps the processor from sleeping
+  codecSleep();                 // and the speaker chip goes into its standby (no sound can play without the port)
   setCpuFrequencyMhz(80);
   napHw = true;
 }
 static void napHwUp() {
   if (!napHw) return;
   setCpuFrequencyMhz(batterySaver ? 160 : 240);
+  codecWake();
   if (!i2s.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) LOGLN("[nap] I2S did not restart");
   i2s.setTimeout(100);
   napHw = false;
@@ -3413,8 +3501,12 @@ static bool napSleep() {
   if (digitalRead(BUTTON) == LOW) return false;
   if (uiDarkWaiting(millis())) return false;                // a first tap on the dark screen: stay awake for the second
   napHwDown();
-  esp_sleep_enable_timer_wakeup(NAP_TICK_US);
+  // Raise-to-wake reads the motion chip between naps, so it needs the short ones. Otherwise every wake-up costs more than the look it
+  // makes: the small button, the big button's pin and a touch wake it at once, and the power chip keeps its note of a press until read.
+  esp_sleep_enable_timer_wakeup(uiIdle.raise && uiWantsRaise() ? NAP_TICK_US : NAP_TICK_LONG_US);
   gpio_wakeup_enable((gpio_num_t)BUTTON, GPIO_INTR_LOW_LEVEL);
+  const bool pwrWake = digitalRead(PIN_PWR_KEY) == LOW;     // (a button still held would wake it over and over)
+  if (pwrWake) gpio_wakeup_enable((gpio_num_t)PIN_PWR_KEY, GPIO_INTR_HIGH_LEVEL);
 #ifdef PIN_TP_INT
   // A touch wakes it at once too (a quick tap can be shorter than one nap). Only while no finger is down and the line is quiet:
   // a finger left on the glass (or a line held low) would wake it over and over, so then the 100 ms ticks carry on instead.
@@ -3431,7 +3523,62 @@ static bool napSleep() {
 #ifdef PIN_TP_INT
   if (tpWake) gpio_wakeup_disable((gpio_num_t)PIN_TP_INT);
 #endif
+  if (pwrWake) gpio_wakeup_disable((gpio_num_t)PIN_PWR_KEY);
   return true;
+}
+
+// ---- deep rest (see deepRestOn above)
+static void imuPowerDown() {                     // the motion chip's power-down (CTRL7 all off, CTRL1 bit 0: its own clock off), found even if never started
+  static const uint8_t addrs[2] = { 0x6B, 0x6A };
+  for (int i = 0; i < 2; i++) {
+    uint8_t id = 0;
+    if (!imuReadAt(addrs[i], 0x00, &id, 1) || id != 0x05) continue;
+    for (uint8_t r : { (uint8_t)0x08, (uint8_t)0x02 }) {
+      Wire.beginTransmission(addrs[i]);
+      Wire.write(r);
+      Wire.write(r == 0x08 ? 0x00 : 0x41);
+      Wire.endTransmission();
+    }
+  }
+  imuOn = false;
+}
+static void deepRestNow() {
+  LOGLN("[rest] dark for 20 minutes: deep rest until a button press");
+  restCount++;
+  time_t t = time(nullptr);
+  restAt = t > 1700000000 ? (uint32_t)t : 0;
+  if (socketStarted) ws.disconnect();
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
+  touchHibernate();
+  imuPowerDown();
+  micSleep();
+  napHwDown();                                   // the I2S port stopped and the speaker chip in its standby
+  digitalWrite(PIN_SPEAKER_AMP, LOW);            // the amplifier off, and held off: a pin left floating in deep sleep could switch it on
+  gpio_hold_en((gpio_num_t)PIN_SPEAKER_AMP);
+  digitalWrite(TP_RESET_PIN, HIGH);              // the touch chip's reset held released, so it stays in its sleep
+  gpio_hold_en((gpio_num_t)TP_RESET_PIN);
+  gpio_deep_sleep_hold_en();
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)BUTTON, 0);                     // the small button (low while pressed)
+  rtc_gpio_pullup_en((gpio_num_t)BUTTON);
+  rtc_gpio_pulldown_dis((gpio_num_t)BUTTON);
+  esp_sleep_enable_ext1_wakeup(1ULL << PIN_PWR_KEY, ESP_EXT1_WAKEUP_ANY_HIGH);   // the big button's pin (high while pressed)
+  Serial.flush();
+  delay(20);
+  esp_deep_sleep_start();
+}
+// Looked at every turn: 20 minutes dark, on battery, asleep with Wi-Fi off and nothing waiting.
+static void deepRestCheck() {
+  static unsigned long darkSince = 0;
+  unsigned long now = millis();
+  if (!uiScreenOff) { darkSince = 0; return; }
+  if (!darkSince) { darkSince = now; return; }
+  if (now - darkSince < DEEP_REST_AFTER_MS) return;
+  if (!deepRestOn || !napEnabled || !batterySaver || !statRead || statUsb || statCharging) return;
+  if (!(napWifiOff || awayResting())) return;
+  if (held || recState != RS_IDLE || uiRec.state != UI_RECS_OFF || uiTouchTalk || settingsPending() || noticePending.length() || pendingDo != DO_NONE) return;
+  if (digitalRead(BUTTON) == LOW || digitalRead(PIN_PWR_KEY) == HIGH) return;   // a button already down would wake it straight away
+  deepRestNow();
 }
 
 // A problem screen (shown for a few seconds) gives the screen back when its time is up.
@@ -4179,6 +4326,7 @@ void loop() {
   // With the battery saver on the processor rests between turns of the loop instead of spinning: nothing here needs more than ~250 turns a second (not while talking).
   step("mic power");
   micPowerLoop();
+  deepRestCheck();
   if (napSleep()) return;
   if (batterySaver && !held && uiRec.state == UI_RECS_OFF) delay(4);
 }

@@ -39,6 +39,9 @@ export interface DeviceSettings {
   batterySaver: boolean;
   /** With the saver on and the screen dark for a minute, the watch turns its Wi-Fi off and sleeps; a button press, a double tap then a hold or a recording to send wakes it and it reconnects in a few seconds. Neddy can't reach it while it sleeps. */
   sleepWhenIdle: boolean;
+  /** Deep rest: with sleep when idle on, after 20 minutes with the screen dark on battery every chip sleeps and only a press of either
+   *  button wakes the watch (not a touch or a raise); it then takes a few seconds to start and reconnect. On by default. */
+  deepRest: boolean;
   /** How bright the screen is when it is on, 10 to 100 percent (dimming then goes lower still). */
   brightness: number;
   /** Seconds of quiet before the screen goes dark by itself; 0 = never (the battery saver still darkens it 45 s after dimming). */
@@ -100,6 +103,7 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
   volume: 85,
   batterySaver: true,
   sleepWhenIdle: true,
+  deepRest: true,
   brightness: 100,
   screenOffAfter: 0,
   accent: "amber",
@@ -178,6 +182,9 @@ export interface DeviceStatus {
   /** How much of its last Wi-Fi-off stretch the watch's processor really slept (percent), and how many times a sleep was refused. */
   napPct?: number | null;
   napRefused?: number | null;
+  /** Deep rests since the watch's battery went in, and their minutes in all. */
+  deepRests?: number | null;
+  deepRestMinutes?: number | null;
   /** Talking through the phone's Bluetooth link (the Neddy watch link app) rather than Wi-Fi. */
   viaPhone?: boolean;
   /** A phone is linked to the watch (it talks through it when there's no Wi-Fi). */
@@ -196,7 +203,7 @@ export function describeStatus(status: DeviceStatus | undefined, now: number) {
     : status.wifiDbm === null
       ? ""
       : `, Wi-Fi ${status.wifiDbm} dBm${status.phoneLinked ? " (a phone is linked for when there's no Wi-Fi)" : ""}`;
-  return `${battery}${wifi}, on for ${Math.round(status.upSeconds / 60)} minutes, connected ${status.connects} time${status.connects === 1 ? "" : "s"} since it started, battery saver ${status.saver ? "on" : "off"}; reported ${ago === 0 ? "just now" : `${ago} minute${ago === 1 ? "" : "s"} ago`}`;
+  return `${battery}${wifi}, on for ${Math.round(status.upSeconds / 60)} minutes, connected ${status.connects} time${status.connects === 1 ? "" : "s"} since it started, battery saver ${status.saver ? "on" : "off"}${status.deepRests ? `, ${status.deepRests} deep rest${status.deepRests === 1 ? "" : "s"} (${status.deepRestMinutes ?? 0} minutes) since its battery went in` : ""}; reported ${ago === 0 ? "just now" : `${ago} minute${ago === 1 ? "" : "s"} ago`}`;
 }
 
 /** A watch's saved Wi-Fi (names only) and forgetting one, from the bridge that holds its connection. */
@@ -499,7 +506,15 @@ export function describeSettings(settings: DeviceSettings) {
     ? "phone-only mode is on (the watch's Wi-Fi is off and it talks through the linked phone; recordings wait on the watch until it's off)"
     : "phone-only mode is off (it uses Wi-Fi first, and a linked phone when there's no Wi-Fi)";
   const saver = settings.batterySaver
-    ? `battery saver is on${settings.sleepWhenIdle ? " (and the watch sleeps with its Wi-Fi off once the screen has been dark for a minute, so it takes a few seconds to reconnect after a press)" : " (sleeping with Wi-Fi off is off, so it stays connected)"}`
+    ? `battery saver is on${
+        settings.sleepWhenIdle
+          ? ` (and the watch sleeps with its Wi-Fi off once the screen has been dark for a minute, so it takes a few seconds to reconnect after a press${
+              settings.deepRest
+                ? ", and after 20 minutes dark it goes into deep rest, where only a press of either button wakes it, not a touch or a raise"
+                : ", and deep rest is off, so a touch still wakes it however long it has been dark"
+            })`
+          : " (sleeping with Wi-Fi off is off, so it stays connected)"
+      }`
     : "battery saver is off";
   const sound =
     settings.volume === 0
@@ -740,6 +755,12 @@ export function deviceToolSpecs(
           .describe(
             "settings: with the saver on, Wi-Fi off and sleep once the screen has been dark for a minute (all-day battery); a press wakes it in a few seconds",
           ),
+        deep_rest: z
+          .boolean()
+          .optional()
+          .describe(
+            "settings: deep rest, after 20 minutes dark on battery the watch sleeps deeply and only a press of either button wakes it (not a touch or a raise); on by default, needs sleep_when_idle",
+          ),
         show_weather: z.boolean().optional().describe("settings: weather on the idle screen"),
         show_meeting: z.boolean().optional().describe("settings: next meeting on the idle screen"),
         show_battery: z
@@ -808,6 +829,7 @@ export function deviceToolSpecs(
         volume?: number;
         battery_saver?: boolean;
         sleep_when_idle?: boolean;
+        deep_rest?: boolean;
         brightness?: number;
         screen_off_after_seconds?: number;
         color?: WatchAccent;
@@ -892,6 +914,14 @@ export function deviceToolSpecs(
               ...(input.battery_saver !== undefined ? { batterySaver: input.battery_saver } : {}),
               ...(input.sleep_when_idle !== undefined
                 ? { sleepWhenIdle: input.sleep_when_idle }
+                : {}),
+              ...(input.deep_rest !== undefined
+                ? {
+                    deepRest: input.deep_rest,
+                    ...(input.deep_rest && input.sleep_when_idle === undefined
+                      ? { sleepWhenIdle: true }
+                      : {}),
+                  }
                 : {}),
               ...(input.show_weather !== undefined ? { showWeather: input.show_weather } : {}),
               ...(input.show_meeting !== undefined ? { showMeeting: input.show_meeting } : {}),

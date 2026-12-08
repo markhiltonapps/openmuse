@@ -247,3 +247,40 @@ Ask Neddy on the website, and the bare address (owner, late evening)
 - Found while testing: the agent wasn't searching its knowledge ("not sure" about Outlook). Attached the search_knowledgebase inline
   tool (@search_knowledge, the agent's knowledge base) and a "# Tool use" section telling it to search before answering. Now
   "Does Neddy work with Outlook?" and "How many countries does the travel help cover?" (44) are answered from the site. Live at once.
+
+Watch battery: resting drain and deep rest (owner, night)
+- Owner asked how to get a full day from the watch (400 mAh test battery). Analysis first, no changes; then "start with 1 and 2,
+  since that's where most of the day goes". Measured from Railway's status lines: resting (screen dark, Wi-Fi off, processor
+  asleep 98% of the time) still drained about 4-5% an hour, so the drain was the chips left on, not the processor.
+- 1. Chips asleep while dark, fewer wake-ups (firmware/neddy_device):
+  - 2.06 touch chip (FT3168): monitor mode while the screen is dark (its data sheet: 30 uA instead of 1.5 mA); it still notices a
+    finger and goes back to full scanning by itself, so a double tap still wakes the screen. Back to full scanning when the screen
+    lights (a reset if it won't answer). The 1.75C's CST9217 has no such mode (its only low-power state stops seeing touches), so it
+    keeps scanning until deep rest.
+  - Speaker chip (ES8311): its standby (Espressif's own stop sequence, es8311_suspend added to the vendored driver) whenever the nap
+    stops the I2S port; started again with the same steps as at power-on when the screen comes back.
+  - Motion chip: on the round watch with only auto-rotate on, it now stops while the screen is dark (it was measuring all day), with
+    its own clock off (CTRL1 bit 0). It restarts when the screen lights (about a tenth of a second).
+  - Naps of half a second instead of 100 ms unless raise-to-wake is watching; the big button's pin now wakes a nap at once too (the
+    small button and a touch already did; the power chip keeps its note of a press until it's read).
+- 2. Deep rest (owner's choices: after 20 minutes, either button): on battery, with the all-day sleep on and Wi-Fi already off, 20
+  minutes of dark screen puts every chip that can sleep to sleep (touch hibernate/sleep, motion chip power-down, microphone and
+  speaker chips, the amplifier pin held off, the touch reset held) and the processor into deep sleep. Wakes on the small button
+  (ext0, GPIO0 low) or the big button's pin (ext1, high). It starts again quietly (no entrance; the press that woke it isn't taken
+  as talk; "hold BOOT at start to forget the pairing" is skipped), keeps the time from the chip's clock, and reconnects. Not while
+  charging, recording, sending, or with a setting or notice answer waiting. The watch reports deep rests and their minutes
+  ("rest", "restMin"); Railway logs ", N deep rests (M min)" and the agent says it when asked about the battery.
+- Server: DeviceSettings.deepRest (on by default, idle fact "dr", kept on the watch in prefs "drest"); manage_devices deep_rest
+  (turning it on also turns on sleep when idle); the settings description says what wakes it. No watch Settings page for it
+  (voice only, like sleep when idle); can add one if wanted.
+- Help: the watch battery paragraph explains deep rest, what wakes it, that plugging in doesn't, and "turn off deep rest on my watch";
+  new example phrase and keywords.
+- Tests: real arduino-cli builds for BOTH watches (1.75C: 6,193,487 bytes, globals 99,988; 2.06: 6,185,755 bytes, globals 91,076).
+  The 2.06 builds here for the first time: Waveshare's board_config library (pin_config.h) from their 2.06 repo is installed in the
+  scratchpad's Arduino libraries. arduino_names_check ok. tests/device-*, help, wrist-notices: 43 pass. pnpm typecheck ok.
+  docs/neddy_device.zip rebuilt without settings.h.
+- Not tried on a real watch (needs the owner): deep rest's wake by each button on each board (BOOT is the chip's start-up pin; a
+  deep-sleep wake shouldn't re-read it, but this is the first time it's used to wake); whether the big button wakes it on 2.06 units
+  where only the power chip sees the button (then only the small one can); the FT3168's double tap from monitor mode; the real
+  drain. To measure: charge full, leave it dark for a few hours, and read Railway's status lines (battery %, deep rests).
+- Expected: deep sleep itself is about 10 uA, but what the board's other parts draw while it sleeps isn't known until measured.

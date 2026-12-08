@@ -147,6 +147,9 @@ void es8311_register_dump(es8311_handle_t dev);
  */
 esp_err_t es8311_voice_mute(es8311_handle_t dev, bool enable);
 
+/** Neddy: puts the chip into its low-power standby (Espressif's stop sequence); es8311_init wakes it. */
+esp_err_t es8311_suspend(es8311_handle_t dev);
+
 /**
  * @brief Set Microphone gain
  *
