@@ -447,7 +447,8 @@ export function OnboardingSheet() {
       <View style={{ gap: 14 }}>
         {header}
         <Text style={[s.text, { textAlign: "center" }]}>
-          A couple of minutes, plus a sign-in if you connect your email.{" "}
+          A couple of minutes, plus a sign-in if you connect your email. You can change any answer
+          later.{" "}
           {dictationAvailable() ? "Say your answers, or type them." : "You’ll type your answers."}
         </Text>
         {dictationAvailable() && (
@@ -538,7 +539,8 @@ export function OnboardingSheet() {
         {header}
         <Text style={[s.muted, { textAlign: "center" }]}>
           You sign in on Google’s or Microsoft’s own page, which also asks what I may see. I never
-          see your password, and nothing is sent, bought or changed without your OK.
+          see your password, and nothing is sent, bought or changed without your OK. You can connect
+          or disconnect your accounts later under You › Apps.
         </Text>
         <ConnectRows api={api} />
       </View>
@@ -643,7 +645,7 @@ export function OnboardingSheet() {
         <Text style={[s.text, { textAlign: "center" }]}>
           Bring your old chats and memories, and I can search them and pick up your preferences,
           your projects and the people you mention. Ask ChatGPT or Claude for an export, it arrives
-          by email, and you upload it on About you, best from a computer.
+          by email, and you upload it on About you, best from a computer. You can do this later.
         </Text>
         <HistorySteps api={api} />
       </View>
@@ -1132,6 +1134,16 @@ function DoneStep({
             : "What can you help me with?"}
         ”
       </Text>
+      {card(
+        "Good to know",
+        <>
+          <Text style={s.text}>
+            Every chat we have is saved. Find them under ☰ Menu › Chats, or in the chat, tap the
+            chat’s name beside my picture.
+          </Text>
+          <Text style={s.text}>Can’t find something in the app? Just ask me.</Text>
+        </>,
+      )}
     </View>
   );
 }

@@ -520,6 +520,38 @@ int main(int argc, char **argv) {
     printf("%s moment: %u ms\n", full ? "full" : "plugged-in", len);
     if (moChargeDraw(len)) printf("CHARGE CHECK FAILED: still drawing after its end\n");
   }
+  // 18c. The first-run tour's screens (the mark at the button being taught comes from uiMarksFor).
+  {
+    const int steps[] = { UI_TOUR_HELLO, UI_TOUR_TALK, UI_TOUR_NICE, UI_TOUR_NONET, UI_TOUR_LATER, UI_TOUR_MENU, UI_TOUR_MENUNICE };
+    const char *names[] = { "t1_hello", "t2_talk", "t3_nice", "t3b_nonet", "t3c_later", "t4_menu", "t5_menu_nice" };
+    uiClearCard(); uiSetMode(UI_READY);
+    uiTourStart(995000, "Sam");
+    for (int i = 0; i < 7; i++) {
+      for (int k = 0; k < UI_W * UI_H; k++) fb[k] = 0;
+      uiTour.step = steps[i];
+      uiMarksUpdate();
+      if (!moTourDraw(steps[i], "Sam")) printf("TOUR CHECK FAILED: %s not drawn\n", names[i]);
+      save(dir, names[i]);
+#if NEDDY_ROUND
+      if (steps[i] == UI_TOUR_MENU) {              // the pulse: only the mark's own box changes (the words stay)
+        static uint16_t before[UI_W * UI_H]; memcpy(before, fb, sizeof(before));
+        moTourPulse(1000, UI_AMBER); moTourPulse(1500, UI_AMBER);
+        long changedFar = 0;
+        for (int yy = 0; yy < UI_H; yy++) for (int xx = 0; xx < UI_W; xx++)
+          if (fb[yy * UI_W + xx] != before[yy * UI_W + xx] && (xx - UI_CX) * (xx - UI_CX) + (yy - UI_CY) * (yy - UI_CY) < 180 * 180) changedFar++;
+        if (changedFar) printf("TOUR CHECK FAILED: the pulse changed %ld pixels away from the rim\n", changedFar);
+        save(dir, "t4b_menu_pulsed");
+      }
+#endif
+    }
+    for (int k = 0; k < UI_W * UI_H; k++) fb[k] = 0;
+    uiTourStart(996000, ""); uiMarksUpdate(); moTourDraw(UI_TOUR_HELLO, ""); save(dir, "t1b_hello_noname");
+    uiTourEnd(); uiMarksUpdate();
+    for (int k = 0; k < UI_W * UI_H; k++) fb[k] = 0;
+    uiMarksOff();                                   // as the sketch: the last screen has no button marks
+    moChargeStart(100, true); moCh.title = "We did it!"; moCh.sub = "Ask me anything, any time.";
+    for (uint32_t t = 0; moChargeDraw(t); t += 33) if (t <= 1200 && 1200 < t + 33) save(dir, "t6_bye");
+  }
   // 19. A notice on paper: Neddy brings it (the knock, the sheet rising), then the card writes it on the sheet he holds.
   {
     uiOut.peek = moPeekDraw; uiPaperColour = MO_PAPER_565;

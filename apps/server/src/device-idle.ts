@@ -11,7 +11,19 @@ export interface IdleDeps {
   timeZone: (owner: string) => Promise<string>;
   weather: () => WeatherService | undefined;
   calendar: (owner: string, from: string, to: string) => Promise<TodayCalendar | undefined>;
+  /** What to call them (About you's name, else the account's), for the watch's first-run tour: "Hi Mark!" */
+  name?: (owner: string) => Promise<string | undefined>;
   now?: () => number;
+}
+
+/** A first name the watch can draw: the first word, plain letters, at most 14 characters ("" if none). */
+export function watchName(name: unknown) {
+  // The first real name: no titles ("Dr. Sam" is Sam), and never the admin account's placeholder name.
+  const words = plainForDevice(name, 40)
+    .split(/\s+/)
+    .filter((word) => word && !/^(dr|mr|mrs|ms|miss|mx|prof|sir|dame)\.?$/i.test(word));
+  const first = (words[0] ?? "").replace(/[^A-Za-z0-9'.-]/g, "").slice(0, 14);
+  return /^admin$/i.test(first) ? "" : first;
 }
 
 /** Minutes the person's clock is ahead of UTC at an instant (negative in the Americas). */
@@ -77,6 +89,10 @@ export async function idleInfo(deps: IdleDeps, owner: string, device: Device) {
     ac: Math.max(0, WATCH_ACCENTS.indexOf(settings.accent)),
     dp: Math.max(0, DOUBLE_PRESS.indexOf(settings.doublePress)),
   };
+  const name = watchName(
+    await (deps.name?.(owner) ?? Promise.resolve(undefined)).catch(() => undefined),
+  );
+  if (name) info.nm = name;
   const [forecast, calendar] = await Promise.all([
     settings.idleAfter && settings.showWeather
       ? within(deps.weather()?.forOwner(owner) ?? Promise.resolve(undefined), 6000)

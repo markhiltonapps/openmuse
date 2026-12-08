@@ -194,10 +194,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       "Tap **Let’s go**. {agent} says each question in the same voice as on a call and shows it; answer out loud (your phone asks to use the microphone once) or type in the box. **Read, don’t speak** keeps {agent} quiet in public.",
       "What {agent} heard is shown back: tap **That’s it** to keep it, or **Fix it** to change it. Your name is the only thing it needs; **Skip** passes any other question.",
       "The questions: your name, your home town (the time zone comes from your phone), your work, your family, connecting Gmail, Outlook or Google Calendar (you sign in on their own page), what you’d like help with, and whether to bring your ChatGPT or Claude chats (**Email me the steps**).",
-      "At the end, {agent} shows what it knows and something real from it: today’s calendar if you connected one, or tomorrow’s weather with the offer of a weekday morning brief. **Start talking** begins a call; **Or type in Chat** opens the chat.",
+      "At the end, {agent} shows what it knows and something real from it: today’s calendar if you connected one, or tomorrow’s weather with the offer of a weekday morning brief. **Good to know** says where your chats are kept (**☰ Menu › Chats**) and that you can just ask {agent} if you can’t find something in the app. **Start talking** begins a call; **Or type in Chat** opens the chat.",
     ],
     body: [
-      "Every answer lands on **You › About you**, marked “You said it during setup”, where you can change or forget it.",
+      "Every answer lands on **You › About you**, marked “You said it during setup”, where you can change or forget it. Anything you skip, including connecting your email, can be done later.",
       "Closing part-way keeps your answers; the next open carries on from the next question. To run it again any time, open **You › About you** and tap **Set up with {agent} again**, or say “Take me to setup”.",
     ],
     say: [{ text: "Take me to setup.", send: true }],
@@ -353,7 +353,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     steps: [
       "Turn the device on and connect it to Wi-Fi. It shows a six-digit code, and the code works for ten minutes.",
       "Under **You › Account › Your devices**, type the code into **Code on the device** (the **1**). You can name it first. Don’t see **Your devices**? Say “pair my device” to {agent} and read out the digits instead.",
-      "Tap **Pair device** (the **2**). After a little while the device should let you know it’s ready, and it appears in the list as **Connected now**. The list can take a few seconds to catch up.",
+      "Tap **Pair device** (the **2**). After a little while the device should let you know it’s ready, and it appears in the list as **Connected now**. The list can take a few seconds to catch up. A new watch then gives you a short tour of its two buttons (see **Your watch’s first-time tour**).",
       "Hold the watch’s **small button** (on the side; on the round watch, lower, at about 4 o’clock; **BOOT** on the 2.06), talk, and let go: {agent} should answer out loud (a quick tap doesn’t start talking; double-click it for the watch’s own screens). To change its name, tap **Rename**. To turn it off for good, tap **Remove** (the **3**) and confirm; a removed device stops working at once and has to be paired again.",
     ],
     body: [
@@ -402,6 +402,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "live-call",
       "call-voice",
       "location",
+      "watch-tour",
     ],
   },
   {
@@ -585,6 +586,37 @@ export const HELP_TOPICS: HelpTopic[] = [
       "start",
     ],
     related: ["watch-notices", "watch-screens", "devices"],
+  },
+  {
+    id: "watch-tour",
+    group: "talk",
+    title: "Your watch’s first-time tour",
+    summary:
+      "Right after you pair a new watch, {agent} shows you its two buttons by having you use them. It takes about 30 seconds, and you can see it again any time.",
+    shot: "watch-tour",
+    steps: [
+      "Once a new watch is paired and ready, it shows **Hi** and your first name, if {agent} knows it (the **1**). Tap the screen to start, or press the **big button** (**PWR** on the 2.06) to skip the tour.",
+      "**Say hi to me** (the **2**): hold the **small button** (**BOOT** on the 2.06), say hi and let go. {agent} answers as usual, then the watch shows **Nice one!** If the watch isn’t connected it shows **Not connected** instead, and you can carry on.",
+      "**Now the menu** (the **3**): press the **big button** once. The menu opens for real; look around, then press the big button to go back (or wait), and the tour shows **That’s the menu**. If you start a recording from the menu, the tour ends there.",
+      "**We did it!** (the **4**): {agent} cheers, and the watch goes to its usual screen.",
+    ],
+    body: [
+      "The marks around the edge of the round watch point at the button a step is about. A tap moves on at any point, and doing nothing moves on by itself.",
+      "To see it again, say “show me how to use my watch” (or “teach me the buttons”). It plays once {agent}’s answer has finished. The words are on the watch’s screen; {agent}’s voice is heard only in the talking step.",
+      "Honest limits: this is new and hasn’t been tried on a real watch yet. It needs the watch switched on and connected to start by voice.",
+    ],
+    say: ["Show me how to use my watch.", "Teach me the buttons on my watch."],
+    keywords: [
+      "tour",
+      "first time",
+      "how to use",
+      "buttons",
+      "learn",
+      "welcome",
+      "new watch",
+      "teach",
+    ],
+    related: ["devices", "watch-screens", "watch-moments"],
   },
   {
     id: "watch-wifi-add",

@@ -723,6 +723,8 @@ export async function createApp(
           timeZone: (who) => agent.timeZone(who),
           weather: () => agent.weather,
           calendar: async (who, from, to) => agent.calendarRange?.(who, from, to),
+          name: async (who) =>
+            (await agent.persona.get(who, "you.name"))?.value ?? (await accounts.get(who))?.name,
         },
         owner,
         device,

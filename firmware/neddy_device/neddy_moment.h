@@ -463,7 +463,7 @@ static bool moBatteryDraw(uint32_t t) {
 // MO_BAT_TEXT_BOTTOM change after that.
 #define MO_CH_HOLD_MS 600                          // his last frame stays a moment before the watch carries on
 #define MO_CH_POP_AT 150                           // the battery grows in (a little overshoot) from here
-static struct { int bat, frame; bool full, worded; } moCh;
+static struct { int bat, frame; bool full, worded; const char *title, *sub; } moCh;   // (title/sub: other words, the tour's "We did it!")
 static uint32_t moChargeLength() {
   const MoClip &c = MO_CLIPS[moCh.full ? MO_CHEER : MO_TEA];
   return (uint32_t)c.count * 1000 / c.fps + MO_CH_HOLD_MS;
@@ -521,8 +521,8 @@ static bool moChargeDraw(uint32_t t) {
     memset(moCanvas, 0, (size_t)UI_W * UI_H * 2);
     uiOut.blit(0, 0, UI_W, UI_H, moCanvas);
     char pct[8]; snprintf(pct, sizeof(pct), "%d%%", moCh.full ? 100 : moCh.bat);
-    uiTextCentered(NFONT_TITLE, 70, pct, UI_GREEN);
-    uiTextCentered(NFONT_MID, 118, moCh.full ? "All charged" : "Charging", UI_LABEL);
+    uiTextCentered(NFONT_TITLE, 70, moCh.title ? moCh.title : pct, moCh.title ? UI_WHITE : UI_GREEN);
+    uiTextCentered(NFONT_MID, 118, moCh.sub ? moCh.sub : moCh.full ? "All charged" : "Charging", UI_LABEL);
   }
   memset(moCanvas + MO_BAT_TEXT_BOTTOM * UI_W, 0, (size_t)(UI_H - MO_BAT_TEXT_BOTTOM) * UI_W * 2);
   int sx, sy;
@@ -543,6 +543,90 @@ static bool moChargeDraw(uint32_t t) {
   uiOut.blit(0, MO_BAT_TEXT_BOTTOM, UI_W, UI_H - MO_BAT_TEXT_BOTTOM, moCanvas + MO_BAT_TEXT_BOTTOM * UI_W);
   return true;
 }
+
+// ---- the first-run tour's screens (the steps are uiTour in neddy_ui.h): what to do at the top, Neddy standing below, and on the round
+// watch the mark at the button being taught (TALK, MENU, SKIP) pulses between the accent colour and white so the eye goes to it.
+#define MO_TOUR_TEXT_W (NEDDY_ROUND ? 250 : 330)   // the words stay clear of the marks at the rim, whichever way up the watch is
+static void moTourWords(int step, const char *name, const char **title, const char **line, const char **hint) {
+  static char hi[32];
+  snprintf(hi, sizeof(hi), name && name[0] ? "Hi %s!" : "Hi there!", name);
+  *hint = "Tap to go on";
+  switch (step) {
+    case UI_TOUR_HELLO: *title = hi; *line = "I'm Neddy, here to take things off your plate."; *hint = NEDDY_ROUND ? "Tap to start" : "Tap to start. " BTN_MENU_CAP " skips."; break;
+    case UI_TOUR_TALK: *title = "Say hi to me"; *line = "Hold the " BTN_TALK " while you talk."; *hint = "Tap to skip this"; break;
+    case UI_TOUR_NONET: *title = "Not connected"; *line = "Talking needs Wi-Fi. Try it once I'm back."; break;
+    case UI_TOUR_NICE: *title = "Nice one!"; *line = "Hold it whenever you need me."; break;
+    case UI_TOUR_LATER: *title = "No problem"; *line = "Hold the " BTN_TALK " any time you want me."; break;
+    case UI_TOUR_MENU: *title = "Now the menu"; *line = "Press the " BTN_MENU " once."; *hint = "Tap to skip this"; break;
+    default: *title = "That's the menu"; *line = "The " BTN_MENU " opens it any time."; break;
+  }
+}
+// The whole tour screen for `step`, drawn once (the pulse redraws only the mark's corner).
+static bool moTourDraw(int step, const char *name) {
+  if (!moMemory() || !moDecode(MO_CHEER, 0)) return false;
+  const MoClip &c = MO_CLIPS[MO_CHEER];
+  memset(moCanvas, 0, (size_t)UI_W * UI_H * 2);
+  moPutSprite(MO_CHEER, (UI_CX - c.w / 2) & ~1, (UI_H - c.h - (NEDDY_ROUND ? 22 : 18)) & ~1);
+  uiOut.blit(0, 0, UI_W, UI_H, moCanvas);
+  const char *title, *line, *hint;
+  moTourWords(step, name, &title, &line, &hint);
+  uiTextCentered(NFONT_TITLE, NEDDY_ROUND ? 54 : 40, title, UI_WHITE);
+  int st[3], ln[3];
+  // Balanced lines: as narrow as it can be without adding a line, so no word is left alone on the last one.
+  int n = uiWrap(NFONT_MID, line, MO_TOUR_TEXT_W, st, ln, 3);
+  for (int w = MO_TOUR_TEXT_W - 10; n > 1 && w >= MO_TOUR_TEXT_W / 2; w -= 10) {
+    int st2[3], ln2[3];
+    if (uiWrap(NFONT_MID, line, w, st2, ln2, 3) != n || st2[n - 1] + ln2[n - 1] < (int)strlen(line)) break;
+    memcpy(st, st2, sizeof st); memcpy(ln, ln2, sizeof ln);
+  }
+  char buf[96];
+  int y = NEDDY_ROUND ? 104 : 92;
+  for (int i = 0; i < n; i++) {
+    const int k = ln[i] < (int)sizeof(buf) - 1 ? ln[i] : (int)sizeof(buf) - 1;
+    memcpy(buf, line + st[i], k); buf[k] = 0;
+    uiTextCentered(NFONT_MID, y, buf, UI_LABEL);
+    y += NFONT_MID.h + 2;
+  }
+  uiTextCentered(NFONT_SMALL, y + 8, hint, UI_GREY);           // (the hint is secondary: grey, as elsewhere)
+  return true;
+}
+#if NEDDY_ROUND
+// The pulse: the mark being taught swaps between the accent colour and white about twice a second. Only the mark's own corner of the
+// screen is sent again (it's black there: the words and Neddy are kept clear of the rim).
+static void moTourPulse(uint32_t ms, uint16_t accent) {
+  static uint32_t last = 0;
+  static bool white = false;
+  if (ms - last < 450) return;
+  last = ms; white = !white;
+  for (int i = 0; i < FR_MARKS; i++) {
+    FrMark &m = frMarks[i];
+    if (!m.on) continue;
+    m.colour = white ? UI_WHITE : accent;
+    frBuildMark(m, NFONT_SMALL.h, NFONT_SMALL.adv, NFONT_SMALL.off, NFONT_SMALL.bits);
+    // The mark's own box (its arc and its word, on the glass), turned back into upright coordinates and made even.
+    int x0 = FR_SIZE, y0 = FR_SIZE, x1 = 0, y1 = 0;
+    const FrLayer *ls[2] = { &m.arc, &m.text };
+    for (int q = 0; q < 2; q++) {
+      const FrLayer &l = *ls[q];
+      if (l.w <= 0 || l.h <= 0) continue;
+      int ax, ay, bx, by;
+      frToUpright(frRot, l.x, l.y, &ax, &ay); frToUpright(frRot, l.x + l.w - 1, l.y + l.h - 1, &bx, &by);
+      if (ax > bx) { int t = ax; ax = bx; bx = t; }
+      if (ay > by) { int t = ay; ay = by; by = t; }
+      if (ax < x0) x0 = ax; if (ay < y0) y0 = ay; if (bx > x1) x1 = bx; if (by > y1) y1 = by;
+    }
+    if (x1 < x0) continue;
+    int x = (x0 - 2) & ~1, y = (y0 - 2) & ~1, w = ((x1 + 4 - x) + 1) & ~1, h = ((y1 + 4 - y) + 1) & ~1;
+    if (x < 0) x = 0; if (y < 0) y = 0; if (x + w > UI_W) w = (UI_W - x) & ~1; if (y + h > UI_H) h = (UI_H - y) & ~1;
+    if (w > 100) w = 100; if (h > 100) h = 100;
+    static uint16_t *box = nullptr;                // (the corner, copied out of the canvas: a window must be one block of pixels)
+    if (!box) box = (uint16_t *)(moAlloc ? moAlloc : malloc)(100 * 100 * 2);
+    if (!box || w <= 0 || h <= 0) continue;
+    for (int r = 0; r < h; r++) memcpy(box + r * w, moCanvas + (y + r) * UI_W + x, (size_t)w * 2);
+    uiOut.blit(x, y, w, h, box);
+  }
+}
+#endif
 
 // ---- a new notice: Neddy knocks, then rises holding the sheet it's written on
 // The peek (his head and hands below the sheet) drawn as it is, top-left at (x, y): the screen's notice card calls this (uiOut.peek).

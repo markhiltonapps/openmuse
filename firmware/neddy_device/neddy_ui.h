@@ -638,6 +638,64 @@ static void uiChargeMomentDone(int kind, uint32_t now) {
   if (kind == UI_CHG_PLUGGED) uiChgMo.teaAt = now ? now : 1;
   if (kind == UI_CHG_FULL) uiChgMo.fullDone = true;
 }
+// The first-run tour (owner, 2026-12-08, after the Meta Muse Charm's set-up): right after the watch is paired (or when they ask "show me
+// how to use my watch"), Neddy says hello by name, then they learn the two buttons by using them: "hold the small button and say hi"
+// (he really answers, then "Nice one!"), then "press the big button" (that opens the menu), then "We did it!" with his cheer. About 30
+// seconds; a tap moves on, the big button on the first screen skips it all. The tour owns the screen only between talking: while they
+// talk, a card shows or the menu is open, the usual screens draw and the tour waits (busy), then carries on where it was.
+enum { UI_TOUR_OFF, UI_TOUR_HELLO, UI_TOUR_TALK, UI_TOUR_NONET, UI_TOUR_NICE, UI_TOUR_LATER, UI_TOUR_MENU, UI_TOUR_MENUNICE, UI_TOUR_BYE };
+#define UI_TOUR_HELLO_MS 9000                    // the hello moves on by itself
+#define UI_TOUR_TALK_MS 40000                    // no talk by then: "No problem", and on to the big button
+#define UI_TOUR_NOTE_MS 3000                     // "Nice one!", "No problem", "Talking needs Wi-Fi"
+#define UI_TOUR_MENU_MS 30000
+#define UI_TOUR_MENUNICE_MS 3800                 // "That opens the menu" has more to read
+static struct { int step; uint32_t at; bool busy, talked; char name[16]; } uiTour = { 0, 0, false, false, "" };
+static void uiTourGo(int step, uint32_t ms) { uiTour.step = step; uiTour.at = ms; uiTour.talked = false; }
+static void uiTourStart(uint32_t ms, const char *name) {
+  uiTour.busy = false;
+  snprintf(uiTour.name, sizeof(uiTour.name), "%s", name ? name : "");
+  uiTourGo(UI_TOUR_HELLO, ms);
+}
+static void uiTourEnd() { uiTour.step = UI_TOUR_OFF; uiTour.busy = false; }
+// The tour draws the screen now (the usual screens don't).
+static bool uiTourOwns() { return uiTour.step != UI_TOUR_OFF && uiTour.step != UI_TOUR_BYE && !uiTour.busy; }
+// A tap on the tour's screen: on to the next thing (it skips the step they're on).
+static void uiTourTap(uint32_t ms) {
+  switch (uiTour.step) {
+    case UI_TOUR_HELLO: uiTourGo(UI_TOUR_TALK, ms); break;
+    case UI_TOUR_TALK: case UI_TOUR_NONET: case UI_TOUR_NICE: case UI_TOUR_LATER: uiTourGo(UI_TOUR_MENU, ms); break;
+    case UI_TOUR_MENU: case UI_TOUR_MENUNICE: uiTourGo(UI_TOUR_BYE, ms); break;
+  }
+}
+// The big button: on the hello screen it skips the tour; on "press the big button" it's the lesson; elsewhere it moves on like a tap.
+static void uiTourPwr(uint32_t ms) {
+  if (uiTour.step == UI_TOUR_HELLO) uiTourEnd();
+  else if (uiTour.step == UI_TOUR_MENU) uiTourGo(UI_TOUR_MENUNICE, ms);
+  else uiTourTap(ms);
+}
+// Every turn of the loop: `ready` (Neddy can be talked to) and `busy` (they're talking, a card or the menu shows: the usual screens draw).
+// `talking`: busy because they're really talking (holding, listening, thinking, speaking), not a card, a notice or the menu.
+static void uiTourTick(uint32_t ms, bool ready, bool busy, bool talking) {
+  if (uiTour.step == UI_TOUR_OFF || uiTour.step == UI_TOUR_BYE) return;
+  if (busy) { uiTour.busy = true; if (uiTour.step == UI_TOUR_TALK && talking) uiTour.talked = true; return; }
+  if (uiTour.busy) {                                             // back from talking (or a card, or the menu): carry on
+    uiTour.busy = false;
+    if (uiTour.talked && uiTour.step == UI_TOUR_TALK) uiTourGo(UI_TOUR_NICE, ms);
+    else uiTour.at = ms;
+    return;
+  }
+  const uint32_t t = ms - uiTour.at;
+  switch (uiTour.step) {
+    case UI_TOUR_HELLO: if (t > UI_TOUR_HELLO_MS) uiTourGo(UI_TOUR_TALK, ms); break;
+    case UI_TOUR_TALK:
+      if (!ready) uiTourGo(UI_TOUR_NONET, ms);
+      else if (t > UI_TOUR_TALK_MS) uiTourGo(UI_TOUR_LATER, ms);
+      break;
+    case UI_TOUR_NONET: case UI_TOUR_NICE: case UI_TOUR_LATER: if (t > UI_TOUR_NOTE_MS) uiTourGo(UI_TOUR_MENU, ms); break;
+    case UI_TOUR_MENU: if (t > UI_TOUR_MENU_MS) uiTourGo(UI_TOUR_BYE, ms); break;
+    case UI_TOUR_MENUNICE: if (t > UI_TOUR_MENUNICE_MS) uiTourGo(UI_TOUR_BYE, ms); break;
+  }
+}
 static bool uiSaver = false;                     // the battery saver is on (the sketch sets this; off here so the tests of the old behaviour still hold)
 static uint32_t uiDimmedAt = 0;                  // when the idle face dimmed
 static void uiActivity(uint32_t ms) {
@@ -2611,14 +2669,20 @@ static bool uiStageHidden() {
 #define BTN_TALK_ANGLE 130
 #define BTN_MENU_ANGLE 50
 #endif
-enum { UI_MK_NONE, UI_MK_TALK, UI_MK_MENU, UI_MK_BACK, UI_MK_STOP };
-static const char *const UI_MK_WORDS[5] = { "", "TALK", "MENU", "BACK", "STOP" };
+enum { UI_MK_NONE, UI_MK_TALK, UI_MK_MENU, UI_MK_BACK, UI_MK_STOP, UI_MK_SKIP };
+static const char *const UI_MK_WORDS[6] = { "", "TALK", "MENU", "BACK", "STOP", "SKIP" };
 static int uiMarkKey = -1;
 // What each button does on this screen, if it is worth saying: the small button talks; the big one opens the menu, goes back or stops a recording.
 // The watch face, cards and the screens that explain a problem show no marks (the face stays clean; a problem screen says what to press in words).
 static void uiMarksFor(int *small, int *big) {
   *small = UI_MK_NONE; *big = UI_MK_NONE;
   if (uiScreenOff || uiOffNoticeAt) return;
+  if (uiTourOwns()) {                               // the tour points at the button it teaches (and the big one skips its first screen)
+    if (uiTour.step == UI_TOUR_TALK) *small = UI_MK_TALK;
+    if (uiTour.step == UI_TOUR_HELLO) *big = UI_MK_SKIP;
+    if (uiTour.step == UI_TOUR_MENU) *big = UI_MK_MENU;
+    return;
+  }
   if (uiRec.state == UI_RECS_RUN) { *big = UI_MK_STOP; return; }
   if (uiRec.state != UI_RECS_OFF) return;
   if (uiMenuOn()) { *big = UI_MK_BACK; return; }
@@ -2631,7 +2695,7 @@ static void uiMarksFor(int *small, int *big) {
 static bool uiMarksUpdate() {
   int s, b;
   uiMarksFor(&s, &b);
-  int key = s | (b << 4) | (frRot << 8) | ((uiAccentIdx & 3) << 10) | ((uiMode == UI_LISTEN) << 12);
+  int key = s | (b << 4) | (frRot << 8) | ((uiAccentIdx & 3) << 10) | ((uiMode == UI_LISTEN) << 12);   // (b up to 5: bits 4-6)
   if (key == uiMarkKey) return false;
   bool turned = uiMarkKey < 0 || ((uiMarkKey >> 8) & 3) != frRot;
   uiMarkKey = key;
@@ -2678,6 +2742,7 @@ static void uiTick(uint32_t ms) {
   if (uiOffNoticeAt) { uiOffNoticeTick(ms); return; }   // "Screen off" for a second, then dark
   if (uiScreenOff) return;
   if (uiMarksUpdate()) { uiAll = true; if (uiRec.state != UI_RECS_OFF) uiRec.full = true; }   // the marks changed: draw it all again with them
+  if (uiTourOwns()) { uiLastActive = ms; return; }   // the first-run tour draws its own screen (and the clock face waits)
   if (uiRec.state != UI_RECS_OFF) {                 // the recorder owns the screen; nothing else is drawn or woken
     uiLastActive = ms;
     if (uiRec.state == UI_RECS_RUN && !uiRec.dimmed && ms - uiRec.lastTouch > UI_REC_DIM_MS) { uiRec.dimmed = true; if (uiOut.brightness) uiOut.brightness(40); }

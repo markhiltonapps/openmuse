@@ -396,7 +396,11 @@ static bool waitingFirstSound = false;
 static String problem;
 static unsigned long problemUntil = 0;
 // Something Neddy asked the watch to do (by voice or chat): done once its answer has finished playing.
-enum { DO_NONE, DO_RECORD, DO_SCREEN_OFF, DO_ADD_WIFI, DO_POWER_OFF, DO_DEMO };
+enum { DO_NONE, DO_RECORD, DO_SCREEN_OFF, DO_ADD_WIFI, DO_POWER_OFF, DO_DEMO, DO_TOUR };
+static bool tourWanted = false;                   // the first-run tour should start once the watch is ready (just paired, or asked for by voice)
+static String tourName;                          // what to call them (the idle fact "nm")
+static void tourRestarted();
+static bool idleSeen = false;                     // the first idle facts have come (they carry the name; up to ~8 s after connecting)
 static int pendingDo = DO_NONE, pendingDoMode = 0;
 static unsigned long pendingDoAt = 0;
 static bool socketStarted = false;
@@ -478,6 +482,13 @@ static void demoEnd();
 static void pwrShortPress(int src) {
   if (millis() < pwrIgnoreUntil) { LOGLN("[pwr] that press stopped a moment: nothing more"); return; }
   if (demoStep) { demoEnd(); return; }      // the big button stops the demo (and only that)
+  if (uiTourOwns()) {                       // the tour: skip (first screen), or its lesson: the real menu opens, and the tour waits
+    if (!uiPwrAccept(millis(), src)) return;
+    const bool lesson = uiTour.step == UI_TOUR_MENU;
+    uiTourPwr(millis());
+    if (lesson) { uiMenuOpen(millis()); pwrIgnoreUntil = millis() + 400; }   // (a quick second press doesn't flash it shut or record)
+    return;
+  }
   if (!uiPwrAccept(millis(), src)) { LOGF("[pwr] the same press again (from the %s): counted once\n", src == UI_PWR_PIN ? "pin" : "power chip"); return; }
   if (uiRec.state != UI_RECS_OFF) recPwr();   // on a recording screen the button leaves it (never while recording or sending)
   else uiPwrPress(millis());                  // the launcher, a step back, a recording, or (pressed twice) the double-press action
@@ -1372,6 +1383,7 @@ static int touchRead(int *x, int *y) {
 }
 
 // Called every turn of the loop: reads the chip now and then and passes it on.
+static void tourTouch(bool down, int x, int y);
 static void touchLoop() {
   if (!touchOk || !uiActive || millis() - touchAt < 16) return;
   touchAt = millis();
@@ -1380,6 +1392,7 @@ static void touchLoop() {
   if (r < 0) return;  // a read that failed changes nothing
   static int lastX = 0, lastY = 0;
   if (r == 1) { lastX = x; lastY = y; } else { x = lastX; y = lastY; }   // a lifted finger has no position: hand over where it last was
+  if (uiTourOwns()) { tourTouch(r == 1, x, y); return; }      // the tour's screen: a tap moves on
   uiTouch(millis(), r == 1, x, y);
   if (TOUCH_TRAIL) {
     if (r == 1) {
@@ -1924,6 +1937,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
           // away from Wi-Fi doesn't play or knock aloud when they're off.
           { const bool lb = jsonInt(text, "lb", 1) != 0; if (lb != uiBatMoOn) { uiBatMoOn = lb; prefs.putBool("lowbat", lb); } }
           { const bool ch = jsonInt(text, "ch", 1) != 0; if (ch != knockSound) { knockSound = ch; prefs.putBool("knock", ch); } }
+          { String nm = jsonString(text, "nm"); if (nm.length() <= 14) tourName = nm; idleSeen = true; }   // their first name, for the tour's hello
           { const bool cm = jsonInt(text, "cm", 1) != 0; if (cm != uiChgMoOn) { uiChgMoOn = cm; prefs.putBool("chgmo", cm); } }   // plugged in and full
           uiIdle.rotate = jsonInt(text, "ar", 1) != 0;
           uiIdle.dimAfter = jsonInt(text, "da", 0);
@@ -1984,6 +1998,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         else if (what == "add_wifi") pendingDo = DO_ADD_WIFI;
         else if (what == "power_off") pendingDo = DO_POWER_OFF;
         else if (what == "demo") pendingDo = DO_DEMO;
+        else if (what == "tour") pendingDo = DO_TOUR;
         pendingDoAt = millis();
       } else if (kind == "wifi.add" || kind == "wifi.remove" || kind == "wifi.list") {
         wifiAppMessage(kind, text);
@@ -2020,6 +2035,11 @@ static void doLoop() {
   if (what == DO_POWER_OFF) { if (uiRec.state == UI_RECS_OFF && recState == RS_IDLE) powerOffNow(); return; }   // (never in the middle of a recording)
   if (what == DO_ADD_WIFI) { if (uiRec.state == UI_RECS_OFF) wifiAddStart(); return; }
   if (what == DO_DEMO) { demoStart(); return; }
+  if (what == DO_TOUR) {                                          // asked for during a tour: start that one again, never a second one after it
+    if (uiTour.step != UI_TOUR_OFF && uiTour.step != UI_TOUR_BYE) { uiTourStart(millis(), tourName.c_str()); tourRestarted(); }
+    else tourWanted = true;
+    return;
+  }
   if (uiRec.state != UI_RECS_OFF) return;                         // already recording
   if (!uiRecAvailable) {
     screenProblem("Can't record", "This watch's software has no room for recordings. Install it again over USB.");
@@ -2621,6 +2641,7 @@ static bool pairWithNeddy() {
             prefs.putString("token", deviceToken);
             prefs.putString("name", deviceName);
             LOGLN("[pair] paired!");
+            if (!prefs.getBool("tour", false)) { tourWanted = true; prefs.putBool("tourDue", true); }   // the first time: the tour, once ready (kept through a restart)
             screenBoot("Paired!");
             delay(1500);
             return true;
@@ -2795,6 +2816,115 @@ static void chargeMomentLoop() {
   uiChargeMomentDone(kind, millis());
   LOGF("[battery] %s moment at %d%%\n", kind == UI_CHG_FULL ? "full" : "plugged-in", level);
   chargeMomentPlay(kind, level);
+}
+
+// ---- the first-run tour (owner, 2026-12-08; the steps are uiTour in neddy_ui.h, the screens moTourDraw in neddy_moment.h): after the
+// first pairing, or "show me how to use my watch". Hello by name, then the small button (hold and say hi: he really answers), then the
+// big button (that's the menu), then "We did it!" with his cheer and three notes. While they talk, a card shows or the menu is open,
+// the usual screens draw and the tour waits. A tap moves on; the big button on the hello skips it all. Seen once ("tour" saved).
+static int tourShown = -1;                         // the step on screen (-2: the usual screens are drawing)
+static uint32_t tourStepAt = 0;                   // when it was drawn (a tap in the next 400 ms was meant for the screen before)
+static void tourRestarted() { tourShown = -1; }
+static void tourNotes(int count) {
+#if PLAY_ANSWERS
+  if (!playBuffer || speakerVolume <= 0 || !knockSound) return;   // (silent with the notice chime off, like the charging notes)
+  speakerWake();
+  static const float two[2] = { 784.0f, 1047.0f }, three[3] = { 1047.0f, 1319.0f, 1568.0f };
+  const int n = SAMPLE_RATE * (count == 3 ? 9 : 7) / 10;
+  int16_t *w = (int16_t *)heap_caps_malloc(n * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!w) return;
+  sfxNotes(w, n, (float)SAMPLE_RATE, count == 3 ? 3800.0f : 3400.0f, count == 3 ? three : two, count, count == 3 ? 0.12f : 0.14f);
+  xStreamBufferSend(playBuffer, w, n * 2, 0);
+  free(w);
+#else
+  (void)count;
+#endif
+}
+static void tourTouch(bool down, int x, int y) {
+  static bool was = false;
+  static uint32_t at = 0;
+  static int x0 = 0, y0 = 0;
+  if (down && !was) { at = millis(); x0 = x; y0 = y; }
+  if (!down && was && millis() - at < 700 && abs(x - x0) < 40 && abs(y - y0) < 40 && tourShown >= 0 && millis() - tourStepAt > 400)
+    uiTourTap(millis());
+  was = down;
+}
+static void tourFinish(bool done) {
+  uiTourEnd();
+  if (done) { prefs.putBool("tour", true); prefs.putBool("tourDue", false); }
+  tourShown = -1;
+#if NEDDY_ROUND
+  uiMarkKey = -1;                                  // the marks come back with the usual screen, in their usual colours
+#endif
+  uiActivity(millis());
+  uiAll = true;
+}
+static void tourLoop() {
+  static uint32_t readyAt = 0;
+  if (uiTour.step == UI_TOUR_OFF) {
+    if (!tourWanted) return;
+    if (mode != M_READY || !uiActive || demoStep || held || uiCard.on || uiMenuOn() || uiRec.state != UI_RECS_OFF || recState != RS_IDLE ||
+        uiNoticeIntro || uiNoticeWant || pendingDo != DO_NONE) { readyAt = 0; return; }
+    if (!readyAt) readyAt = millis();
+    if (millis() - readyAt < 2500) return;
+    if (!idleSeen && millis() - readyAt < 12000) return;   // their name comes with the first idle facts (up to ~8 s after connecting)
+    tourWanted = false; readyAt = 0;
+    moAlloc = [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
+    if (!moMemory()) { prefs.putBool("tour", true); return; }
+    LOGLN("[tour] starting");
+    uiTourStart(millis(), tourName.c_str());
+    tourShown = -1;
+    tourNotes(2);
+    return;
+  }
+  if (uiRec.state != UI_RECS_OFF) {               // a recording started (from the menu): the tour has done its job
+                                                   // (not an upload of an older recording, which only pauses it)
+    LOGLN("[tour] a recording started: tour over");
+    tourFinish(true);
+    return;
+  }
+  const bool talking = held || uiMode == UI_LISTEN || uiMode == UI_THINK || uiMode == UI_SPEAK;
+  const bool busy = talking || uiMenuOn() || uiCard.on || recState != RS_IDLE || pendingDo != DO_NONE || uiNoticeIntro || demoStep;
+  uiTourTick(millis(), uiMode == UI_READY && mode == M_READY, busy, talking);
+  if (uiTour.step == UI_TOUR_OFF) { tourFinish(true); return; }   // skipped on the hello screen
+  if (uiTour.step == UI_TOUR_BYE) {                // "We did it!": his cheer, the notes, then the clock
+    tourNotes(3);
+    uiMarksOff();
+    moChargeStart(100, true);
+    moCh.title = "We did it!"; moCh.sub = "Ask me anything, any time.";
+    bool pwrHeld = digitalRead(PIN_PWR_KEY) == HIGH;
+    const uint32_t t0 = millis();
+    for (;;) {
+      const uint32_t t = millis() - t0;
+      if (!moChargeDraw(t)) break;
+      if (socketStarted) ws.loop();
+      int tx, ty;
+      if (momentPwr(pwrHeld)) break;
+      if (t > 600 && (touchRead(&tx, &ty) == 1 || digitalRead(BUTTON) == LOW)) { momentLetGo(); break; }
+      delay(1);
+    }
+    LOGLN("[tour] done");
+    tourFinish(true);
+    return;
+  }
+  if (!uiTourOwns()) {                             // they're talking (or a card, the menu): the usual screens draw meanwhile
+    if (tourShown != -2) { tourShown = -2; uiAll = true; }
+    return;
+  }
+  if (uiTour.step == UI_TOUR_HELLO && tourName.length() && strcmp(uiTour.name, tourName.c_str()) != 0) {   // the name came late
+    strncpy(uiTour.name, tourName.c_str(), sizeof uiTour.name - 1); uiTour.name[sizeof uiTour.name - 1] = 0;
+    tourShown = -1;
+  }
+  if (uiAll) { uiAll = false; tourShown = -1; }   // something asked for a full redraw (a turn of the screen, a problem drawn over it)
+  if (tourShown != uiTour.step) {
+    uiMarksUpdate();                               // the mark for this step first, so it's laid over the new screen
+    if (!moTourDraw(uiTour.step, uiTour.name)) { tourFinish(true); return; }   // (no memory for the picture: leave it, never a stale screen)
+    tourShown = uiTour.step; tourStepAt = millis(); uiAll = false;
+    uiActivity(millis());
+  }
+#if NEDDY_ROUND
+  moTourPulse(millis(), uiAcc());
+#endif
 }
 
 // The start-up entrance (neddy_moment.h): Neddy flies up on his jetpack with a soft whoosh, lands and waves, about 4.5 s, each time the
@@ -3117,6 +3247,7 @@ void setup() {
   uiBatMoOn = prefs.getBool("lowbat", true);
   uiChgMoOn = prefs.getBool("chgmo", true);
   knockSound = prefs.getBool("knock", true);
+  tourWanted = prefs.getBool("tourDue", false) && !prefs.getBool("tour", false);   // paired, then restarted before the tour
   uiVolume = speakerVolume;
   deviceToken = prefs.getString("token", "");
   String savedName = prefs.getString("name", "");
@@ -3954,6 +4085,7 @@ void loop() {
   batteryLoop();
   batteryMomentLoop();
   chargeMomentLoop();
+  tourLoop();
   noticeIntroLoop();
   demoLoop();
   step("status");

@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { createStore } from "../apps/server/src/db.ts";
-import { idleInfo, zoneOffsetMinutes } from "../apps/server/src/device-idle.ts";
+import { idleInfo, watchName, zoneOffsetMinutes } from "../apps/server/src/device-idle.ts";
 import { DeviceBridge } from "../apps/server/src/device-socket.ts";
 import {
   DEFAULT_DEVICE_SETTINGS,
@@ -60,6 +60,32 @@ test("the person's clock offset is worked out for their zone, daylight saving in
   assert.equal(zoneOffsetMinutes(Date.parse("2026-07-01T12:00:00Z"), "America/Chicago"), -300);
   assert.equal(zoneOffsetMinutes(NOW, "Asia/Kolkata"), 330);
   assert.equal(zoneOffsetMinutes(NOW, "UTC"), 0);
+});
+
+test("the watch's hello uses a short first name it can draw, and nothing when there's no name", async () => {
+  assert.equal(watchName("Mark Hilton"), "Mark");
+  assert.equal(watchName("  José  "), "Jose");
+  assert.equal(watchName("O'Brien-Smith Jr"), "O'Brien-Smith");
+  assert.equal(watchName("Bartholomewsworth"), "Bartholomewswo");
+  assert.equal(watchName(undefined), "");
+  assert.equal(watchName("<b>"), "b");
+  assert.equal(watchName("Dr. Sam Jones"), "Sam", "a title is never the first name");
+  assert.equal(watchName("Admin"), "", "the admin account's placeholder name is never used");
+  const device = { id: "d1", name: "Watch", model: "x", createdAt: "" };
+  const base = {
+    timeZone: async () => "America/Chicago",
+    weather: () => forecast,
+    calendar: async () => ({ events: [], checked: [], failed: [] }),
+    now: () => NOW,
+  };
+  const named = await idleInfo({ ...base, name: async () => "Mark Hilton" }, "o", device);
+  assert.equal((named as { nm?: string }).nm, "Mark");
+  const failing = await idleInfo(
+    { ...base, name: async () => Promise.reject(new Error("down")) },
+    "o",
+    device,
+  );
+  assert.equal((failing as { nm?: string }).nm, undefined, "a failed look-up only drops the name");
 });
 
 test("the idle facts: the time and offset, the weather in brief, the next meeting that hasn't ended", async () => {
@@ -870,6 +896,16 @@ test("by voice, the watch starts a recording or turns its screen off; a watch th
   await until(
     () => text.some((event) => event.type === "device.do" && event.do === "demo"),
     "the demo request",
+  );
+
+  // "Show me how to use my watch": the tour replays; the reply says it's on the watch and a tap moves it on.
+  const tour = await run({ do: "tour" });
+  assert.equal(tour.asked, true);
+  assert.match(String(tour.message), /small button/);
+  assert.match(String(tour.message), /a tap on the watch moves it on/);
+  await until(
+    () => text.some((event) => event.type === "device.do" && event.do === "tour"),
+    "the tour request",
   );
   ws.close();
   bridge.stop();

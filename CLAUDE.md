@@ -986,3 +986,9 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
 - **Editing the owner's videos (2026-12-07):** transcribe the audio first (faster-whisper "base.en" installs and runs in the
   scratchpad venv) and cut only between sentences. The owner narrated a demo video and my first edit chopped his words at every
   cut; "the first word is cut off" meant his voice, not a caption. Check the finished file by transcribing it too.
+- **A tour that teaches by doing (owner, 2026-12-08):** the watch's first-run tour (uiTour) owns the screen only between real
+  actions; while the person talks, a card shows or the menu is open, the usual screens draw and the tour waits. Anything it says
+  about the person ("Nice one!", "Hi Sam!") must come from what really happened: "talked" only from holding/listening/speaking, never
+  from "busy"; the name only once the first idle facts have arrived (they come after the weather and calendar, up to ~8 s), and never
+  an account placeholder ("Admin"). A flag that must survive a restart (tour due) goes in prefs, not memory. A voice request for
+  something already running restarts it in place instead of queuing a second one.

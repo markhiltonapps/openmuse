@@ -1,0 +1,72 @@
+Claude working session, 2026-12-08
+====================================
+
+Ideas from the MetaMuse Charm onboarding reel
+- The owner shared MetaMuse's Charm onboarding reel. Five ideas came out of it; the owner said to do the ones that are easy to add.
+  Done: 1+5, a watch tour that teaches by doing, and 3+4, app setup lines that introduce Neddy, say you can change things later,
+  and say where chats are kept. Not done: 2, a shorter app setup. That's left for the owner, who is thinking about a simpler web app.
+
+The watch's first-time tour (firmware/neddy_device)
+- After the first pairing, the watch gives a short tour of its two buttons:
+  1. Hello by first name ("Hi Sam!", or "Hi there!").
+  2. "Say hi to me": hold the small button and talk. Neddy really answers, then "Nice one!" (or "No problem" after 40 s, or
+     "Not connected" without a connection).
+  3. "Now the menu": press the big button. The real menu opens and the tour waits, then shows "That's the menu".
+  4. "We did it!", with his cheer clip and three notes.
+- Controls: a tap moves on; the big button on the hello skips it all; every step moves on by itself.
+- It can be replayed by voice: "show me how to use my watch" (manage_devices do "tour").
+- The marks on the round watch point at the button being taught, and that mark pulses.
+- neddy_ui.h: uiTour (a pure state machine, tested in touch_test.cpp). "Nice one!" needs real talking (held, or listening,
+  thinking or speaking); a card, the menu or a notice only pauses it.
+- neddy_moment.h: moTourWords / moTourDraw. Lines are balanced, so no word sits alone. moTourPulse sends only the mark's box.
+- neddy_device.ino: tourLoop, tourTouch, tourFinish.
+  - "tour" (seen) and "tourDue" (paired, not yet seen) are kept in prefs, so a restart after pairing keeps the tour.
+  - The hello waits for the first idle facts (they carry the name, up to ~8 s; it waits at most 12 s), and redraws if the name
+    arrives late.
+  - Asking for the tour during one starts it again (no second tour afterwards).
+  - A recording started from the menu ends the tour. An upload of an older recording only pauses it.
+  - Its notes respect the notice-chime setting.
+- Server:
+  - device-idle.ts sends "nm", the first name (watchName). It takes "What I call you", else the account name; it skips titles
+    such as "Dr.", and never uses "Admin".
+  - devices.ts has a 'tour' voice action and wording.
+- Real arduino-cli build for the 1.75C: 6,188,115 of 6,291,456 bytes, globals 99,500. The 2.06 can't be built here (Waveshare's
+  pin_config library isn't installed), as before. arduino_names_check ok. touch_test 303/306 checks, 0 failed.
+  ui_sim: 0 odd windows.
+- docs/neddy_device.zip rebuilt, without settings.h.
+
+App setup (apps/mobile/src/onboarding-steps.ts, onboarding-ui.tsx)
+- Hello (also spoken): "Hi, I'm Neddy. I'm here to take things off your plate: email, your calendar, bookings and more."
+- "You can change any answer later." on the hello.
+- Connect step: "You can connect or disconnect your accounts later under You › Apps."
+- History step: "You can do this later."
+- Last screen: a "Good to know" card under "Try me". It says every chat is saved (☰ Menu › Chats, or tap the chat's name beside
+  my picture) and "Can't find something in the app? Just ask me."
+
+Help and website
+- New Help topic "watch-tour" (pictures watch-tour-{light,dark}.webp from ui_sim via watch_help_shot.py ... tour). The "devices"
+  topic links to it. The "setup" topic mentions Good to know and that skipped steps can be done later. The setup picture was retaken.
+- neddy.html watch section: "When you first pair it, he shows you its two buttons by having you try them." Shots at 390 and 1280
+  looked at.
+
+Reviews: visual, usability and copy, two rounds each, and all three signed off. Round 1 found:
+- Visual: one-word last lines on the round watch; website shots hidden under the nav.
+- Usability:
+  - The name often missing (the tour started before the idle facts).
+  - "Hi Admin!" for the owner.
+  - A second tour queued when asking during one.
+  - "Nice one!" after a card.
+  - No redraw after a screen turn.
+- Copy: BOOT/PWR swapped in the agent's reply.
+
+Tests: pnpm test 975/975 before the last fixes. Since then: help + device-idle 23/23, typecheck, the worker's tsc, and lint on
+the changed files are clean (only the untracked Android build JSON is flagged, as before).
+
+Known limits (said in Help where they matter)
+- The tour hasn't been tried on a real watch yet.
+- Turning the screen off mid-tour (by voice or timer) is undone by the tour.
+- A tour asked for while a heads-up waits can start later, once the watch is free.
+- The tour's words are on screen. Neddy's voice is heard only in the talking step.
+
+Pending
+- Nothing pushed. The commit is local until the owner says "push it".

@@ -138,7 +138,7 @@ export function questionFor(step: SetupStep, answers: SetupAnswers, agent = "Ned
   const name = answers.name ? `, ${answers.name}` : "";
   switch (step) {
     case "hello":
-      return `Hi, I’m ${agent}. I help with your day: email, calendar, bookings, and more.`;
+      return `Hi, I’m ${agent}. I’m here to take things off your plate: email, your calendar, bookings and more.`;
     case "name":
       return "What should I call you?";
     case "home":

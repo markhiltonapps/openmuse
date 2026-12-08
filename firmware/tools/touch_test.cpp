@@ -854,6 +854,57 @@ int main() {
   // Neddy's low-battery moment: once below 20%, once below 10%, again only after charging or getting back to 30%.
   {
     uiBatMo.did20 = uiBatMo.did10 = false;
+    // The first-run tour: a tap moves on, the big button skips it on the hello, talking pauses it and "Nice one!" follows.
+    {
+      uiTourStart(1000, "Sam");
+      CHECK(uiTourOwns() && uiTour.step == UI_TOUR_HELLO, "the tour starts on its hello");
+      uiTourTick(5000, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_HELLO, "the hello stays a while");
+      uiTourTick(11000, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_TALK, "then moves on to the small button by itself");
+      uiTourTick(12000, true, true, true);
+      CHECK(!uiTourOwns(), "while they talk, the usual screens draw");
+      uiTourTick(15000, true, true, true);
+      uiTourTick(16000, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_NICE && uiTourOwns(), "after talking: Nice one!");
+      uiTourTick(16000 + UI_TOUR_NOTE_MS + 10, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_MENU, "then the big button");
+      uiTourTick(20000, true, true, true);
+      uiTourTick(21000, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_MENU, "talking on the big-button step doesn't skip it");
+      uiTourTick(21000 + UI_TOUR_MENU_MS - 100, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_MENU, "its wait starts again after talking");
+      uiTourPwr(52000);
+      CHECK(uiTour.step == UI_TOUR_MENUNICE, "the big button: that's the menu");
+      uiTourTick(52000 + UI_TOUR_MENUNICE_MS + 10, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_BYE && !uiTourOwns(), "then We did it (the sketch plays it)");
+      uiTourEnd();
+      uiTourStart(90000, "");
+      uiTourTap(90500);
+      uiTourTick(91000, true, true, false);
+      uiTourTick(92000, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_TALK, "a card or notice on the small button's step is not talking: no Nice one");
+      uiTourEnd();
+      uiTourStart(100000, "");
+      uiTourPwr(101000);
+      CHECK(uiTour.step == UI_TOUR_OFF, "the big button on the hello skips the tour");
+      uiTourStart(200000, "");
+      uiTourTap(201000);
+      CHECK(uiTour.step == UI_TOUR_TALK, "a tap on the hello: on to the small button");
+      uiTourTap(202000);
+      CHECK(uiTour.step == UI_TOUR_MENU, "a tap on the small button's step skips it");
+      uiTourStart(300000, "");
+      uiTourTap(301000);
+      uiTourTick(302000, false, false, false);
+      CHECK(uiTour.step == UI_TOUR_NONET, "no Wi-Fi on the talking step: it says so");
+      uiTourTick(302000 + UI_TOUR_NOTE_MS + 10, false, false, false);
+      CHECK(uiTour.step == UI_TOUR_MENU, "and moves on to the big button");
+      uiTourStart(400000, "");
+      uiTourTap(401000);
+      uiTourTick(401000 + UI_TOUR_TALK_MS + 10, true, false, false);
+      CHECK(uiTour.step == UI_TOUR_LATER, "nobody talks: No problem");
+      uiTourEnd();
+    }
     // Plugged in and full (the tea and the cheer).
     {
       const uint32_t M = 60000;
