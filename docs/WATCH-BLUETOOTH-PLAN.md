@@ -55,3 +55,54 @@ watch ──Bluetooth LE──► phone (Neddy bridge app, foreground service) �
 - It uses a little battery on both the watch and the phone while linked.
 - None of it can be tried in this sandbox against real hardware: the codec and framing are tested on a computer,
   and the first real test is the owner's.
+
+## Version 2: linked by the Neddy account, no Bluetooth pairing (2026-12-08)
+
+**Why.** The owner's watch was linked to the phone, went out of range, and never came back: the phone kept showing a
+pairing box but the watch showed no code. Version 1 bonded over Bluetooth with a passkey shown only on the watch's
+hidden LINK A PHONE screen; outside it the watch turned pairing away (and hid for 10 minutes), and the app wiped its
+own pairing after three turn-aways. Restarting the watch or turning Bluetooth off and on couldn't fix it. The owner
+asked for it to be "idiot-proof and seamless" and chose: no codes, trust through the Neddy account, and a one-time
+link from the Neddy app to sign the phone app in.
+
+**How it works now.**
+- **The key.** The server makes a 32-byte link key per watch (`apps/server/src/phone-links.ts`, owner collection
+  `device-link-keys`) and sends it to the watch on its own signed-in websocket every time it connects:
+  `{type:"link", key, phones}` (`phones`: how many phones are signed in; again whenever one is linked or removed).
+  The watch keeps it in its memory ("lk", "lkp") and starts its Bluetooth for the phone only when it has a key and
+  `phones > 0`.
+- **The phone app signs in once.** In the Neddy app (You › Account › Your devices › Talk through your phone), **Link
+  this phone** makes a one-time code (`POST /api/phone-links`: 15 minutes, used once, 10 an hour). On Android it opens
+  `neddylink://claim?c=<code>&s=<host>` (an `intent://` link whose fallback is `watch-link.html#c=…&s=…`, the download
+  page); on a computer it shows a QR code of that page. The app claims it (`POST /api/phone-link/claim` → a `phn_`
+  credential, kept on the server only as a hash) and fetches the person's watches and keys
+  (`GET /api/phone-link/watches`). A phone is removed with **Unlink** (`POST /api/phone-links/:id/remove`) or in the
+  app; at most 5 phones, the oldest goes.
+- **Bluetooth.** A new service (`…0021`, characteristics `…0022` to the phone, `…0023` to the watch) with no Bluetooth
+  security at all, so no pairing box can ever appear. The watch clears any old bonds each time its Bluetooth starts;
+  the app removes its old bond once after updating.
+- **Handshake and encryption** (`firmware/neddy_device/neddy_secure.h`, `Secure.kt`, shared vectors from
+  `firmware/tools/secure_test.cpp`):
+  `hi {v:2, id: SHA-256(key)[0..6] hex, n: nw}` → `auth {n: np, m: HMAC(key,"neddy-link-app"|nw|np)}` →
+  `ok {m: HMAC(key,"neddy-link-watch"|np|nw)}` or `no`. Session key `S = HMAC(key,"neddy-link-session"|nw|np)`;
+  then every message is `E` = `[seq LE4][AES-256-GCM(S, [dir,0,0,0,seq LE4,0,0,0,0], [inner type][message])][tag16]`,
+  seq strictly increasing per direction. The watch lets go of a connection that hasn't proved itself in 10 s, and
+  says `no` then hangs up on a wrong key. The device token is still handed over only inside the encrypted link.
+- **Self-healing.** The app never wipes anything. On `no` it fetches the keys again and retries (2 s, 30 s, 2 min,
+  then every 10 min); a watch whose id isn't on the account is left alone for 10 minutes. It waits for the last
+  watch by address (Android's background connect) and looks around for 20 s every 5 minutes for another; with none
+  remembered it keeps a low-power filtered scan. A 401 when fetching keys means the phone was unlinked: it says so.
+
+- **Unlinking.** Removing a phone (Unlink in the Neddy app, or Unlink this phone in the app, `POST /api/phone-link/unlink`)
+  gives every watch of that person a new key. The key the watch still holds stays valid as `previousKey` (returned to
+  phones as `previous`) until the watch confirms it saved the new one (`{type:"link.ok", id}` on its own connection),
+  so an offline watch can still get back online through a phone that's still linked. Until then the unlinked phone can
+  also still reach it.
+- **When Bluetooth runs.** With a key and a phone known (the server's count, or a phone that has proved itself here), as
+  soon as Neddy can't be reached over Wi-Fi; with only a key, after 5 minutes without Neddy (a phone may have been linked
+  meanwhile). A watch whose Bluetooth memory went to the Wi-Fi setup restarts once at a quiet moment (no entrance).
+- **Wrong account.** A phone only answers a hello whose id is one of its account's watches; a phone that has never linked
+  says when a nearby watch isn't on its account.
+
+**Limits.** The watch needs one Wi-Fi connection after its update to get its key. Not tried on a real watch and phone
+yet.

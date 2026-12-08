@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
@@ -19,6 +20,12 @@ import type { SocketLike } from "./voice-live.ts";
 import { type WristAction, type WristNotices, wireId } from "./wrist-notices.ts";
 
 /** What the bridge needs of the voice (our own voice service's LiveVoice). */
+/** What a watch is told about its link to the person's phone (phone-links.ts). */
+export interface LinkFacts {
+  key: string;
+  phones: number;
+}
+
 export interface DeviceVoice {
   available(owner: string): Promise<boolean>;
   start(
@@ -69,6 +76,7 @@ const FROM_DEVICE = new Set([
   "wifi.saved",
   "device.status",
   "device.notice",
+  "link.ok",
 ]);
 const ANIMATION_LEVELS = ["saver", "normal", "smooth"] as const;
 const FACES = ["info", "analog", "neon", "neddy"] as const;
@@ -99,6 +107,8 @@ interface Connection {
   owner: string;
   device: Device;
   ws: WebSocket;
+  /** The phone link key last sent to this watch, until it says it saved it ("link.ok"). */
+  linkKey?: string;
   call?: Call;
   starting?: Promise<void>;
   waiting: Waiting[];
@@ -138,6 +148,31 @@ export class DeviceBridge {
   private wifiAskCount = 0;
   private readonly timer: ReturnType<typeof setInterval>;
 
+  /** The watch's key for its link to the person's phone (phone-links.ts); sent to it when it connects. */
+  /** `phones`: how many phones are signed in for the link, so a watch with none never starts its Bluetooth for nothing. */
+  private linkKeyFor?: (owner: string, deviceId: string) => Promise<LinkFacts>;
+  private linkSent?: (owner: string, deviceId: string, key: string) => Promise<void>;
+  onLinkKey(
+    hook: (owner: string, deviceId: string) => Promise<LinkFacts>,
+    sent?: (owner: string, deviceId: string, key: string) => Promise<void>,
+  ) {
+    this.linkKeyFor = hook;
+    this.linkSent = sent;
+  }
+  /** A phone was linked or removed in the app: every watch of that person that is online hears it now. */
+  refreshLink(owner: string) {
+    for (const connection of this.connections.values())
+      if (connection.owner === owner) this.sendLink(connection);
+  }
+  private sendLink(connection: Connection) {
+    void this.linkKeyFor?.(connection.owner, connection.device.id)
+      .then((link) => {
+        if (this.connections.get(connection.device.id) !== connection) return;
+        this.sendText(connection, { type: "link", key: link.key, phones: link.phones });
+        connection.linkKey = link.key; // (the old key is let go only once the watch says it saved this one: "link.ok")
+      })
+      .catch(() => undefined);
+  }
   constructor(
     private readonly devices: Devices,
     private readonly voice: () => DeviceVoice | undefined,
@@ -266,6 +301,9 @@ export class DeviceBridge {
       time: new Date(this.now()).toISOString(),
     });
     void this.devices.touch(owner, device).catch(() => undefined);
+    // The key for its link to the phone (no Bluetooth pairing: the phone app gets the same key from the person's account).
+    // Only ever sent here, on the watch's own signed-in connection.
+    this.sendLink(connection);
     void this.pushIdle(connection);
     // What Neddy said while the watch slept (Wi-Fi off) shows now that it's awake, and anything it still
     // shows from before that was answered elsewhere or ran out meanwhile goes (notice.sync names the current one).
@@ -465,6 +503,17 @@ export class DeviceBridge {
     const type = typeof event.type === "string" ? event.type : "";
     if (!FROM_DEVICE.has(type)) return;
     if (type === "ping") return this.sendText(connection, { type: "pong" });
+    if (type === "link.ok") {
+      // The watch saved its phone link key (it says the key's id): the key before it can stop working.
+      const key = connection.linkKey;
+      const id = typeof event.id === "string" ? event.id : "";
+      if (
+        key &&
+        id === createHash("sha256").update(Buffer.from(key, "hex")).digest("hex").slice(0, 12)
+      )
+        void this.linkSent?.(connection.owner, connection.device.id, key)?.catch(() => undefined);
+      return;
+    }
     if (type === "device.notice") {
       const id = typeof event.id === "string" ? event.id.slice(0, 32) : "";
       const action = event.action;

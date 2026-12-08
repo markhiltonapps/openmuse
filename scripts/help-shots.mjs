@@ -1615,6 +1615,67 @@ const SHOTS = [
     },
   },
   {
+    // Talk through your phone (watch-phone): on an Android phone, Link this phone turned into Open the watch link app,
+    // with a phone already linked (Unlink). The browser says it's Android, as the person's phone would.
+    id: "watch-phone",
+    height: 1000,
+    go: async (p) => {
+      await p.addInitScript(() =>
+        Object.defineProperty(navigator, "userAgent", {
+          get: () =>
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+        }),
+      );
+      await p.route(/\/api\/devices$/, (route) =>
+        route.fulfill({
+          json: {
+            talkReady: true,
+            visible: true,
+            devices: [
+              {
+                id: "d1",
+                name: "Watch",
+                model: "Waveshare watch board",
+                createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+                lastSeenAt: new Date().toISOString(),
+                connected: true,
+                wifi: { networks: ["Home"], inUse: "Home" },
+              },
+            ],
+          },
+        }),
+      );
+      await p.route(/\/api\/phone-links$/, (route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({
+              status: 201,
+              json: { code: "sample-code-for-the-help-picture", expiresAt: new Date(Date.now() + 900_000).toISOString() },
+            })
+          : route.fulfill({
+              json: {
+                phones: [
+                  {
+                    id: "p1",
+                    name: "Pixel 8",
+                    createdAt: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+                    lastUsedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+                  },
+                ],
+              },
+            }),
+      );
+      await p.reload();
+      await appsTab(p, /Account/);
+      await button(p, "Link this phone").click();
+      await p.waitForTimeout(500);
+      await reveal(p.getByText("Talk through your phone", { exact: true }), 260);
+    },
+    marks: {
+      1: { find: (p) => button(p, "Open the watch link app"), side: "left" },
+      2: { find: (p) => button(p, "Unlink Pixel 8"), side: "left" },
+    },
+  },
+  {
     id: "watch-wifi-add",
     height: 1500,
     go: async (p) => {

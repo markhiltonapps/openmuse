@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -18,11 +19,10 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
-import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.IntentFilter
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -44,22 +44,28 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Holds the Bluetooth link to the watch and the websocket to Neddy, and copies between them (docs/WATCH-BLUETOOTH-PLAN.md).
- * The watch hands over its own device token on the encrypted (bonded) link, and this opens the same websocket the watch
+ * Holds the Bluetooth link to the watch and the websocket to Neddy, and copies between them (docs/WATCH-BLUETOOTH-PLAN.md,
+ * "Version 2"). There is no Bluetooth pairing: this phone is signed in to the person's Neddy account (Account), which gives
+ * it each watch's link key; the watch and the app prove to each other they hold it, then encrypt everything (Secure). So the
+ * watch is found again by itself whenever it's near, and nothing here ever needs wiping: a key that doesn't work is fetched
+ * again. The watch hands over its own device token inside the encrypted link, and this opens the same websocket the watch
  * opens on Wi-Fi, so the server sees the watch exactly as usual. Audio is ADPCM on Bluetooth and 16-bit PCM to the server.
  * Everything runs on one thread (`work`), so the Bluetooth, websocket and timer callbacks never race each other.
  */
 @SuppressLint("MissingPermission") // The activity asks for Nearby devices before starting this; without it, calls fail and the status says so.
 class BridgeService : Service() {
     companion object {
-        val SERVICE: UUID = UUID.fromString("4e656464-7900-4c69-6e6b-000000000001")
-        val TO_PHONE: UUID = UUID.fromString("4e656464-7900-4c69-6e6b-000000000002")
-        val TO_WATCH: UUID = UUID.fromString("4e656464-7900-4c69-6e6b-000000000003")
+        val SERVICE: UUID = UUID.fromString("4e656464-7900-4c69-6e6b-000000000021")
+        val TO_PHONE: UUID = UUID.fromString("4e656464-7900-4c69-6e6b-000000000022")
+        val TO_WATCH: UUID = UUID.fromString("4e656464-7900-4c69-6e6b-000000000023")
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         const val ACTION_START = "start"
-        const val ACTION_FIND = "find"
-        const val ACTION_FORGET = "forget"
+        const val ACTION_CLAIM = "claim"
+        const val ACTION_SIGN_OUT = "signout"
         const val ACTION_STOP = "stop"
+        const val EXTRA_HOST = "host"
+        const val EXTRA_CODE = "code"
+        const val APP_VERSION = "0.2.0"
         private const val CHANNEL = "link"
         private const val NOTE_ID = 1
         private const val MAX_QUEUE = 150 // packets waiting for the watch (about three seconds of sound); more and the oldest sound goes
@@ -68,35 +74,53 @@ class BridgeService : Service() {
         @Volatile var status: Status = Status()
         @Volatile var listener: (() -> Unit)? = null
 
-        fun start(context: Context, action: String) {
-            val intent = Intent(context, BridgeService::class.java).setAction(action)
+        fun start(context: Context, action: String, extras: Intent.() -> Unit = {}) {
+            val intent = Intent(context, BridgeService::class.java).setAction(action).apply(extras)
             context.startForegroundService(intent)
         }
     }
 
     /** One line each for the watch and for Neddy, in words. */
     data class Status(
-        val watch: String = "No watch set up yet.",
+        val watch: String = "",
         val neddy: String = "",
         val watchName: String = "",
         val linked: Boolean = false,
         val online: Boolean = false,
         /** The watch line is a problem the person can fix (shown in red). */
         val problem: Boolean = false,
+        /** Android still remembers the old Bluetooth pairing with the watch: the screen asks to forget it in Settings. */
+        val oldPairing: Boolean = false,
+        /** Words for a link that was just opened and didn't work (shown above everything until the next one). */
+        val claimError: String = "",
     )
 
     private val thread = HandlerThread("neddy-link").apply { start() }
     private val work = Handler(thread.looper)
     private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
     private val prefs by lazy { getSharedPreferences("link", MODE_PRIVATE) }
+    private val account by lazy { Account(this) }
+    /** Talking to Neddy's server happens here, never on the Bluetooth thread (`work`); the answer comes back to `work`. */
+    private val net = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private fun refreshThen(after: (Account.Result) -> Unit) {
+        net.execute {
+            val result = account.refresh()
+            work.post { after(result) }
+        }
+    }
+    private fun removedHere() {
+        stopScan()
+        gatt?.disconnect()
+        show(Status(watch = REMOVED_WORDS, problem = true))
+    }
 
     private var gatt: BluetoothGatt? = null
     private var toWatch: BluetoothGattCharacteristic? = null
     private var room = 20 // bytes one packet may carry (MTU - 3); grows once the watch agrees a bigger MTU
     private val queue = ArrayDeque<ByteArray>()
     private var writing = false
-    private val splitter = Link.Splitter()
-    private val joiner = Link.Joiner()
+    private var splitter = Link.Splitter()
+    private var joiner = Link.Joiner()
     private val encoder = LinkAdpcm.Encoder()
     private val pcmWaiting = ShortArray(LinkAdpcm.BLOCK_SAMPLES)
     private var pcmFilled = 0
@@ -108,29 +132,29 @@ class BridgeService : Service() {
     private var socketTries = 0
     private var scanning = false
     private var stopping = false
-    /** A watch found by Find my watch, saved only once the link really works (a wrong code or a cancel leaves nothing behind). */
-    private var pending: Pair<String, String>? = null
-    /** Linking just failed (wrong code): the disconnect that follows keeps that message and doesn't reconnect. */
-    private var linkFailed = false
-    /** Connections in a row that ended before the link worked (a watch that forgot this phone): after 3, stop knocking. */
-    private var failedConnects = 0
     /** A 401 is only believed when a second try a minute later gets one too (a moment's trouble on the server isn't "removed"). */
     private var refusedOnce = false
-    /** This connection got as far as connected (a drop before that is only Bluetooth being Bluetooth, not the watch turning us away). */
-    private var reachedConnected = false
-    /** The encrypted link was refused on a saved watch (a strike, whatever the disconnect's own status says). */
-    private var securityFailed = false
+
+    /** This connection's handshake and encryption, once the watch has said hello and is one of this account's. */
+    private var secure: Secure? = null
+    private var connectedWatch: Account.Watch? = null
+    private var linked = false
+    /** "no" from the watch in a row (keys fetched again after each): after a few, the screen says what to check. */
+    private var refusals = 0
+    /** Watches nearby that aren't on this account (someone else's), left alone for a while. */
+    private val notMine = HashMap<String, Long>()
 
     // Bluetooth turned off and on again: the old connection is gone, so a new one is made.
     private val bluetoothState = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
                 BluetoothAdapter.STATE_OFF -> work.post {
+                    stopScan()
                     gatt?.close()
                     gatt = null
                     lostWatch("Bluetooth is off. Turn it on and the link comes back by itself.", problem = true)
                 }
-                BluetoothAdapter.STATE_ON -> work.post { connectSaved() }
+                BluetoothAdapter.STATE_ON -> work.post { connect() }
             }
         }
     }
@@ -145,10 +169,14 @@ class BridgeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         foreground("Starting…")
         when (intent?.action ?: ACTION_START) {
-            ACTION_FIND -> work.post { find() }
-            ACTION_FORGET -> work.post { forget() }
+            ACTION_CLAIM -> {
+                val host = intent?.getStringExtra(EXTRA_HOST) ?: ""
+                val code = intent?.getStringExtra(EXTRA_CODE) ?: ""
+                work.post { claim(host, code) }
+            }
+            ACTION_SIGN_OUT -> work.post { signOut() }
             ACTION_STOP -> work.post { stopAll() }
-            else -> work.post { connectSaved() }
+            else -> work.post { stopping = false; connect() }
         }
         return START_STICKY
     }
@@ -157,17 +185,19 @@ class BridgeService : Service() {
         stopping = true
         runCatching { unregisterReceiver(bluetoothState) }
         work.post {
+            stopScan()
             socket?.close(1000, "app stopped")
             gatt?.close()
         }
         thread.quitSafely()
+        net.shutdown()
         super.onDestroy()
     }
 
     // ---- What the screen and the notification say.
     private fun show(next: Status) {
         status = next
-        foreground(listOf(next.watch, next.neddy).filter { it.isNotBlank() }.joinToString(" "))
+        foreground(listOf(next.watch, next.neddy).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Neddy watch link" })
         listener?.invoke()
     }
 
@@ -187,59 +217,153 @@ class BridgeService : Service() {
         else startForeground(NOTE_ID, note)
     }
 
-    // ---- Finding and connecting the watch.
+    private fun waitingWords(name: String) =
+        "Waiting for ${name.ifBlank { "your watch" }}. It connects to this phone by itself when it has no Wi-Fi, so this is normal while it’s on Wi-Fi."
+
+    // ---- Signing in (a link from the Neddy app) and out.
+    private fun claim(host: String, code: String) {
+        show(status.copy(watch = "Linking this phone to your Neddy account…", claimError = "", problem = false))
+        // The phone's own name (as in its Settings), so a Samsung shows as "Sam’s Galaxy", not "SM-S918B".
+        val phoneName = runCatching { android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME) }.getOrNull()
+        net.execute {
+            val error = account.claim(host, code, phoneName?.takeIf { it.isNotBlank() } ?: Build.MODEL ?: "Android phone")
+            work.post { claimed(error) }
+        }
+    }
+
+    private fun claimed(error: String?) {
+        if (error != null) {
+            show(status.copy(watch = if (account.signedIn) status.watch else "", claimError = error, problem = !account.signedIn))
+            if (account.signedIn) connect()
+            return
+        }
+        prefs.edit().putBoolean("on", true).apply()
+        refusals = 0
+        gatt?.close()
+        gatt = null
+        connect()
+    }
+
+    private fun signOut() {
+        sendControl(JSONObject().put("c", "forget")) // ends this connection on the watch; nothing is paired, so nothing else to undo
+        work.postDelayed({
+            stopScan()
+            socket?.close(1000, "signed out")
+            socket = null
+            gatt?.close()
+            gatt = null
+            linked = false
+            secure = null
+            token = ""
+            net.execute { account.unlink() }
+            prefs.edit().remove("addr").remove("name").apply()
+            show(Status())
+        }, 300)
+    }
+
+    // ---- Finding and connecting the watch. Nothing to set up: any watch on this person's account that's near and has no
+    // Wi-Fi is found. The last one that linked is tried first by its address (Android keeps trying in the background); a
+    // look around every few minutes finds a different one (a new watch, or another of theirs).
     private fun adapter() = getSystemService(BluetoothManager::class.java)?.adapter
 
-    private fun connectSaved() {
-        val address = prefs.getString("watch", null)
-        if (address == null) {
-            show(Status(watch = "No watch set up yet. Tap Find my watch."))
+    /** Once, after updating from the version that paired over Bluetooth: forget those pairings, or Android shows a pairing box. */
+    private fun forgetOldPairing() {
+        if (prefs.getBoolean("v2", false)) return
+        val old = prefs.getString("watch", null)
+        val devices = runCatching { adapter()?.bondedDevices?.toList() }.getOrNull() ?: emptyList()
+        val mine = devices.filter { d -> d.address == old || (runCatching { d.name }.getOrNull() ?: "").startsWith("Neddy") }
+        for (d in mine) runCatching { d.javaClass.getMethod("removeBond").invoke(d) }
+        // Android may refuse that without saying so, and a pairing it still remembers brings back the pairing box. Look again in a
+        // moment (forgetting takes a little while): if it's still there, the screen says how to forget it in Settings.
+        work.postDelayed({
+            val still = mine.any { d -> runCatching { d.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false) }
+            if (still) show(status.copy(oldPairing = true))
+            else {
+                prefs.edit().remove("watch").remove("name").putBoolean("v2", true).apply()
+                if (status.oldPairing) show(status.copy(oldPairing = false))
+            }
+        }, 3_000)
+    }
+
+    private fun connect() {
+        if (stopping) return
+        forgetOldPairing()
+        if (!account.signedIn) {
+            show(Status(claimError = status.claimError))
+            return
+        }
+        // Keys now and then (a watch added to the account, a phone removed in the app), and when there are none yet.
+        if (!refreshedOnStart || account.watches.isEmpty() || System.currentTimeMillis() - account.fetchedAt > 12 * 3_600_000L) {
+            if (refreshing) return
+            refreshing = true
+            refreshThen { result ->
+                refreshing = false
+                refreshedOnStart = true
+                if (result == Account.Result.SIGNED_OUT) removedHere() else if (account.watches.isNotEmpty() || result == Account.Result.OK) connect()
+                else work.postDelayed({ connect() }, 60_000) // no keys yet and Neddy can't be reached: try again in a minute
+            }
+            return
+        }
+        if (account.watches.isEmpty()) {
+            show(status.copy(watch = "There’s no watch on your Neddy account yet. Pair the watch with Neddy first (it shows a code to type in the Neddy app).", linked = false, problem = true))
+            work.postDelayed({ if (gatt == null) connect() }, 10 * 60_000L)
             return
         }
         val adapter = adapter()
         if (adapter == null || !adapter.isEnabled) {
             show(status.copy(watch = "Bluetooth is off. Turn it on and the link comes back by itself.", linked = false, problem = true))
-            work.postDelayed({ connectSaved() }, 15_000)
+            work.postDelayed({ connect() }, 15_000)
             return
         }
         if (gatt != null) return
-        show(status.copy(watch = "Waiting for ${prefs.getString("name", "your watch")}. The watch connects to this phone when it has no Wi-Fi, so this is normal while it’s on Wi-Fi.", watchName = prefs.getString("name", "") ?: "", problem = false))
-        // autoConnect: Android keeps trying in the background and connects when the watch comes into range.
-        gatt = adapter.getRemoteDevice(address).connectGatt(this, true, callback, BluetoothDevice.TRANSPORT_LE)
+        val name = prefs.getString("name", null) ?: account.watches.first().name
+        if (refusals < 3) show(status.copy(watch = waitingWords(name), watchName = name, linked = false, problem = false))
+        val address = prefs.getString("addr", null)
+        if (address != null) {
+            // autoConnect: Android keeps trying in the background and connects when the watch comes into range.
+            gatt = adapter.getRemoteDevice(address).connectGatt(this, true, callback, BluetoothDevice.TRANSPORT_LE)
+            scheduleLook()
+        } else startScan()
     }
 
-    private fun find() {
-        val scanner = adapter()?.bluetoothLeScanner
-        if (scanner == null) {
-            show(Status(watch = "Bluetooth is off or not allowed. Turn it on and allow Nearby devices.", problem = true))
-            return
-        }
+    private var refreshing = false
+    private var refreshedOnStart = false
+
+    /** A short look around every 5 minutes while nothing is connected, for a watch that isn't the one remembered. */
+    private val look = Runnable { if (!linked && !stopping && account.signedIn) startScan(20_000) }
+    private fun scheduleLook() {
+        work.removeCallbacks(look)
+        work.postDelayed(look, 5 * 60_000L)
+    }
+
+    private fun startScan(forMs: Long = 0) {
+        val scanner = adapter()?.bluetoothLeScanner ?: return
         if (scanning) return
-        gatt?.close()
-        gatt = null
         scanning = true
-        show(Status(watch = "Looking for your watch. On the watch, go to Info › Phone and tap LINK A PHONE."))
         val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build()
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        scanner.startScan(listOf(filter), settings, scan)
-        work.postDelayed({
-            if (scanning) {
-                scanning = false
-                scanner.stopScan(scan)
-                show(Status(watch = if (Build.VERSION.SDK_INT >= 31) "No watch found. Make sure the watch says “Link a phone” and is close by, then tap Find my watch again." else "No watch found. Make sure the watch says “Link a phone”, it’s close by and Location is on (older Android needs it to find Bluetooth devices), then tap Find my watch again.", problem = true))
-            }
-        }, 30_000)
+        // Low power: the filter runs in the Bluetooth chip, so looking all the time costs little.
+        val settings = ScanSettings.Builder().setScanMode(if (forMs > 0) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER).build()
+        runCatching { scanner.startScan(listOf(filter), settings, scan) }.onFailure { scanning = false }
+        if (forMs > 0) work.postDelayed({ if (scanning) { stopScan(); scheduleLook() } }, forMs)
+    }
+
+    private fun stopScan() {
+        if (!scanning) return
+        scanning = false
+        runCatching { adapter()?.bluetoothLeScanner?.stopScan(scan) }
     }
 
     private val scan = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             work.post {
-                if (!scanning) return@post
-                scanning = false
-                adapter()?.bluetoothLeScanner?.stopScan(this)
+                if (!scanning || linked) return@post
                 val device = result.device
-                pending = device.address to (device.name ?: "Neddy watch")
-                show(Status(watch = "Found ${device.name ?: "a watch"}. Type the code the watch shows when your phone asks.", watchName = device.name ?: ""))
+                val ignoredUntil = notMine[device.address] ?: 0
+                if (System.currentTimeMillis() < ignoredUntil) return@post
+                // The remembered watch is already being waited for by its address; a different one is tried directly.
+                if (gatt?.device?.address == device.address) return@post
+                stopScan()
+                gatt?.close()
                 gatt = device.connectGatt(this@BridgeService, false, callback, BluetoothDevice.TRANSPORT_LE)
             }
         }
@@ -247,35 +371,14 @@ class BridgeService : Service() {
         override fun onScanFailed(errorCode: Int) {
             work.post {
                 scanning = false
-                show(Status(watch = "Couldn’t look for the watch (Bluetooth error $errorCode). Turn Bluetooth off and on, then try again.", problem = true))
+                work.postDelayed({ if (!linked) connectAgain() }, 30_000)
             }
         }
     }
 
-    private fun forget() {
-        sendControl(JSONObject().put("c", "forget")) // the watch forgets this phone too (if it's in reach)
-        socket?.close(1000, "forgotten")
-        socket = null
-        failedConnects = 0
-        refusedOnce = false
-        linkFailed = false
-        pending = null
-        // A moment for the "forget" packet to leave before the connection closes.
-        work.postDelayed({ forgetNow() }, 500)
-    }
-
-    private fun forgetNow() {
-        val device = gatt?.device ?: prefs.getString("watch", null)?.let { adapter()?.getRemoteDevice(it) }
-        device?.let { d -> runCatching { d.javaClass.getMethod("removeBond").invoke(d) } }
-        gatt?.close()
-        gatt = null
-        token = ""
-        prefs.edit().clear().apply()
-        show(Status(watch = "Watch forgotten. Tap Find my watch to set one up."))
-    }
-
     private fun stopAll() {
         stopping = true
+        stopScan()
         socket?.close(1000, "stopped")
         gatt?.close()
         gatt = null
@@ -283,42 +386,44 @@ class BridgeService : Service() {
         stopSelf()
     }
 
+    /** After a connection ends: wait for the remembered watch again (or look around), after `delay`. */
+    private fun connectAgain(delay: Long = 2_000) {
+        work.postDelayed({ if (!stopping && gatt == null && !scanning) connect() }, delay)
+    }
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, statusCode: Int, newState: Int) {
             work.post {
+                if (g != gatt) {
+                    g.close()
+                    return@post
+                }
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    reachedConnected = true
+                    // A fresh link: no handshake yet, nothing carried over from the last connection.
+                    linked = false
+                    secure = null
+                    connectedWatch = null
+                    splitter = Link.Splitter()
+                    joiner = Link.Joiner()
+                    queue.clear()
+                    writing = false
                     // Standing by costs little; the fast setting is only for while the phone carries Neddy's sound (openSocket).
                     g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
                     g.setPreferredPhy(BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_OPTION_NO_PREFERRED)
                     if (!g.requestMtu(517)) g.discoverServices()
+                    // The watch says hello at once; one that doesn't (old software, something else) is let go.
+                    work.postDelayed(helloLate, 12_000)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    val wasPairing = pending != null || linkFailed
-                    val wasLinked = status.linked
-                    // Only a security ending counts as the watch turning this phone away: 19 (the watch hung up), 5/15 (no
-                    // encryption), 6/61 (keys missing). 8 (out of range), 133, 62 and 34 are ordinary Bluetooth trouble.
-                    val turnedAway = (reachedConnected && statusCode in setOf(19, 5, 6, 15, 61)) || securityFailed
-                    securityFailed = false
-                    reachedConnected = false
+                    work.removeCallbacks(helloLate)
                     g.close()
-                    if (gatt == g) gatt = null
-                    if (wasPairing && !wasLinked) {
-                        pending = null
-                        if (!linkFailed) show(status.copy(watch = "The watch and phone didn’t link. Open LINK A PHONE on the watch, then tap Find my watch.", linked = false, problem = true))
-                        linkFailed = false
-                        return@post
-                    }
-                    if (!wasLinked && turnedAway && ++failedConnects >= 3) {
-                        // The watch keeps turning this phone away: it was reset or linked to another phone. Stop, and say how to fix it.
-                        runCatching { g.device.javaClass.getMethod("removeBond").invoke(g.device) }
-                        prefs.edit().clear().apply()
-                        failedConnects = 0
-                        show(Status(watch = "The watch keeps turning this phone away. It may have been reset or linked to another phone. On the watch, open Info › Phone › LINK A PHONE, then tap Find my watch.", problem = true))
-                        return@post
-                    }
-                    lostWatch(if (watchAsleep) ASLEEP_WORDS else "The watch went out of reach or restarted. It connects again by itself when it’s close and has no Wi-Fi.")
-                    // A fresh connection that Android keeps trying in the background until the watch is near again.
-                    work.postDelayed({ if (!stopping && gatt == null && !scanning) connectSaved() }, 2_000)
+                    gatt = null
+                    val wasLinked = linked
+                    linked = false
+                    secure = null
+                    if (wasLinked || status.linked)
+                        lostWatch(if (watchAsleep) ASLEEP_WORDS else "The watch went out of reach or restarted. It connects again by itself when it’s close and has no Wi-Fi.")
+                    connectAgain(nextWait)
+                    nextWait = 2_000
                 }
             }
         }
@@ -336,12 +441,11 @@ class BridgeService : Service() {
                 val toPhone = service?.getCharacteristic(TO_PHONE)
                 toWatch = service?.getCharacteristic(TO_WATCH)
                 if (toPhone == null || toWatch == null) {
-                    show(status.copy(watch = "This watch’s software can’t link to a phone yet. Update the watch’s software, then try again.", linked = false, problem = true))
+                    g.disconnect()
                     return@post
                 }
                 g.setCharacteristicNotification(toPhone, true)
                 val cccd = toPhone.getDescriptor(CCCD)
-                // The descriptor needs an encrypted link, so this write is what makes the phone ask for the watch's code.
                 if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
                 else @Suppress("DEPRECATION") run {
                     cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
@@ -351,24 +455,7 @@ class BridgeService : Service() {
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, statusCode: Int) {
-            work.post {
-                if (statusCode != BluetoothGatt.GATT_SUCCESS) {
-                    // A saved watch refusing the encrypted link (5, 15, 137) is a strike; 133 and other Bluetooth trouble isn't.
-                    if (pending == null && statusCode in setOf(5, 15, 137)) securityFailed = true
-                    linkFailed = pending != null
-                    pending = null
-                    show(status.copy(watch = if (linkFailed) "The watch and phone didn’t link (was the code right?). Open LINK A PHONE on the watch, then tap Find my watch." else "The watch didn’t accept this phone. Open LINK A PHONE on the watch, then tap Find my watch.", linked = false, problem = true))
-                    g.disconnect()
-                    return@post
-                }
-                failedConnects = 0
-                pending?.let { (address, name) ->
-                    prefs.edit().putString("watch", address).putString("name", name).apply()
-                    pending = null
-                }
-                show(status.copy(watch = "Linked to ${status.watchName.ifBlank { "the watch" }}.", neddy = "Standing by: the watch talks through this phone when it has no Wi-Fi.", linked = true, problem = false))
-                sendControl(JSONObject().put("c", "phone").put("app", "0.1.0"))
-            }
+            work.post { if (statusCode != BluetoothGatt.GATT_SUCCESS) g.disconnect() } // (no security here: only ordinary Bluetooth trouble)
         }
 
         @Deprecated("Android 12 and older")
@@ -389,8 +476,13 @@ class BridgeService : Service() {
         }
     }
 
+    private val helloLate = Runnable { if (!linked) gatt?.disconnect() }
+    /** How long to wait before the next try once this connection ends (longer after the watch said no). */
+    private var nextWait = 2_000L
+
     // The watch said it's going to sleep (its screen has been dark a minute; battery saver): its Bluetooth goes off until it's woken.
     private var watchAsleep = false
+    private val REMOVED_WORDS = "This phone was removed from your Neddy account. To use it again, open the Neddy app: You › Account › Your devices › Link this phone."
     private val ASLEEP_WORDS = "The watch is asleep to save its battery. Press its small button (BOOT on the 2.06) to wake it, and it connects to this phone again by itself."
 
     private fun lostWatch(words: String, problem: Boolean = false) {
@@ -402,9 +494,92 @@ class BridgeService : Service() {
         show(status.copy(watch = words, neddy = "", linked = false, online = false, problem = problem))
     }
 
+    // ---- The handshake (Secure): the watch's hello, this phone's proof, the watch's ok.
+    private fun handshake(message: JSONObject) {
+        val g = gatt ?: return
+        when (message.optString("c")) {
+            "hi" -> {
+                val id = message.optString("id")
+                val nw = message.optString("n")
+                val known = account.watchFor(id)
+                if (known != null) {
+                    answer(g, known, nw)
+                    // A quick check on each new connection (at most once a minute): a phone unlinked in the Neddy app finds out at once.
+                    if (System.currentTimeMillis() - account.fetchedAt > 60_000)
+                        refreshThen { result -> if (result == Account.Result.SIGNED_OUT) removedHere() }
+                    return
+                }
+                if (id.isBlank()) return notOurs(g, "") // a watch that hasn't had its key from Neddy yet
+                // Not a watch this phone knows: fetch the account's watches (one added, or a key that changed) and look again.
+                refreshThen { result ->
+                    if (g != gatt) return@refreshThen
+                    if (result == Account.Result.SIGNED_OUT) return@refreshThen removedHere()
+                    val watch = account.watchFor(id)
+                    if (watch != null) answer(g, watch, nw) else notOurs(g, message.optString("name"))
+                }
+            }
+            "ok" -> {
+                val s = secure ?: return
+                if (!s.check(message.optString("m"))) return refused(g)
+                work.removeCallbacks(helloLate)
+                linked = true
+                refusals = 0
+                val watch = connectedWatch
+                val name = watch?.name?.ifBlank { null } ?: "your watch"
+                prefs.edit().putString("addr", g.device.address).putString("name", name).apply()
+                work.removeCallbacks(look)
+                show(status.copy(watch = "Linked to $name.", neddy = "Standing by: the watch talks through this phone when it has no Wi-Fi.", watchName = name, linked = true, problem = false, claimError = ""))
+                sendControl(JSONObject().put("c", "phone").put("app", APP_VERSION))
+            }
+            "no" -> refused(g)
+        }
+    }
+
+    private fun answer(g: BluetoothGatt, watch: Account.Watch, nw: String) {
+        val s = Secure(watch.key)
+        val (np, mac) = s.answer(nw) ?: run { g.disconnect(); return }
+        secure = s
+        connectedWatch = watch
+        sendRaw('C', JSONObject().put("c", "auth").put("n", np).put("m", mac).toString().toByteArray(Charsets.UTF_8))
+    }
+
+    /**
+     * A watch that isn't on this phone's account (someone else's, or theirs on another account): left alone for 10 minutes. A phone
+     * that has never linked says so, since it's most likely their own watch on another account.
+     */
+    private fun notOurs(g: BluetoothGatt, name: String) {
+        notMine[g.device.address] = System.currentTimeMillis() + 10 * 60_000L
+        if (prefs.getString("addr", null) == g.device.address) prefs.edit().remove("addr").apply()
+        if (prefs.getString("name", null) == null && name.isNotBlank())
+            show(status.copy(watch = "A Neddy watch nearby (“$name”) isn’t on the Neddy account this phone is linked to. If it’s yours, link this phone from the Neddy account that watch is paired with.", linked = false, problem = true))
+        g.disconnect()
+    }
+
+    /** The watch didn't accept this phone's key (or this phone didn't accept the watch's): fetch the keys again and retry. */
+    private fun refused(g: BluetoothGatt) {
+        refusals++
+        refreshThen { result -> if (result == Account.Result.SIGNED_OUT) removedHere() }
+        if (refusals >= 3)
+            show(status.copy(watch = "The watch didn’t recognise this phone. Connect the watch to Wi-Fi once so Neddy can tell it about this phone, and check the watch and this phone use the same Neddy account. This phone keeps trying.", linked = false, problem = true))
+        nextWait = when {
+            refusals <= 1 -> 2_000L
+            refusals == 2 -> 30_000L
+            refusals == 3 -> 2 * 60_000L
+            else -> 10 * 60_000L
+        }
+        g.disconnect()
+    }
+
     // ---- From the watch.
     private fun fromWatch(packet: ByteArray) {
         val (type, message) = joiner.feed(packet) ?: return
+        when {
+            type == 'C' && !linked -> runCatching { JSONObject(String(message, Charsets.UTF_8)) }.getOrNull()?.let { handshake(it) }
+            type == 'E' && linked -> secure?.open(message)?.let { (inner, body) -> fromWatchOpened(inner, body) }
+        }
+    }
+
+    private fun fromWatchOpened(type: Char, message: ByteArray) {
         when (type) {
             'C' -> runCatching { JSONObject(String(message, Charsets.UTF_8)) }.getOrNull()?.let { control(it) }
             'T' -> socket?.send(String(message, Charsets.UTF_8))
@@ -421,12 +596,7 @@ class BridgeService : Service() {
             "hello" -> {
                 val host = message.optString("server")
                 // Only a plain host name: the token is never sent anywhere a watch message could point it.
-                if (Regex("^[a-z0-9.-]{3,253}$").matches(host)) server = host
-                val name = message.optString("name")
-                if (name.isNotBlank()) {
-                    prefs.edit().putString("name", name).apply()
-                    show(status.copy(watchName = name))
-                }
+                if (Account.HOST.matches(host)) server = host
             }
             "token" -> {
                 watchAsleep = false
@@ -447,12 +617,20 @@ class BridgeService : Service() {
         }
     }
 
-    // ---- To the watch: packets wait their turn (Android takes one Bluetooth write at a time).
+    // ---- To the watch: packets wait their turn (Android takes one Bluetooth write at a time). Everything is encrypted; only
+    // the handshake goes as it is (sendRaw).
     private fun sendToWatch(type: Char, message: ByteArray) {
-        if (!status.linked) return
-        val packets = splitter.split(type, message, room)
+        if (!linked) return
+        val sealed = secure?.seal(type, message) ?: return
+        if (sealed.size > Link.MAX_MESSAGE) return // (nothing Neddy sends is this long; a split would refuse it)
+        val packets = splitter.split('E', sealed, room)
         if (type == 'A' && queue.size + packets.size > MAX_QUEUE) return // the watch is behind: skip this bit of sound rather than lag
         queue.addAll(packets)
+        pump()
+    }
+
+    private fun sendRaw(type: Char, message: ByteArray) {
+        queue.addAll(splitter.split(type, message, room))
         pump()
     }
 
@@ -542,7 +720,7 @@ class BridgeService : Service() {
             refusedOnce = true
             sendControl(JSONObject().put("c", "server").put("up", false))
             show(status.copy(neddy = "Neddy didn’t answer properly. Trying again in a minute.", online = false))
-            work.postDelayed({ if (socket == null && status.linked && token.isNotBlank()) openSocket() }, 60_000)
+            work.postDelayed({ if (socket == null && linked && token.isNotBlank()) openSocket() }, 60_000)
             return
         }
         if (httpCode == 401 || closeCode == 4403) {
@@ -555,11 +733,11 @@ class BridgeService : Service() {
         }
         sendControl(JSONObject().put("c", "server").put("up", false))
         refusedOnce = false
-        if (stopping || !status.linked) return
+        if (stopping || !linked) return
         socketTries++
         val wait = minOf(30_000L, 1_000L shl minOf(socketTries, 5))
         show(status.copy(neddy = "Can’t reach Neddy (is the phone online?). Trying again in ${wait / 1000} s.", online = false))
-        work.postDelayed({ if (socket == null && status.linked && token.isNotBlank()) openSocket() }, wait)
+        work.postDelayed({ if (socket == null && linked && token.isNotBlank()) openSocket() }, wait)
     }
 
     // Neddy's voice arrives as 16-bit sound in pieces of any size; it goes to the watch in 20 ms blocks.

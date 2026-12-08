@@ -343,7 +343,7 @@ test("raise to wake is off until asked, and by voice it goes on and off and reac
     changed?: boolean;
   };
   assert.equal(refused.changed, false);
-  assert.match(refused.message ?? "", /no linked phone.*LINK A PHONE/);
+  assert.match(refused.message ?? "", /no linked phone.*Link this phone/);
   assert.equal(settingsOf((await devices.list("o"))[0] as never).phoneOnly, false, "not saved");
   // Speaker volume: 85 until the person asks, then what they chose (0 to 100, never outside it).
   assert.equal((await idleInfo(deps, "o", third)).vol, 85);

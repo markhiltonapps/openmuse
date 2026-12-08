@@ -224,6 +224,8 @@ int main(int argc, char **argv) {
   for (int pg = 0; pg < UI_INFO_N; pg++) { uiShellGo(UI_SHL_INFO, pg); uiTick(500500 + pg); char nm[40]; snprintf(nm, sizeof nm, "q%d_info", pg); save(dir, nm); }
   uiInfo.phone = "Talking through it"; uiInfo.phoneOk = true; uiInfo.phoneKnown = true;
   uiShellGo(UI_SHL_INFO, UI_INFO_PHONE); uiTick(500560); save(dir, "q3b_info_phone_linked");
+  uiInfo.phone = "Not set up"; uiInfo.phoneOk = false; uiInfo.phoneKnown = false;
+  uiShellGo(UI_SHL_INFO, UI_INFO_PHONE); uiTick(500570); save(dir, "q3d_info_phone_none");
   { char was[sizeof(uiInfo.wifi)]; memcpy(was, uiInfo.wifi, sizeof(was)); uiInfo.wifi[0] = 0; uiPhoneOnly = true;
     uiShellGo(UI_SHL_INFO, UI_INFO_WIFI); uiTick(500570); save(dir, "q2b_info_wifi_phone_only");
     uiPhoneOnly = false; memcpy(uiInfo.wifi, was, sizeof(was)); }
@@ -234,14 +236,6 @@ int main(int argc, char **argv) {
   uiDrawRestart(0); uiDrawPowerOff(0.6f); save(dir, "q3c_poweroff_hold_60");
   uiScreenOffSoon(500600); save(dir, "q4_screen_off_notice");   // the menu's Screen off: what it says for a second before going dark
   uiOffNoticeTick(501700); uiScreenOff = false; uiAll = true;
-  // Linking a phone (Info > Phone > LINK A PHONE)
-  uiPhoneScreen(UI_PHONE_WAIT, ""); save(dir, "y1_phone_wait");
-  uiPhoneScreen(UI_PHONE_CODE, "482913"); save(dir, "y2_phone_code");
-  uiPhoneScreen(UI_PHONE_DONE, ""); save(dir, "y3_phone_done");
-  uiPhoneScreen(UI_PHONE_FAIL, ""); save(dir, "y4_phone_fail");
-  uiPhoneScreen(UI_PHONE_NOBT, ""); save(dir, "y5_phone_restart");
-  uiPhoneScreen(UI_PHONE_TIMEOUT, ""); save(dir, "y6_phone_timeout");
-  uiPhoneScreen(UI_PHONE_NOSTART, "BT service: 38K free, 21K max"); save(dir, "y7_phone_nostart");
   uiClearCard(); uiRecAvailable = false; uiMotion = true;
   // 13. looking something up: Neddy reads his book, flames flicker (thinking, no words yet)
   uiIdleOn = false; uiClearCard(); uiIdle.have = false; uiSetWords(""); uiSetHeard(""); uiSetMode(UI_THINK); uiMotion = true; uiNextBlink = 999999; uiNextGlance = 999999; uiAll = true;

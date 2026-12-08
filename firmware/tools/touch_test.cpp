@@ -409,12 +409,9 @@ int main() {
   finger(UI_CX, UI_CY + UI_ADDWIFI_DY, 200, UI_CX, UI_CY - 60);
   CHECK(uiShlPage == UI_INFO_PHONE && actAsked == 0, "a swipe up that starts on Add Wi-Fi turns the page instead (to Phone)");
   actAsked = 0; finger(UI_CX + 100, UI_CY + UI_ADDWIFI_DY, 60);
-  CHECK(actAsked == UI_ACT_LINKPHONE && !uiMenuOn(), "a tap on Link a phone (even near its edge) opens the linking screen");
-  uiMenuOpen(now); uiShellGo(UI_SHL_INFO, UI_INFO_PHONE); actAsked = 0;
-  finger(UI_CX, UI_CY - 20, 60);
-  CHECK(actAsked == 0 && uiMenuOn(), "a tap away from Link a phone does nothing");
+  CHECK(actAsked == 0 && uiMenuOn() && uiShlPage == UI_INFO_PHONE, "the Phone page has no button (a phone is linked in the Neddy app): a tap does nothing");
   finger(UI_CX, UI_CY + UI_ADDWIFI_DY, 200, UI_CX, UI_CY - 60);
-  CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == 0, "a swipe up that starts on Link a phone turns the page instead");
+  CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == 0, "a swipe up on the Phone page turns to Actions");
   actAsked = 0; finger(UI_CX, UI_RESTART_Y, 60);
   CHECK(uiShlPage == UI_INFO_ACTIONS && actAsked == 0, "a tap on Restart does nothing (it's a hold)");
   finger(UI_CX, UI_RESTART_Y, 500);

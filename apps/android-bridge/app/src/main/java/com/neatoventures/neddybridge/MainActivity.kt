@@ -24,18 +24,27 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * The app's one screen: how the link is doing, Find my watch, and the two things Android needs from the person
- * (Nearby devices, and leaving the app alone in the background). Built in code, so there is no layout to keep in step.
+ * The app's one screen: how the link is doing, and the two things Android needs from the person (Nearby devices, and
+ * leaving the app alone in the background). There is nothing to pair: the Neddy app's Link this phone opens this app with a
+ * one-time link (neddylink://claim), which signs it in to the person's account, and the watch is found by itself from then on.
+ * Built in code, so there is no layout to keep in step.
  */
 class MainActivity : Activity() {
+    private lateinit var errorLine: TextView
     private lateinit var watchLine: TextView
     private lateinit var neddyLine: TextView
-    private lateinit var find: Button
-    private lateinit var forget: Button
+    private lateinit var statusCard: View
+    private lateinit var howTo: View
+    private lateinit var allow: Button
+    private lateinit var oldPairing: View
     private lateinit var battery: Button
+    private lateinit var batteryNote: View
     private lateinit var pause: Button
+    private lateinit var signOut: Button
     private val teal = Color.rgb(15, 110, 120)
     private val danger = Color.rgb(179, 38, 30)
+    /** A link opened before Nearby devices was allowed: used once the answer comes. */
+    private var claimWaiting: Pair<String, String>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,32 +60,78 @@ class MainActivity : Activity() {
         }
         column.addView(text("Neddy watch link", 26f, bold = true))
         column.addView(text("Lets your Neddy watch talk to Neddy through this phone’s internet, so it works without Wi-Fi. Keep the phone close (about 10 metres) with Bluetooth on.", 16f, muted = true), gap(8))
+        errorLine = text("", 16f).apply { setTextColor(danger) }
+        column.addView(errorLine, gap(16))
         watchLine = text("", 18f, bold = true)
         neddyLine = text("", 16f)
-        column.addView(card(watchLine, neddyLine), gap(20))
-        find = button("Find my watch", primary = true) { askThenFind() }
-        column.addView(find, gap(16))
-        column.addView(text("On the watch: press the big button (PWR on the 2.06), tap the i (Info), swipe up to Phone and tap LINK A PHONE. When your phone asks, type the six-digit code the watch shows.", 14f, muted = true), gap(8))
+        statusCard = card(watchLine, neddyLine)
+        column.addView(statusCard, gap(20))
+        howTo = card(
+            text("Link this phone to your Neddy account", 18f, bold = true),
+            text("1. On this phone, open the Neddy app.\n2. Go to You › Account › Your devices and tap Link this phone, then Open the watch link app.\n3. This app opens and links itself, then asks for Nearby devices and to run in the background: say yes to both. No codes, and nothing to do on the watch.", 16f),
+            text("Using Neddy on a computer? Tap Link a phone there and point this phone’s camera at the code it shows.", 14f, muted = true),
+        )
+        column.addView(howTo, gap(20))
+        // Android kept the old Bluetooth pairing with the watch (from before December 2026): it has to be forgotten in Settings.
+        oldPairing = card(
+            text("Forget the old pairing", 18f, bold = true).apply { setTextColor(danger) },
+            text("Android still remembers the watch from the old Bluetooth pairing, which can make a pairing box pop up. Tap below, tap the Neddy watch in the list (or its gear), then Forget or Unpair. Then come back here.", 16f),
+            button("Open Bluetooth settings", primary = true) {
+                runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+            },
+        )
+        column.addView(oldPairing, gap(16))
+        allow = button(if (Build.VERSION.SDK_INT >= 31) "Allow Nearby devices" else "Allow Location", primary = true) { askPermissions() }
+        column.addView(allow, gap(16))
         battery = button("Let it run in the background") { askBattery() }
         column.addView(battery, gap(20))
-        column.addView(text("Some phones stop apps in the background to save battery, which would cut the watch off. This asks Android to leave the link running.", 14f, muted = true), gap(8))
+        batteryNote = text("Some phones stop apps in the background to save battery, which would cut the watch off. This asks Android to leave the link running.", 14f, muted = true)
+        column.addView(batteryNote, gap(8))
         pause = button("Turn the link off") { togglePause() }
         column.addView(pause, gap(20))
-        forget = button("Forget this watch", danger = true) { confirmForget() }
-        column.addView(forget, gap(28))
+        signOut = button("Unlink this phone", danger = true) { confirmSignOut() }
+        column.addView(signOut, gap(28))
         // On a tablet or turned sideways, the column stays a comfortable width in the middle.
         val holder = LinearLayout(this).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             addView(column, LinearLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels, dp(480)), LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         setContentView(ScrollView(this).apply { addView(holder) })
+        handleLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleLink(intent)
+    }
+
+    /** neddylink://claim?c=<code>&s=<host>: sign in (Nearby devices is asked for first, so the watch can be found straight after). */
+    private fun handleLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "neddylink" || uri.host != "claim") return
+        val code = uri.getQueryParameter("c") ?: ""
+        val host = uri.getQueryParameter("s") ?: ""
+        setIntent(Intent(this, MainActivity::class.java)) // (a turn of the screen doesn't open the same link twice)
+        if (hasPermissions()) startClaim(host, code)
+        else {
+            claimWaiting = host to code
+            requestPermissions(needed().toTypedArray(), 1)
+        }
+    }
+
+    private fun startClaim(host: String, code: String) {
+        getSharedPreferences("link", MODE_PRIVATE).edit().putBoolean("on", true).apply()
+        BridgeService.start(this, BridgeService.ACTION_CLAIM) {
+            putExtra(BridgeService.EXTRA_HOST, host)
+            putExtra(BridgeService.EXTRA_CODE, code)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         BridgeService.listener = { runOnUiThread { refresh() } }
         val prefs = getSharedPreferences("link", MODE_PRIVATE)
-        if (prefs.getString("watch", null) != null && prefs.getBoolean("on", true) && hasPermissions())
+        if (Account(this).signedIn && prefs.getBoolean("on", true) && hasPermissions())
             BridgeService.start(this, BridgeService.ACTION_START)
         refresh()
     }
@@ -90,16 +145,30 @@ class MainActivity : Activity() {
         val s = BridgeService.status
         val prefs = getSharedPreferences("link", MODE_PRIVATE)
         val on = prefs.getBoolean("on", true)
-        watchLine.text = if (!on) "The link is off." else s.watch
-        neddyLine.text = if (!on) "Turn it on to use the watch through this phone." else s.neddy
+        val signedIn = Account(this).signedIn
+        errorLine.text = s.claimError
+        errorLine.visibility = if (s.claimError.isBlank()) View.GONE else View.VISIBLE
+        howTo.visibility = if (signedIn) View.GONE else View.VISIBLE
+        oldPairing.visibility = if (s.oldPairing) View.VISIBLE else View.GONE
+        val permitted = hasPermissions()
+        allow.visibility = if (signedIn && !permitted) View.VISIBLE else View.GONE
+        watchLine.text = when {
+            !signedIn -> s.watch
+            !permitted -> if (Build.VERSION.SDK_INT >= 31) "The app needs Nearby devices to find the watch." else "The app needs Location to find the watch (older Android uses it for Bluetooth). Keep Location turned on."
+            !on -> "The link is off."
+            else -> s.watch
+        }
+        neddyLine.text = if (signedIn && permitted && !on) "Turn it on to use the watch through this phone." else if (signedIn && permitted) s.neddy else ""
         neddyLine.visibility = if (neddyLine.text.isBlank()) View.GONE else View.VISIBLE
-        watchLine.setTextColor(if (on && s.linked && s.online) teal else if (on && s.problem) danger else Color.rgb(30, 30, 30))
-        val hasWatch = prefs.getString("watch", null) != null
-        forget.visibility = if (hasWatch) View.VISIBLE else View.GONE
-        pause.visibility = if (hasWatch) View.VISIBLE else View.GONE
+        statusCard.visibility = if (watchLine.text.isBlank()) View.GONE else View.VISIBLE
+        watchLine.setTextColor(if (on && s.linked && s.online) teal else if ((on && s.problem) || (signedIn && !permitted)) danger else Color.rgb(30, 30, 30))
+        pause.visibility = if (signedIn) View.VISIBLE else View.GONE
         pause.text = if (on) "Turn the link off" else "Turn the link on"
+        signOut.visibility = if (signedIn) View.VISIBLE else View.GONE
         val power = getSystemService(PowerManager::class.java)
-        battery.visibility = if (power.isIgnoringBatteryOptimizations(packageName)) View.GONE else View.VISIBLE
+        val showBattery = signedIn && !power.isIgnoringBatteryOptimizations(packageName)
+        battery.visibility = if (showBattery) View.VISIBLE else View.GONE
+        batteryNote.visibility = battery.visibility
     }
 
     private fun togglePause() {
@@ -125,27 +194,24 @@ class MainActivity : Activity() {
 
     private fun hasPermissions() = needed().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    private fun askThenFind() {
-        if (hasPermissions()) return startFind()
+    private fun askPermissions() {
+        if (hasPermissions()) return afterPermissions()
         requestPermissions(needed().toTypedArray(), 1)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
+        // The sign-in itself needs no permission: a link opened goes ahead whatever the answer, and the screen says what's missing.
+        claimWaiting?.let { (host, code) -> startClaim(host, code) }
+        claimWaiting = null
         val bluetooth = permissions.indices.filter { permissions[it] != Manifest.permission.POST_NOTIFICATIONS }
-        if (bluetooth.all { results[it] == PackageManager.PERMISSION_GRANTED }) startFind()
-        else {
-            watchLine.text = if (Build.VERSION.SDK_INT >= 31)
-                "The app needs Nearby devices to reach the watch. Allow it in Settings › Apps › Neddy watch link › Permissions."
-            else
-                "The app needs Location to find the watch (Android uses it for Bluetooth). Allow it in Settings › Apps › Neddy watch link › Permissions, and keep Location turned on."
-            watchLine.setTextColor(danger)
-        }
+        if (bluetooth.all { results[it] == PackageManager.PERMISSION_GRANTED }) afterPermissions()
+        else refresh()
     }
 
-    private fun startFind() {
-        getSharedPreferences("link", MODE_PRIVATE).edit().putBoolean("on", true).apply()
-        BridgeService.start(this, BridgeService.ACTION_FIND)
+    private fun afterPermissions() {
+        if (Account(this).signedIn) BridgeService.start(this, BridgeService.ACTION_START)
+        refresh()
     }
 
     @Suppress("BatteryLife") // Keeping a watch connected all day is this app's whole job.
@@ -209,11 +275,11 @@ class MainActivity : Activity() {
         setOnClickListener { onTap() }
     }
 
-    private fun confirmForget() {
+    private fun confirmSignOut() {
         AlertDialog.Builder(this)
-            .setTitle("Forget this watch?")
-            .setMessage("The watch can’t talk through this phone until you link it again (on the watch: Info, Phone, LINK A PHONE).")
-            .setPositiveButton("Forget it") { _, _ -> BridgeService.start(this, BridgeService.ACTION_FORGET) }
+            .setTitle("Unlink this phone?")
+            .setMessage("The watch stops talking through this phone, and the phone is removed from your Neddy account. To use it again, tap Link this phone in the Neddy app (You › Account › Your devices).")
+            .setPositiveButton("Unlink") { _, _ -> BridgeService.start(this, BridgeService.ACTION_SIGN_OUT) }
             .setNegativeButton("Keep it", null)
             .show()
     }

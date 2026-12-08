@@ -95,6 +95,7 @@ Arduino_GFX *gfx = new Arduino_CO5300(bus, PIN_LCD_RESET, 0 /* rotation */, BOAR
 // ---------------------------------------------------------------- the screen (the drawing is in neddy_ui.h)
 #include "neddy_ui.h"
 #include "neddy_link.h"
+#include "neddy_secure.h"   // the phone link's handshake and encryption (no Bluetooth pairing)
 #include "neddy_scene.h"     // Neddy's animated scenes (recording, weather): JPEG frames in flash, decoded one at a time
 #include "neddy_moment.h"    // his bigger moments (the start-up entrance, the knock): their frames and how they are drawn
 #include "neddy_sfx.h"       // the whoosh and the glass "tink", made on the watch
@@ -192,7 +193,6 @@ static bool wsUp = false;
 // Everything to Neddy goes through these two: the websocket on Wi-Fi, or the Bluetooth link to the phone app (see "Phone link" below).
 static void netText(const char *text);
 static void netAudio(const int16_t *mono, size_t frames);
-static int phoneLinkRun();
 static void phoneTurn();
 static bool onPhone = false;   // talking to Neddy through the phone right now (see "Phone link")
 // Settings > Phone only: Wi-Fi stays off and the linked phone carries the link (saved on the watch as "ponly", so it holds
@@ -207,9 +207,16 @@ static unsigned long phoneOnlySentAt = 0;   // when the watch last sent its own 
 static int phoneOnlyWant = -1;              // a value from the server (voice), applied once Neddy's answer has finished playing
 static bool phoneNoNet = false;                  // the app says the phone can't reach Neddy (no internet)
 static bool phoneRefused = false;                // Neddy refused the token (the watch was removed): no more hand-overs until a restart or a new link
-static bool phoneLinkAsked = false;   // LINK A PHONE was tapped: the loop opens the linking screen
 static bool phoneRunning = false;    // the Bluetooth service for the phone is up and advertising
-static bool phoneKnown = false;      // a phone has been linked (remembered across restarts)
+static bool phoneKnown = false;      // a phone is linked: the watch has its link key, and the server says a phone is signed in for it or one has linked here
+static bool phoneEverLinked = false; // a phone has proved itself here at least once ("lkok"): linked, even if the server's count hasn't arrived
+// The link key from the person's Neddy account ("lk" in the watch's memory) and how many phones are signed in to use it ("lkp"); the
+// server sends both each time the watch connects, and again when a phone is linked or removed in the app (docs/WATCH-BLUETOOTH-PLAN.md).
+static LinkSecure phoneSec = {};
+static int linkPhones = 0;
+static bool quietStart = false;          // this start is the quiet restart for Bluetooth: no entrance (it may be in a pocket)
+static bool phoneRekey = false;          // the key changed: the phone connected now is let go, to shake hands with the new one
+static uint32_t phoneTurnedAway = 0;    // phones that didn't hold the key since the start (Info > Phone says so)
 static volatile bool phoneConnected = false;
 // Battery saver (the person's setting, also the default): the Wi-Fi radio sleeps between messages and the processor runs at 160 MHz instead of 240.
 // Neddy's first word may come a moment later. The server says it with the idle facts ("bs"); the watch also tells the server how it is doing (statusLoop).
@@ -285,8 +292,6 @@ static void applySaver(bool on) {
 static String wsHeader;
 static unsigned long wsFailures = 0;
 static int wsRefused = 0;                         // connections in a row that Neddy answered "401: I don't know this key" (it was removed in the app)
-static volatile bool phoneAdvHold = false;        // a phone asked to pair outside LINK A PHONE: the watch stops advertising for a while, so the
-static unsigned long phoneAdvHoldAt = 0;          // phone doesn't pop its "Bluetooth pairing request" box over and over
 
 // Audio
 static I2SClass i2s;
@@ -1993,6 +1998,25 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         String cid = jsonString(text, "id");
         if (demoKeep.kept && cid != demoKeep.notice.id) demoKeep.kept = false;   // the one the demo put aside isn't current any more
         if (strcmp(uiNotice.id, DEMO_ID) != 0) uiNoticeSync(cid.c_str());   // sent on connecting: the one that is current ("" = none)
+      } else if (kind == "link") {                              // the phone link's key, and how many phones use it (on every connection)
+        String k = jsonString(text, "key");
+        int phones = jsonInt(text, "phones", -1);
+        if (k.length() == 64 && !(phoneSec.haveKey && k == prefs.getString("lk", ""))) {
+          if (lsSetKey(phoneSec, k.c_str())) {
+            prefs.putString("lk", k);
+            phoneRekey = true;                                  // a new key: a connected phone shakes hands again (phoneTurn)
+            LOGLN("[phone] link key saved");
+          }
+        }
+        if (phones >= 0 && phones != linkPhones) { linkPhones = phones; prefs.putInt("lkp", phones); }
+        if (phones == 0 && phoneEverLinked) { phoneEverLinked = false; prefs.remove("lkok"); }   // every phone was unlinked in the app
+        if (phones == 0) phoneRekey = true;                    // (a phone still connected is let go: nobody is linked any more)
+        phoneKnown = phoneSec.haveKey && (linkPhones > 0 || phoneEverLinked);
+        if (phoneSec.haveKey) {                                 // saved: Neddy may let go of the key before it (its phones used it meanwhile)
+          char lid[13]; lsLinkId(phoneSec, lid);
+          String ok = String("{\"type\":\"link.ok\",\"id\":\"") + lid + "\"}";
+          netText(ok.c_str());
+        }
       } else if (kind == "device.do") {
         String what = jsonString(text, "do"), m = jsonString(text, "mode");
         if (what == "record") {
@@ -2955,7 +2979,7 @@ static void tourLoop() {
 // Wi-Fi. Afterwards the screen fades, shows the usual start screen and fades back in.
 static bool entrancePlay(bool boot);
 static void entranceRun() {
-  if (!prefs.getBool("intro", true) || lastStop.length() || lastPanic.length() || digitalRead(BUTTON) == LOW) return;
+  if (quietStart || !prefs.getBool("intro", true) || lastStop.length() || lastPanic.length() || digitalRead(BUTTON) == LOW) return;
   moAlloc = [](size_t n) -> void * { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
   entrancePlay(true);
 }
@@ -3211,7 +3235,6 @@ void setup() {
     if (what == UI_ACT_RESTART) { screenBoot("Restarting"); delay(400); ESP.restart(); }
     else if (what == UI_ACT_POWEROFF) powerOffNow();
     else if (what == UI_ACT_ADDWIFI) wifiAddStart();
-    else if (what == UI_ACT_LINKPHONE) phoneLinkAsked = true;   // (the loop runs it: not from inside the touch handling)
     else if (what == UI_ACT_DEMO) demoStart();                  // (the loop plays it)
   };
   strncpy(uiInfo.fw, FIRMWARE_VERSION, sizeof(uiInfo.fw) - 1);
@@ -3252,7 +3275,15 @@ void setup() {
     }
   }
   wifiLoadSaved();
-  phoneKnown = prefs.isKey("phone");
+  {                                            // the phone link's key (from Neddy, on Wi-Fi) and whether a phone uses it
+    String k = prefs.getString("lk", "");
+    if (k.length() == 64) lsSetKey(phoneSec, k.c_str());
+    linkPhones = prefs.getInt("lkp", 0);
+    phoneEverLinked = prefs.getBool("lkok", false);
+    phoneKnown = phoneSec.haveKey && (linkPhones > 0 || phoneEverLinked);
+    if (prefs.isKey("phone")) prefs.remove("phone");
+    if (prefs.getBool("qstart", false)) { prefs.remove("qstart"); quietStart = true; }   // the old Bluetooth pairing's phone (before 2026-12-08): its bond is cleared when Bluetooth starts
+  }
   wifiAddAsked = prefs.getBool("addwifi", false);
   phoneOnly = prefs.getBool("ponly", false);
   phoneOnlyUnconfirmed = prefs.getBool("ponlyq", false);
@@ -3305,8 +3336,8 @@ static void infoLoop() {
   uiInfo.phoneKnown = phoneKnown;
   uiPhoneLinked = phoneKnown;
   uiInfo.phone = onPhone ? "Talking through it" : !phoneKnown ? "Not set up" : (bleMemoryReleased && !phoneRunning) ? "Restart to use" :
-                 phoneRefused ? "Pair it again" : wsUp ? "Linked, on Wi-Fi" : phoneNoNet ? "Can't reach Neddy" :
-                 phoneConnected ? "Linked" : phoneRunning ? "Waiting for phone" : "Linked";
+                 phoneRefused ? "Pair watch again" : wsUp ? "Linked, on Wi-Fi" : phoneNoNet ? "Can't reach Neddy" :
+                 phoneSec.ready ? "Linked" : phoneRunning ? "Waiting for phone" : "Linked";
   uiInfo.psramKb = (int)(ESP.getFreePsram() / 1024);
 }
 
@@ -3441,29 +3472,20 @@ static void problemTurn() {
   }
 }
 
-// ---------------------------------------------------------------- Phone link (docs/WATCH-BLUETOOTH-PLAN.md)
+// ---------------------------------------------------------------- Phone link (docs/WATCH-BLUETOOTH-PLAN.md, "Version 2")
 // With no Wi-Fi that reaches Neddy, the watch talks to Neddy through the "Neddy watch link" app on the person's Android phone: the app holds
 // a Bluetooth link to the watch and the same websocket the watch opens on Wi-Fi (with the watch's own token, which the watch hands over
-// only on the encrypted, bonded link). Messages travel as neddy_link.h packets; sound as 20 ms ADPCM blocks (the app turns them into the
-// 16-bit sound the server expects). One phone is remembered ("phone" in the watch's memory); a new one can pair only while
-// Info > Phone > LINK A PHONE is open, by typing the six-digit code the watch shows.
-#define PHONE_SERVICE "4e656464-7900-4c69-6e6b-000000000001"
-#define PHONE_TO_PHONE "4e656464-7900-4c69-6e6b-000000000002"
-#define PHONE_TO_WATCH "4e656464-7900-4c69-6e6b-000000000003"
+// only inside the encrypted link). Messages travel as neddy_link.h packets; sound as 20 ms ADPCM blocks (the app turns them into the
+// 16-bit sound the server expects).
+// There is no Bluetooth pairing (owner, 2026-12-08: the old pairing broke after going out of range and couldn't be fixed without wiping
+// everything). The watch and the app share a key from the person's Neddy account and prove it to each other on every connection
+// (neddy_secure.h), so a phone that comes back into range just reconnects: no pop-ups, no codes, nothing to get out of step.
+#define PHONE_SERVICE "4e656464-7900-4c69-6e6b-000000000021"
+#define PHONE_TO_PHONE "4e656464-7900-4c69-6e6b-000000000022"
+#define PHONE_TO_WATCH "4e656464-7900-4c69-6e6b-000000000023"
 static volatile uint16_t phoneConnId = 0;
 static volatile int phoneRoom = 20;              // bytes one packet may carry (the agreed MTU - 3)
-static volatile bool phoneAuthDone = false, phoneAuthOk = false;
-static volatile uint32_t phonePasskey = 0;
-static volatile bool phonePasskeyNew = false;
-// The phone that just authenticated. NimBLE names a peer by type + 6 bytes (a ble_addr_t), Bluedroid by 6 bytes.
-#if defined(CONFIG_NIMBLE_ENABLED)
-#define PHONE_PEER_LEN 7
-#else
-#define PHONE_PEER_LEN 6
-#endif
-static uint8_t phonePeer[PHONE_PEER_LEN];
 static volatile bool phoneSubscribed = false;    // the app has turned notifications on (NimBLE reports it; Bluedroid reads the 0x2902 descriptor)
-static bool phonePairing = false;                // LINK A PHONE is open: a new phone may pair
 static bool phoneSentToken = false;
 static BLECharacteristic *phoneTx = nullptr;
 #if !defined(CONFIG_NIMBLE_ENABLED)
@@ -3472,6 +3494,7 @@ static BLE2902 *phoneCccd = nullptr;
 static MessageBufferHandle_t phoneInbox = nullptr;
 static LinkSplitter phoneSplit = { 0 };
 static LinkJoiner phoneJoin;
+static uint8_t *phoneSealBuf = nullptr;         // an encrypted message on its way out (in PSRAM: the small fast memory is Bluetooth's)
 static RecAdpcm phoneEnc = { 0, 0 };
 static int16_t phoneMic[LINK_BLOCK_SAMPLES];
 static int phoneMicFill = 0;
@@ -3483,8 +3506,9 @@ static bool phoneBackTried = false;              // it left the phone for a Wi-F
 static bool phoneScanning = false;               // a look for Wi-Fi is running (in the background)
 static unsigned long noNeddySince = 0;           // since when Neddy hasn't been reachable over Wi-Fi (0: it is)
 static unsigned long phoneGraceMs = 15000UL;     // how long without Neddy over Wi-Fi before the phone takes over (45 s after a return to Wi-Fi)
-static bool phoneCodeShown = false;              // LINK A PHONE showed a code this time (so a link without one isn't counted as new)
-static unsigned long phoneNagAt = 0;             // when the "open LINK A PHONE first" screen was last shown
+static bool phoneHiSent = false;                 // this connection got the watch's hello (the handshake's first step)
+static unsigned long phoneHiAt = 0;
+static unsigned long phoneHangUpAt = 0;          // a phone that failed the handshake is let go a moment after it heard "no"
 // How long without Neddy over Wi-Fi before the phone takes over: 45 s on a Wi-Fi that's joined (it may only be slow, or a sign-in page)
 // and after a return to Wi-Fi; 15 s with no Wi-Fi at all.
 static bool wifiReachedForGrace();
@@ -3497,13 +3521,13 @@ class NeddyPhoneServerCb : public BLEServerCallbacks {
 #if defined(CONFIG_NIMBLE_ENABLED)
   void onConnect(BLEServer *, ble_gap_conn_desc *d) override { phoneConnId = d->conn_handle; phoneConnected = true; }
   void onDisconnect(BLEServer *, ble_gap_conn_desc *d) override {
-    if (d->conn_handle == phoneConnId) { phoneConnected = false; phoneAuthOk = false; phoneSubscribed = false; }
-    if (!phoneAdvHold) BLEDevice::startAdvertising();
+    if (d->conn_handle == phoneConnId) { phoneConnected = false; phoneSubscribed = false; }
+    BLEDevice::startAdvertising();                // findable again at once: the app reconnects by itself
   }
   void onMtuChanged(BLEServer *, ble_gap_conn_desc *, uint16_t mtu) override { int r = (int)mtu - 3; phoneRoom = r < 20 ? 20 : r > 512 ? 512 : r; }
 #else
   void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { phoneConnId = param->connect.conn_id; phoneConnected = true; }
-  void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { if (param->disconnect.conn_id == phoneConnId) { phoneConnected = false; phoneAuthOk = false; } if (!phoneAdvHold) BLEDevice::startAdvertising(); }
+  void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *param) override { if (param->disconnect.conn_id == phoneConnId) phoneConnected = false; BLEDevice::startAdvertising(); }
   void onMtuChanged(BLEServer *, esp_ble_gatts_cb_param_t *param) override { int r = (int)param->mtu.mtu - 3; phoneRoom = r < 20 ? 20 : r > 512 ? 512 : r; }
 #endif
 };
@@ -3520,59 +3544,31 @@ class NeddyPhoneWriteCb : public BLECharacteristicCallbacks {
     if (phoneInbox && v.length() && v.length() <= 512) xMessageBufferSend(phoneInbox, v.c_str(), v.length(), 0);
   }
 };
-class NeddyPhoneSecurityCb : public BLESecurityCallbacks {
-  uint32_t onPassKeyRequest() override { return 0; }
-  void onPassKeyNotify(uint32_t key) override { phonePasskey = key; phonePasskeyNew = true; }
-  bool onSecurityRequest() override { return true; }
-  bool onConfirmPIN(uint32_t) override { return phonePairing; }
-#if defined(CONFIG_NIMBLE_ENABLED)
-  // NimBLE calls this when the link's encryption changes (a new pairing, or a linked phone coming back), and also when it failed.
-  void onAuthenticationComplete(ble_gap_conn_desc *d) override {
-    if (d) { phonePeer[0] = d->peer_id_addr.type; memcpy(phonePeer + 1, d->peer_id_addr.val, 6); }
-    phoneAuthOk = d && d->sec_state.encrypted && d->sec_state.authenticated;
-    phoneAuthDone = true;
-  }
-#else
-  void onAuthenticationComplete(esp_ble_auth_cmpl_t d) override {
-    memcpy(phonePeer, d.bd_addr, 6);
-    phoneAuthOk = d.success;
-    phoneAuthDone = true;
-  }
-#endif
-};
 
-// Bonds (the phones Bluetooth remembers): forget one, or keep only the given one.
+// Bonds from the old Bluetooth pairing (before 2026-12-08): none are kept. A phone that still remembers one and finds the watch
+// without it would show a pairing box, so the app forgets its side too; the watch forgets every bond each time Bluetooth starts.
+static void phoneClearBonds() {
 #if defined(CONFIG_NIMBLE_ENABLED)
-static void phoneForgetBond(const uint8_t *peer) {
-  ble_addr_t a; a.type = peer[0]; memcpy(a.val, peer + 1, 6);
-  ble_store_util_delete_peer(&a);
-}
-static void phoneKeepOnlyBond(const uint8_t *peer) {
   ble_addr_t list[8]; int n = 0;
-  if (ble_store_util_bonded_peers(list, &n, 8) != 0) return;
-  for (int i = 0; i < n; i++)
-    if (list[i].type != peer[0] || memcmp(list[i].val, peer + 1, 6) != 0) ble_store_util_delete_peer(&list[i]);
-}
+  if (ble_store_util_bonded_peers(list, &n, 8) == 0)
+    for (int i = 0; i < n; i++) ble_store_util_delete_peer(&list[i]);
 #else
-static void phoneForgetBond(const uint8_t *peer) { esp_ble_remove_bond_device((uint8_t *)peer); }
-static void phoneKeepOnlyBond(const uint8_t *peer) {
   int n = esp_ble_get_bond_device_num();
   if (n <= 0) return;
   esp_ble_bond_dev_t *list = (esp_ble_bond_dev_t *)malloc(sizeof(esp_ble_bond_dev_t) * n);
   if (list && esp_ble_get_bond_device_list(&n, list) == ESP_OK)
-    for (int i = 0; i < n; i++) if (memcmp(list[i].bd_addr, peer, 6) != 0) esp_ble_remove_bond_device(list[i].bd_addr);
+    for (int i = 0; i < n; i++) esp_ble_remove_bond_device(list[i].bd_addr);
   free(list);
-}
 #endif
+}
 
 // Why the last phoneStart() failed, for the screen: the small fast memory free and its biggest piece, in KB (a photo of the
 // screen tells us whether it was memory). Empty when Bluetooth's memory was given back after the Wi-Fi setup.
 static char phoneStartNote[48] = "";
 
-// Starts the Bluetooth service (once per start of the watch). False when it can't: the Wi-Fi setup by Bluetooth gave its
-// memory back (phoneStartNote empty), or the stack didn't start (phoneStartNote says how much memory there was).
-// asked: the person tapped LINK A PHONE (always tries). The automatic starts wait a minute after a failed try, so a watch
-// whose Bluetooth can't start doesn't retry it on every turn of the loop.
+// Starts the Bluetooth service. False when it can't: the Wi-Fi setup by Bluetooth gave its memory back (phoneStartNote empty), or
+// the stack didn't start (phoneStartNote says how much memory there was). The automatic starts wait a minute after a failed try, so
+// a watch whose Bluetooth can't start doesn't retry it on every turn of the loop.
 static uint32_t phoneFailedAt = 0;
 static bool phoneSlept = false;                  // Bluetooth was put to sleep with the screen dark: waking the watch starts it again
 static bool phoneStart(bool asked = false) {
@@ -3582,6 +3578,7 @@ static bool phoneStart(bool asked = false) {
   phoneStartNote[0] = 0;
   if (bleMemoryReleased) return false;
   if (!phoneInbox) phoneInbox = xMessageBufferCreate(6144);
+  if (!phoneSealBuf) phoneSealBuf = (uint8_t *)heap_caps_malloc(LINK_MAX_MESSAGE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   linkJoinReset(phoneJoin);
   char name[24];
   snprintf(name, sizeof(name), "Neddy %s", deviceName.length() ? deviceName.c_str() : "watch");
@@ -3594,13 +3591,7 @@ static bool phoneStart(bool asked = false) {
     return false;
   }
   BLEDevice::setMTU(517);
-  BLEDevice::setSecurityCallbacks(new NeddyPhoneSecurityCb());
-  BLESecurity::setAuthenticationMode(true, true, true);   // bonded, protected from a listener in the middle, LE secure connections
-  BLESecurity::setCapability(ESP_IO_CAP_OUT);              // the watch shows a code; the phone types it
-  BLESecurity::setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
-  BLESecurity::setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
-  BLESecurity::setPassKey(false);                          // a random code (never the library's fixed 123456)...
-  BLESecurity::regenPassKeyOnConnect(true);                // ...and a fresh one for every pairing
+  phoneClearBonds();
   BLEServer *server = BLEDevice::createServer();
   if (!server) {
     snprintf(phoneStartNote, sizeof(phoneStartNote), "BT server: %uK free, %uK max", freeKb, bigKb);
@@ -3616,23 +3607,16 @@ static bool phoneStart(bool asked = false) {
     phoneFailedAt = millis() | 1;
     return false;
   }
+  // Plain characteristics (no Bluetooth security, so no pairing box can ever appear): the handshake and the encryption are the link's own.
 #if defined(CONFIG_NIMBLE_ENABLED)
-  // NimBLE takes the security rules as properties (setAccessPermissions does nothing there). With READ_ENC/AUTHEN on the
-  // characteristic, turning its notifications on starts pairing, and nothing is sent to a link that isn't encrypted.
-  phoneTx = svc->createCharacteristic(PHONE_TO_PHONE, BLECharacteristic::PROPERTY_NOTIFY | BLECharacteristic::PROPERTY_READ |
-                                                      BLECharacteristic::PROPERTY_READ_ENC | BLECharacteristic::PROPERTY_READ_AUTHEN);
+  phoneTx = svc->createCharacteristic(PHONE_TO_PHONE, BLECharacteristic::PROPERTY_NOTIFY | BLECharacteristic::PROPERTY_READ);
   phoneTx->setCallbacks(new NeddyPhoneTxCb());
-  BLECharacteristic *rx = svc->createCharacteristic(PHONE_TO_WATCH, BLECharacteristic::PROPERTY_WRITE_NR |
-                                                    BLECharacteristic::PROPERTY_WRITE_ENC | BLECharacteristic::PROPERTY_WRITE_AUTHEN);
 #else
   phoneTx = svc->createCharacteristic(PHONE_TO_PHONE, BLECharacteristic::PROPERTY_NOTIFY);
-  phoneTx->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
   phoneCccd = new BLE2902();
-  phoneCccd->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);   // turning notifications on needs the encrypted link
   phoneTx->addDescriptor(phoneCccd);
-  BLECharacteristic *rx = svc->createCharacteristic(PHONE_TO_WATCH, BLECharacteristic::PROPERTY_WRITE_NR);
-  rx->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
 #endif
+  BLECharacteristic *rx = svc->createCharacteristic(PHONE_TO_WATCH, BLECharacteristic::PROPERTY_WRITE_NR | BLECharacteristic::PROPERTY_WRITE);
   rx->setCallbacks(new NeddyPhoneWriteCb());
   svc->start();
   BLEAdvertising *adv = BLEDevice::getAdvertising();
@@ -3644,17 +3628,27 @@ static bool phoneStart(bool asked = false) {
   return true;
 }
 
-static void phoneSend(char type, const uint8_t *msg, int length) {
+static bool phoneCanNotify() {
 #if defined(CONFIG_NIMBLE_ENABLED)
-  if (!phoneConnected || !phoneTx || !phoneSubscribed || !phoneAuthOk) return;   // nothing goes out before the link is paired and encrypted
+  return phoneConnected && phoneTx && phoneSubscribed;
 #else
-  if (!phoneConnected || !phoneTx || !phoneCccd || !phoneCccd->getNotifications()) return;
+  return phoneConnected && phoneTx && phoneCccd && phoneCccd->getNotifications();
 #endif
+}
+// As it is: only the handshake ("hi", "ok", "no") goes this way.
+static void phoneSendRaw(char type, const uint8_t *msg, int length) {
+  if (!phoneCanNotify()) return;
   linkSplit(phoneSplit, type, msg, length, phoneRoom, [](const uint8_t *p, int n) {
     phoneTx->setValue(p, n);
     phoneTx->notify();
     return true;
   });
+}
+// Everything else is encrypted, and nothing goes before the phone has proved it holds the key.
+static void phoneSend(char type, const uint8_t *msg, int length) {
+  if (!phoneSec.ready || !phoneSealBuf || length > LINK_MAX_MESSAGE - LS_OVERHEAD || !phoneCanNotify()) return;
+  int n = lsSeal(phoneSec, LS_TO_APP, type, msg, length, phoneSealBuf);
+  if (n > 0) phoneSendRaw('E', phoneSealBuf, n);
 }
 static void phoneControl(const String &json) { phoneSend('C', (const uint8_t *)json.c_str(), json.length()); }
 
@@ -3749,14 +3743,9 @@ static void phoneMessage(char type, uint8_t *msg, int length) {
   if (c == "phone") {                                       // the app is listening (a new connection): the token goes once Wi-Fi can't reach Neddy
     phoneAppReady = true;
     phoneSentToken = false;
-  } else if (c == "forget") {                              // the app forgot this watch: the watch forgets the phone too
-    uint8_t known[PHONE_PEER_LEN];
-    if (prefs.getBytes("phone", known, PHONE_PEER_LEN) == PHONE_PEER_LEN) phoneForgetBond(known);
-    prefs.remove("phone");
-    phoneKnown = false;
-    phoneDrop("the phone forgot the watch", false);
+  } else if (c == "forget") {                              // (an old app's "forget": nothing is paired any more, so only this connection ends)
+    phoneDrop("the phone app let go", false);
     phoneSentToken = false;
-    LOGLN("[phone] the app forgot this watch");
   } else if (c == "server") {
     bool up = body.indexOf("\"up\":true") >= 0;
     if (up) {
@@ -3808,7 +3797,7 @@ static void phoneSleepCheck() {
     }
     return;
   }
-  if (!phoneRunning || phonePairing || !uiScreenOff) { phoneDarkSince = 0; return; }
+  if (!phoneRunning || !uiScreenOff) { phoneDarkSince = 0; return; }
   if (!phoneDarkSince) phoneDarkSince = now;
   const bool plugged = statUsb || statCharging;
   const bool idle = !held && recState == RS_IDLE && uiRec.state == UI_RECS_OFF && !plugged && batterySaver && napEnabled && !uiTouchTalk &&
@@ -3818,72 +3807,53 @@ static void phoneSleepCheck() {
   // again), and Wi-Fi sleeps too (away from it, looking for it would only spend the battery). Waking it takes the small button.
   phoneSleptOnPhone = onPhone;
   napWifiOff = true;
-  if (onPhone) { phoneByeWhy = "asleep"; phoneDrop("the watch is asleep", true); phoneByeWhy = nullptr; delay(200); }   // (the "bye" goes out first)
+  if (onPhone) { phoneByeWhy = "asleep"; phoneDrop("the watch is asleep", true); phoneByeWhy = nullptr; delay(200); }
+  else if (phoneSec.ready) { phoneControl("{\"c\":\"bye\",\"why\":\"asleep\"}"); delay(200); }   // (standing by: the app says asleep, not out of reach)   // (the "bye" goes out first)
   napWifiOff = false;
   napSleepWifi();
   BLEDevice::deinit(false);
-  phoneRunning = false; phoneConnected = false; phoneAuthOk = false; phoneSubscribed = false;
-  phoneAppReady = false; phoneSentToken = false; phoneTx = nullptr; phoneAdvHold = false;
+  phoneRunning = false; phoneConnected = false; phoneSubscribed = false; phoneSec.ready = false; phoneHiSent = false;
+  phoneAppReady = false; phoneSentToken = false; phoneTx = nullptr;
   phoneSlept = true; phoneDarkSince = 0;
   LOGLN("[phone] screen dark for a minute: Bluetooth off, sleeping");
 }
 
-// Linking a phone: LINK A PHONE on the watch, Find my watch in the app, the code typed on the phone. The big button goes back.
-static int phoneLinkRun() {
-  if (!phoneStart(true)) { uiPhoneScreen(phoneStartNote[0] ? UI_PHONE_NOSTART : UI_PHONE_NOBT, phoneStartNote); delay(phoneStartNote[0] ? 12000 : 6000); mode = M_BOOT; setMode(wsUp ? M_READY : M_LINK); return 0; }
-  if (onPhone) phoneDrop("linking a phone", true);          // (the loop stops reading the phone while this screen is up)
-  phonePairing = true;
-  if (phoneAdvHold) { phoneAdvHold = false; BLEDevice::startAdvertising(); }   // a phone turned away earlier: findable again
-  phoneAuthDone = false; phonePasskeyNew = false; phoneCodeShown = false;
-  int stage = UI_PHONE_WAIT;
-  uiPhoneScreen(stage, "");
-  unsigned long started = millis();
-  int result = 0;
-  bool timedOut = true;
-  while (millis() - started < 180000UL) {
-    static unsigned long dotAt = 0;
-    static int dots = 0;
-    if (stage == UI_PHONE_WAIT && millis() - dotAt > 500) { dotAt = millis(); uiPhoneWaiting(++dots); }
-    if (phonePasskeyNew) {
-      phoneCodeShown = true;
-      stage = UI_PHONE_CODE;
-      phonePasskeyNew = false;
-      char code[8]; snprintf(code, sizeof(code), "%06lu", (unsigned long)phonePasskey);
-      uiPhoneScreen(UI_PHONE_CODE, code);
-    }
-    if (phoneAuthDone) {
-      phoneAuthDone = false;
-      if (phoneAuthOk && !phoneCodeShown) continue;          // the linked phone reconnecting by itself: not a new link
-      if (phoneAuthOk) {
-        // One phone: every other bond goes (a phone linked before can't come back without LINK A PHONE).
-        phoneKeepOnlyBond(phonePeer);
-        prefs.putBytes("phone", phonePeer, PHONE_PEER_LEN);
-        phoneKnown = true;
-        phoneRefused = false;
-        uiPhoneScreen(UI_PHONE_DONE, "");
-        result = 1;
-        delay(3500);
-        timedOut = false;
-        break;
-      }
-      uiPhoneScreen(UI_PHONE_FAIL, "");
-      delay(4000);
-      stage = UI_PHONE_WAIT;
-      uiPhoneScreen(UI_PHONE_WAIT, "");
-    }
-    if (setupBackPressed()) { timedOut = false; break; }   // the big button: back
-    delay(20);
+// The handshake (neddy_secure.h): a new connection gets the watch's hello; the app answers with its proof; the watch says ok (and
+// everything is encrypted from then on) or no (and lets it go). A phone that doesn't finish in 10 s is let go too, so a stranger's
+// phone or an old app can't hold the watch's one connection.
+static void phoneHandshake(uint8_t *msg, int length) {
+  static char text[300];
+  if (length <= 0 || length >= (int)sizeof(text)) return;
+  memcpy(text, msg, length); text[length] = 0;
+  String body(text);
+  if (jsonString(body, "c") != "auth" || phoneSec.ready || !phoneHiSent) return;
+  char proof[65];
+  String np = jsonString(body, "n"), mac = jsonString(body, "m");
+  if (lsAccept(phoneSec, np.c_str(), mac.c_str(), proof)) {
+    String ok = String("{\"c\":\"ok\",\"m\":\"") + proof + "\"}";
+    phoneSendRaw('C', (const uint8_t *)ok.c_str(), ok.length());
+    if (!phoneEverLinked) { phoneEverLinked = true; prefs.putBool("lkok", true); }
+    phoneTurnedAway = 0;
+    phoneKnown = true;
+    LOGLN("[phone] the phone holds the key: linked");
+  } else {
+    phoneTurnedAway++;
+    const char no[] = "{\"c\":\"no\"}";
+    phoneSendRaw('C', (const uint8_t *)no, sizeof(no) - 1);
+    phoneHangUpAt = millis() | 1;
+    LOGLN("[phone] a phone without this watch's key: turned away");
   }
-  phonePairing = false;
-  if (timedOut) { uiPhoneScreen(UI_PHONE_TIMEOUT, ""); delay(4000); }
-  mode = M_BOOT;
-  setMode(wsUp ? M_READY : M_LINK);
-  return result;
+}
+static void phoneIncoming(char type, uint8_t *msg, int length) {
+  if (type == 'E') {
+    char inner; uint8_t *m; int n;
+    if (lsOpen(phoneSec, LS_TO_WATCH, msg, length, &inner, &m, &n)) phoneMessage(inner, m, n);
+    return;
+  }
+  if (type == 'C') phoneHandshake(msg, length);              // anything else unencrypted is ignored
 }
 
-// Every turn: packets from the phone, a code asked for outside LINK A PHONE, losing the link, Wi-Fi coming back, and when to hand over.
-// A new phone can only pair while LINK A PHONE shows the code (it's random and shown only there), so outside it any phone that finishes
-// encryption is the linked one coming back (phones change their Bluetooth address now and then, so addresses aren't compared).
+// Every turn: packets from the phone, the handshake, losing the link, Wi-Fi coming back, and when to hand over.
 static void phoneTurn() {
   // Since when Neddy hasn't answered over Wi-Fi: counted every turn (even before Bluetooth runs), from the moment it was lost.
   if (wsUp && !onPhone) {
@@ -3892,33 +3862,39 @@ static void phoneTurn() {
     if (phoneBackTried) { phoneBackTried = false; phoneWifiEvery = 300000UL; }
   } else if (!noNeddySince) noNeddySince = millis();
   if (!phoneRunning) return;
-  if (phoneAdvHold && millis() - phoneAdvHoldAt > 600000UL) { phoneAdvHold = false; BLEDevice::startAdvertising(); }
-  if (phonePasskeyNew && !phonePairing) {                   // a phone wants to pair but LINK A PHONE isn't open: say where to go, and turn it away
-    phonePasskeyNew = false;
-    // Stop advertising for 10 minutes: a phone app that keeps reconnecting would otherwise pop "Bluetooth pairing request" every few
-    // seconds, and no code can work while LINK A PHONE is closed. Opening LINK A PHONE starts it again at once.
-    phoneAdvHold = true;
-    phoneAdvHoldAt = millis();
+  if (!phoneConnected) {
+    phoneHiSent = false; phoneSec.ready = false; phoneHangUpAt = 0; phoneAppReady = false; phoneNoNet = false;
+    if (onPhone || phoneSentToken) { phoneDrop("out of reach", false); phoneSentToken = false; }
+    return;
+  }
+  // (never in the middle of a conversation: it waits until the answer is over)
+  if (phoneRekey && !held && !uiTouchTalk && mode != M_LISTEN && mode != M_THINK && mode != M_SPEAK) {
+    phoneRekey = false;
+    if (phoneSec.ready || phoneHiSent) { BLEDevice::getServer()->disconnect(phoneConnId); return; }
+  }
+  if (phoneHangUpAt && millis() - phoneHangUpAt > 400) { phoneHangUpAt = 0; BLEDevice::getServer()->disconnect(phoneConnId); return; }
+  if (!phoneHiSent && phoneCanNotify()) {                     // a new connection: the hello, with a fresh random number
+    uint8_t nw[LS_NONCE];
+    esp_fill_random(nw, sizeof(nw));
+    lsBegin(phoneSec, nw);
+    char id[13] = "", nwHex[2 * LS_NONCE + 1];
+    if (phoneSec.haveKey) lsLinkId(phoneSec, id);
+    lsHex(nw, LS_NONCE, nwHex);
+    String hi = String("{\"c\":\"hi\",\"v\":2,\"id\":\"") + id + "\",\"n\":\"" + nwHex + "\",\"name\":\"" + phoneJsonSafe(deviceName) + "\"}";
+    phoneSendRaw('C', (const uint8_t *)hi.c_str(), hi.length());
+    phoneHiSent = true;
+    phoneHiAt = millis();
+  }
+  if (phoneHiSent && !phoneSec.ready && !phoneHangUpAt && millis() - phoneHiAt > 10000UL) {
     BLEDevice::getServer()->disconnect(phoneConnId);
-    BLEDevice::stopAdvertising();
-    if ((phoneNagAt == 0 || millis() - phoneNagAt > 300000UL) && mode != M_LISTEN && mode != M_THINK && mode != M_SPEAK && !held) {
-      phoneNagAt = millis();
-      screenProblem("Link a phone", "To link a phone, open Info > Phone and tap LINK A PHONE first.");
-      mode = M_PROBLEM;
-      problemUntil = millis() + 6000;
-    }
-    LOGLN("[phone] a phone asked to pair outside LINK A PHONE");
+    LOGLN("[phone] no handshake in 10 s: let go");
+    return;
   }
-  if (phoneAuthDone && !phonePairing) {
-    phoneAuthDone = false;
-    if (!phoneAuthOk) { BLEDevice::getServer()->disconnect(phoneConnId); LOGLN("[phone] encryption failed: turned away"); }
-  }
-  if (!phoneConnected) { phoneAppReady = false; phoneNoNet = false; if (onPhone || phoneSentToken) { phoneDrop("out of reach", false); phoneSentToken = false; } return; }
   static uint8_t packet[520];
   for (int i = 0; i < 16; i++) {                            // a few packets a turn, so sound keeps flowing without starving the loop
     size_t n = xMessageBufferReceive(phoneInbox, packet, sizeof(packet), 0);
     if (n == 0) break;
-    if (linkFeed(phoneJoin, packet, (int)n)) phoneMessage(phoneJoin.type, phoneJoin.msg, phoneJoin.want);
+    if (linkFeed(phoneJoin, packet, (int)n)) phoneIncoming(phoneJoin.type, phoneJoin.msg, phoneJoin.want);
   }
   // On the phone, Wi-Fi first still: now and then (every 5 minutes, every minute while a recording waits) a quick look for a saved
   // Wi-Fi; if one is near, the phone gets "bye" and the watch joins it. Never while talking.
@@ -3972,6 +3948,12 @@ static void phoneTurn() {
 }
 
 static bool wifiReachedForGrace() { return wifiReached; }
+// Bluetooth for the phone: with a phone linked, as soon as Neddy can't be reached over Wi-Fi; with only a key (no phone heard of yet), after
+// 5 minutes without Neddy, in case a phone was linked while the watch was away (without one, it would only spend the battery).
+static bool phoneWorthStarting() {
+  if (!phoneSec.haveKey) return false;
+  return phoneKnown || (noNeddySince && millis() - noNeddySince > 300000UL);
+}
 
 // One turn of the link to Neddy: Wi-Fi, pairing and the connection. Returns false when this turn of the loop should end here.
 static bool linkTurn() {
@@ -4022,7 +4004,7 @@ static bool linkTurn() {
       }
       // Not joined: the watch carries on without Wi-Fi (menu, clock, Record). The screen says so; talking waits for Wi-Fi, or for the
       // linked phone (its Bluetooth service starts here, so the app can find the watch).
-      if (phoneKnown && !phoneRunning) phoneStart();
+      if (phoneWorthStarting() && !phoneRunning) phoneStart();
       uiSetNet(wifiAway ? UI_NET_NONE : UI_NET_LOOKING);
       if (mode != M_PROBLEM) setMode(M_LINK);
       problemTurn();
@@ -4034,7 +4016,7 @@ static bool linkTurn() {
   // Joined, but Neddy never answered in 45 s (a café's sign-in page, a hotspot with its mobile data off): if another saved Wi-Fi is around, try that
   // instead (at most once every 10 minutes, so a short outage of Neddy's own doesn't make it hop about).
   // A Wi-Fi that joined but hasn't reached Neddy for half a minute: the linked phone's Bluetooth service starts, so the phone can take over.
-  if (!wsUp && phoneKnown && !phoneRunning && noNeddySince && millis() - noNeddySince > 30000UL && recState != RS_SEND) phoneStart();
+  if (!wsUp && phoneWorthStarting() && !phoneRunning && noNeddySince && millis() - noNeddySince > 30000UL && recState != RS_SEND) phoneStart();
   if (wsUp) wifiReached = true;
   else if (!wifiReached && wifiJoinedAt && millis() - wifiJoinedAt > 45000UL && wifiList.n > 1 && recState != RS_SEND &&
            (wjLastHop == 0 || millis() - wjLastHop > 600000UL) && deviceToken.length()) {
@@ -4096,7 +4078,16 @@ void loop() {
   step("sleep check");
   napCheck();
   phoneSleepCheck();
-  if (phoneLinkAsked) { phoneLinkAsked = false; step("phone link"); phoneLinkRun(); return; }
+  // A phone was linked after the Wi-Fi setup took Bluetooth's memory: restart when nobody is using the watch (screen dark), or
+  // straight away once Neddy can't be reached over Wi-Fi for half a minute (that's when the phone is needed).
+  if (bleMemoryReleased && phoneSec.haveKey && linkPhones > 0 && !held && !uiTouchTalk && recState == RS_IDLE && uiRec.state == UI_RECS_OFF && pendingDo == DO_NONE &&
+      mode != M_LISTEN && mode != M_THINK && mode != M_SPEAK &&
+      (uiScreenOff || (!wsUp && noNeddySince && millis() - noNeddySince > 30000UL))) {
+    LOGLN("[phone] restarting to give Bluetooth its memory back");
+    prefs.putBool("qstart", true);
+    delay(100);
+    ESP.restart();
+  }
   if (!napWifiOff && !linkTurn()) return;
 
   // 4. The touch screen and the button: holding Neddy (or a double tap) counts as holding the button

@@ -116,3 +116,52 @@ Flashlight on the watch (owner's idea, evening)
   - a demo, recording or screen off left stuck behind it;
   - the voice reply's timing.
 - Not tried on the real watch yet.
+
+Watch and phone link, Version 2: no Bluetooth pairing (owner's report, afternoon)
+- The owner's report: the watch was linked to his phone, went out of range, and never reconnected. The phone kept showing a pairing
+  box but the watch showed no code; restarting the watch and turning Bluetooth off and on didn't help. He asked for the whole process
+  to be "idiot-proof and seamless", and chose: no codes, trust through the Neddy account, the phone app signed in by a one-time link
+  from the Neddy app ("Link this phone").
+- Root causes in v1: the Android app deleted its own pairing after three turn-aways; the watch only accepted a new pairing from the
+  hidden LINK A PHONE screen and otherwise hid for 10 minutes. Nothing on either side could heal it.
+- Design: docs/WATCH-BLUETOOTH-PLAN.md, "Version 2". The server holds a key per watch; the watch gets it on its own signed-in
+  connection, the phone app gets it once signed in; a proof both ways on every connection, then AES-256-GCM of our own. New
+  Bluetooth service with no Bluetooth security (no pairing box can appear).
+- Server: apps/server/src/phone-links.ts (one-time codes, 15 min, once, 10 an hour; phone credentials kept as hashes; up to 5
+  phones; keys; rotation on unlink with previousKey until the watch confirms "link.ok"). Routes in app.ts: /api/phone-links (make,
+  list), /api/phone-links/:id/remove, /api/phone-link/claim, /api/phone-link/watches, /api/phone-link/unlink. device-socket.ts sends
+  {type:"link", key, phones} on connect and whenever a phone is linked or removed. Tests: tests/phone-links.test.ts.
+- Watch (firmware/neddy_device): neddy_secure.h (handshake and encryption, PC test firmware/tools/secure_test.cpp with OpenSSL, which
+  also writes the shared vectors for the app). neddy_device.ino: the phone link rewritten (no bonds, passkey or LINK A PHONE; old bonds
+  cleared; hello/auth/ok/no; 10 s to prove itself; everything else encrypted; the key in "lk", the phone count in "lkp", "lkok" after
+  a phone proved itself); Bluetooth starts with a key once a phone is known, or after 5 min without Neddy; a quiet restart (no entrance)
+  when the Wi-Fi setup took Bluetooth's memory and a phone is linked; rekey waits until nobody is talking; "bye asleep" to a standing-by
+  phone. Info > Phone points to the app. LINK_MAX_MESSAGE 4128.
+- Android app 0.2.0 (apps/android-bridge): Account.kt (claim, keys, unlink), Secure.kt (+ SecureTest against the watch's bytes),
+  BridgeService rewritten (finds any watch on the account by itself; never wipes; on "no" fetches keys again with back-off; account calls
+  off the Bluetooth thread; forgets the old pairing and, if Android keeps it, shows "Forget the old pairing" with a Bluetooth settings
+  button; says when a nearby watch is on another account; restarts after an app update). neddylink://claim deep link.
+- Neddy app: apps/mobile/src/phone-link-ui.tsx ("Talk through your phone" in Your devices: Link this phone / Open the watch link app on
+  Android, a QR code on a computer, linked phones with Unlink). New dependency qrcode-generator 2.0.4 (MIT).
+- Helper/download page apps/mobile/public/watch-link.html: opens the app from the link (#c=…&s=…, never sent to a server); "The app didn't
+  open" when the old version is installed (?tried=1).
+- Help: "watch-phone" rewritten (picture retaken: watch-phone-{light,dark}.webp, the Android view with Open the watch link app and a linked
+  phone's Unlink); "devices" and the watch menu topic no longer mention LINK A PHONE. Agent wording in devices.ts updated.
+- Website: one sentence in the watch section (neddy.html), looked at 390 and 1280.
+- Reviews: three rounds. Visual signed off in round 2, copy and usability in round 3. They found: the linked phone not set apart from the
+  new link; two equal buttons on the helper page; six wrong paths (missing "Account"); LINK A PHONE left in the agent's tool text; promises
+  the code didn't keep ("finds each other by themselves" before the watch knew; the app's Unlink not removing the phone); Unlink not
+  stopping the phone (one shared key); the first-time Bluetooth memory restart; the old app's silent loop; Android keeping the old bond;
+  the wrong-account silence; and the offline-unlink dead end (fixed with previousKey + link.ok).
+- Tests: pnpm test (see below); phone-links + devices + help + device-idle 39/39; real 1.75C build 6,189,923 bytes, globals 99,988;
+  touch_test 316, link_test 64, secure_test 25, all passing; arduino names check ok; Android unit tests 7/7 (LinkTest 4, SecureTest 3);
+  APK 0.2.0 built and copied to apps/mobile/public/downloads/neddy-watch-link.apk. docs/neddy_device.zip rebuilt without settings.h.
+- Known limits / pending:
+  - Not tried on a real watch and phone. The 2.06 can't be built here (pin_config library), as before.
+  - The watch needs one Wi-Fi connection after the update to get its key.
+  - Voice right after linking: "use my phone instead of Wi-Fi" can still say no phone is linked for up to ~5 minutes (devices.ts trusts the
+    watch's status report).
+  - The APK is signed with this container's debug key; a new container signs differently and Android refuses the update ("App not
+    installed"). Keep the signing key somewhere lasting before the next APK.
+  - A claim whose reply is lost spends the code (tap Link this phone again).
+  - No voice action to link a phone (the link has to be opened on the phone itself).

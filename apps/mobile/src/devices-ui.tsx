@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { agoWords } from "../../../packages/domain/src/location";
 import { HIDDEN } from "./job-working-ui";
+import { PhoneLink } from "./phone-link-ui";
 import { Button, Card, CheckRow, colors, ErrorNotice, Field, SectionHeading, s } from "./ui";
 import { useWorkspace } from "./workspace";
 
@@ -460,6 +461,7 @@ export function DevicesCard() {
           <WatchWifi device={device} onChanged={load} />
         </View>
       ))}
+      {view.devices.length > 0 && <PhoneLink />}
       <View
         style={{
           gap: 8,

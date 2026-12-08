@@ -19,7 +19,7 @@
 
 #define LINK_FIRST 0x80
 #define LINK_LAST 0x40
-#define LINK_MAX_MESSAGE 4096                  // the longest message either side sends (a card's JSON is well under this)
+#define LINK_MAX_MESSAGE 4128                  // the longest message either side sends: 4096 of JSON (a card is well under it) + encryption (21)
 #define LINK_BLOCK_SAMPLES 320                 // 20 ms at 16 kHz
 #define LINK_BLOCK_BYTES (4 + LINK_BLOCK_SAMPLES / 2)
 

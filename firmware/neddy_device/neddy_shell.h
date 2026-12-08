@@ -20,7 +20,7 @@
 
 enum { UI_SET_ANIM = 1, UI_SET_FACE = 2, UI_SET_VOLUME = 3, UI_SET_BRIGHT = 4, UI_SET_DIM = 5, UI_SET_OFF = 6, UI_SET_ACCENT = 7,
        UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11, UI_SET_PHONE = 12 };
-enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_LINKPHONE = 3, UI_ACT_POWEROFF = 4, UI_ACT_DEMO = 5 };
+enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_POWEROFF = 4, UI_ACT_DEMO = 5 };   // (3 was LINK A PHONE, gone since 2026-12-08)
 enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO, UI_SHL_FACE };
 static int uiShl = UI_SHL_HOME, uiShlPage = 0;
 
@@ -262,7 +262,7 @@ static void uiDrawSettingValue() {
     case UI_PG_RAISE: uiDrawToggle(uiIdle.raise, uiIdle.raise ? "lift your wrist to brighten" : ""); break;
     case UI_PG_ROTATE: uiDrawToggle(uiIdle.rotate, uiIdle.rotate ? "stays upright when you turn it" : "always this way up"); break;
     case UI_PG_PHONE:
-      uiDrawToggle(uiPhoneOnly, uiPhoneOnlyNoPhone ? "Link a phone first (Info)" : uiPhoneOnly ? "Wi-Fi off: talks via phone" : uiPhoneLinked ? "Wi-Fi first, then phone" : "Needs a linked phone");
+      uiDrawToggle(uiPhoneOnly, uiPhoneOnlyNoPhone ? "Link a phone in the app" : uiPhoneOnly ? "Wi-Fi off: talks via phone" : uiPhoneLinked ? "Wi-Fi first, then phone" : "Needs a linked phone");
       break;
     case UI_PG_ANIM: {
       static const int icons[3] = { UI_IC_BARS1, UI_IC_BARS2, UI_IC_BARS3 };
@@ -329,7 +329,6 @@ enum { UI_INFO_MAIN, UI_INFO_SYSTEM, UI_INFO_WIFI, UI_INFO_PHONE, UI_INFO_ACTION
 // Add Wi-Fi: a plain tap (it only opens the setup, which the big button closes again). A little smaller than Restart (it sits lower on the
 // circle), 260x80, with a 300x112 place to tap, in the accent colour.
 #define UI_ADDWIFI_DY 132                        // its middle, below the centre (clear of the two rows above it)
-// The same button links a phone on the Phone page (LINK A PHONE: the watch waits for the Neddy watch link app and shows a code).
 static void uiDrawAddWifi(const char *label = "ADD WI-FI") {
   const uint16_t fill = uiBlend(UI_BLACK, uiAcc(), 0.32f);
   uiShClear();
@@ -340,7 +339,6 @@ static void uiDrawAddWifi(const char *label = "ADD WI-FI") {
 }
 static bool uiOnInfoButton(int x, int y) { return uiShl == UI_SHL_INFO && abs(x - UI_CX) < 150 && abs(y - (UI_CY + UI_ADDWIFI_DY)) < 56; }
 static bool uiOnAddWifi(int x, int y) { return uiShlPage == UI_INFO_WIFI && uiOnInfoButton(x, y); }
-static bool uiOnLinkPhone(int x, int y) { return uiShlPage == UI_INFO_PHONE && uiOnInfoButton(x, y); }
 static void uiInfoRow(int y, const char *label, const char *value, bool plain = false) {   // plain: a value that isn't good news, in grey
   uiTrackedCentered(NFONT_MID, UI_CX, y, label, UI_LABEL, 4);
   char fit[32]; uiFit(fit, sizeof(fit), NFONT_TITLE, value, 2 * uiHalfAt(y + 60, 36));
@@ -375,9 +373,15 @@ static void uiDrawInfo() {
     uiDrawAddWifi();
   } else if (uiShlPage == UI_INFO_PHONE) {
     uiInfoRow(y + 54, "STATUS", uiInfo.phone && uiInfo.phone[0] ? uiInfo.phone : "Not set up", !uiInfo.phoneOk);
-    uiTextCentered(NFONT_MID, y + 150, uiPhoneOnly ? "Phone only is on:" : "Talk through your phone", UI_LABEL);
-    uiTextCentered(NFONT_MID, y + 184, uiPhoneOnly ? "Wi-Fi stays off" : "when there's no Wi-Fi", UI_LABEL);
-    uiDrawAddWifi(uiInfo.phoneKnown ? "CHANGE PHONE" : "LINK A PHONE");
+    // No button here since 2026-12-08: a phone is linked from the Neddy app (it signs in with the person's account), never on the watch.
+    if (!uiInfo.phoneKnown) {
+      uiTextCentered(NFONT_MID, y + 150, "In the Neddy app: You >", UI_LABEL);
+      uiTextCentered(NFONT_MID, y + 184, "Account > Your devices >", UI_LABEL);
+      uiTextCentered(NFONT_MID, y + 218, "tap Link this phone", UI_WHITE);   // (not tappable here: no accent)
+    } else {
+      uiTextCentered(NFONT_MID, y + 150, uiPhoneOnly ? "Phone only is on:" : "Talk through your phone", UI_LABEL);
+      uiTextCentered(NFONT_MID, y + 184, uiPhoneOnly ? "Wi-Fi stays off" : "when there's no Wi-Fi", UI_LABEL);
+    }
   } else {
     uiDrawRestart(0);
     uiDrawPowerOff(0);
@@ -750,7 +754,6 @@ static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
         else if (uiShl == UI_SHL_SET) uiSettingsTap(uiSt.x0, uiSt.y0);
         else if (uiShl == UI_SHL_FACE) uiFaceTap(ms, uiSt.x0, uiSt.y0, uiSt.samples, uiSt.at);
         else if (uiOnAddWifi(uiSt.x0, uiSt.y0) && uiOut.action) { uiClearCard(); uiOut.action(UI_ACT_ADDWIFI); }
-        else if (uiOnLinkPhone(uiSt.x0, uiSt.y0) && uiOut.action) { uiClearCard(); uiOut.action(UI_ACT_LINKPHONE); }
       }
     }
   }

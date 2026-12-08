@@ -13,7 +13,7 @@ import java.io.ByteArrayOutputStream
 object Link {
     const val FIRST = 0x80
     const val LAST = 0x40
-    const val MAX_MESSAGE = 4096
+    const val MAX_MESSAGE = 4128 // 4096 of JSON + the encryption's 21 bytes (neddy_link.h)
 
     /** Splits messages; keeps the packet count between messages, as the watch expects. */
     class Splitter {

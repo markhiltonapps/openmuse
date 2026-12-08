@@ -1771,62 +1771,7 @@ static void uiSetupScreen(int stage, const char *ssid, const char *qrText, const
   }
 }
 
-// ---- Linking a phone (Info > Phone > LINK A PHONE). The sketch decides the stage; this only draws. Everything sits around the centre so the
-// round screen shows all of it. The code is the Bluetooth passkey the phone asks for: six digits, shown as "482 913", as big as fits.
-enum { UI_PHONE_WAIT = 1, UI_PHONE_CODE, UI_PHONE_DONE, UI_PHONE_FAIL, UI_PHONE_NOBT, UI_PHONE_TIMEOUT, UI_PHONE_NOSTART };
-// "Waiting for your phone" with 0-3 dots, redrawn alone every half second so the screen doesn't look frozen.
-static void uiPhoneWaiting(int dots) {
-  const int y = (UI_CY + 84) & ~1;
-  uiOut.fill(0, y - 4, UI_W, (NFONT_MID.h + 8) & ~1, UI_BLACK);
-  static const char *const lines[4] = { "Waiting for your phone", "Waiting for your phone.", "Waiting for your phone..", "Waiting for your phone..." };
-  uiTextCentered(NFONT_MID, y, lines[dots & 3], UI_LABEL);
-}
 static void uiSetupDiag(const char *line);
-static void uiPhoneScreen(int stage, const char *code) {
-  uiMarksBackOnly();                                        // the big button goes back
-  uiOut.fill(0, 0, UI_W, UI_H, UI_BLACK);
-  uiBg = UI_BLACK;
-  const int c = UI_CY;
-  if (stage == UI_PHONE_WAIT) {
-    uiTextCentered(NFONT_TITLE, c - 128, "Link a phone", UI_WHITE);
-    uiTextCentered(NFONT_MID, c - 56, "On your phone, open", UI_GREY);
-    uiTextCentered(NFONT_MID, c - 22, "Neddy watch link", uiAcc());
-    uiTextCentered(NFONT_MID, c + 12, "and tap Find my watch", UI_GREY);
-    uiPhoneWaiting(0);
-  } else if (stage == UI_PHONE_CODE) {
-    char shown[8];
-    snprintf(shown, sizeof(shown), "%.3s %.3s", code, strlen(code) > 3 ? code + 3 : "");
-    uiTextCentered(NFONT_MID, c - 106, "When your phone asks,", UI_WHITE);
-    uiTextCentered(NFONT_MID, c - 72, "type this code", UI_WHITE);
-    uiTextCentered(NFONT_HUGE, c - 24, shown, uiAcc());
-  } else if (stage == UI_PHONE_DONE) {
-    uiTextCentered(NFONT_TITLE, c - 60, "Phone linked", uiAcc());
-    uiTextCentered(NFONT_MID, c + 4, "With no Wi-Fi, I talk", UI_WHITE);
-    uiTextCentered(NFONT_MID, c + 38, "through your phone", UI_WHITE);
-  } else if (stage == UI_PHONE_TIMEOUT) {
-    uiTextCentered(NFONT_TITLE, c - 60, "No phone linked", UI_AMBER);
-    uiTextCentered(NFONT_MID, c + 4, "Tap LINK A PHONE", UI_WHITE);
-    uiTextCentered(NFONT_MID, c + 38, "to try again", UI_WHITE);
-  } else if (stage == UI_PHONE_NOBT) {
-    uiTextCentered(NFONT_TITLE, c - 80, "Restart first", UI_AMBER);
-    uiTextCentered(NFONT_MID, c - 10, "After Wi-Fi setup,", UI_WHITE);
-    uiTextCentered(NFONT_MID, c + 24, "restart the watch", UI_WHITE);
-    uiTextCentered(NFONT_MID, c + 58, "(Info > Actions), then", UI_GREY);
-    uiTextCentered(NFONT_MID, c + 92, "tap LINK A PHONE", UI_GREY);
-  } else if (stage == UI_PHONE_NOSTART) {               // Bluetooth tried and failed: code holds the memory numbers, for a photo
-    uiTextCentered(NFONT_TITLE, c - 80, "Can't link yet", UI_AMBER);
-    uiTextCentered(NFONT_MID, c - 10, "Bluetooth didn't start.", UI_WHITE);
-    uiTextCentered(NFONT_MID, c + 24, "Restart the watch", UI_WHITE);
-    uiTextCentered(NFONT_MID, c + 58, "(Info > Actions), then", UI_GREY);
-    uiTextCentered(NFONT_MID, c + 92, "tap LINK A PHONE", UI_GREY);
-    if (code && *code) uiSetupDiag(code);
-  } else {
-    uiTextCentered(NFONT_TITLE, c - 80, "Didn't link", UI_AMBER);
-    uiTextCentered(NFONT_MID, c - 10, "Check the code and", UI_WHITE);
-    uiTextCentered(NFONT_MID, c + 24, "try again: on your phone,", UI_WHITE);
-    uiTextCentered(NFONT_MID, c + 58, "tap Find my watch", uiAcc());
-  }
-}
 
 // A small line at the bottom of the setup screens: what the phone has asked the watch for so far (so a stuck setup can be read from a photo).
 static void uiSetupDiag(const char *line) {

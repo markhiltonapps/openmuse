@@ -97,6 +97,7 @@ import { ffmpegAvailable, ffmpegMp3 } from "./mp3.ts";
 import { Nearby } from "./nearby.ts";
 import { historyStepsEmail } from "./onboarding.ts";
 import { PastChats } from "./past-chats.ts";
+import { PhoneLinks } from "./phone-links.ts";
 import { Pictures } from "./pictures.ts";
 import { PlaceReminders } from "./place-reminders.ts";
 import { nextMonthDay, Plans } from "./plans.ts";
@@ -731,6 +732,13 @@ export async function createApp(
       ),
     wristNotices,
   );
+  // The watch's link to the person's phone by their account: no Bluetooth pairing (phone-links.ts).
+  const phoneLinks = new PhoneLinks(db, devices);
+  deviceBridge.onLinkKey(
+    (owner, deviceId) => phoneLinks.linkFor(owner, deviceId),
+    (owner, deviceId, key) => phoneLinks.delivered(owner, deviceId, key),
+  );
+  phoneLinks.onChange((owner) => deviceBridge.refreshLink(owner));
   agent.devices = devices;
   agent.wristNotices = wristNotices;
   agent.devicesTalkReady = Boolean(pipecatVoice);
@@ -1640,6 +1648,30 @@ export async function createApp(
     const from = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     return c.json(await devices.start(body.model ?? "", from), 201);
   });
+  // The phone app (Neddy watch link) signs in with a one-time link made in the Neddy app, then lists the person's watches
+  // and their link keys with its own credential. Like the device routes above, these don't use a person's sign-in.
+  app.post("/api/phone-link/claim", async (c) => {
+    const body = z
+      .object({ code: z.string().trim().max(80), name: z.string().trim().max(40).optional() })
+      .parse(await c.req.json());
+    return c.json(await phoneLinks.claim(body.code, body.name), 201);
+  });
+  app.get("/api/phone-link/watches", async (c) => {
+    const phone = await phoneLinks.authenticate(
+      /^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1],
+    );
+    if (!phone)
+      throw new AppError(
+        "This phone isn’t linked to a Neddy account any more. Link it again in the Neddy app.",
+        401,
+      );
+    return c.json({ watches: await phoneLinks.watches(phone.owner) });
+  });
+  app.post("/api/phone-link/unlink", async (c) =>
+    c.json(
+      await phoneLinks.removeSelf(/^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1]),
+    ),
+  );
   app.post("/api/device/pair/poll", async (c) => {
     const body = z.object({ pollToken: z.string().max(80) }).parse(await c.req.json());
     return c.json(await devices.poll(body.pollToken));
@@ -1681,6 +1713,16 @@ export async function createApp(
       })),
     });
   });
+  // Phones linked to the watch: a one-time link for the phone app, the list, and removing one.
+  app.post("/api/phone-links", async (c) =>
+    c.json(await phoneLinks.createCode(c.get("owner")), 201),
+  );
+  app.get("/api/phone-links", async (c) =>
+    c.json({ phones: await phoneLinks.phones(c.get("owner")) }),
+  );
+  app.post("/api/phone-links/:id/remove", async (c) =>
+    c.json(await phoneLinks.remove(c.get("owner"), c.req.param("id"))),
+  );
   app.post("/api/devices/pair", async (c) =>
     c.json(await devices.claim(c.get("owner"), pairClaimSchema.parse(await c.req.json())), 201),
   );

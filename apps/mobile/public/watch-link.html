@@ -20,6 +20,8 @@ h2{font-size:19px;margin:0 0 8px}
 .small{color:#9db0c3;font-size:16px;margin:12px 0 24px}
 .nw{white-space:nowrap}
 .big:active{filter:brightness(.92)}
+.warn{border-color:#d9a441}
+.big.alt{background:transparent;border:2px solid #4fd1c5;color:#4fd1c5}
 .big:focus-visible{outline:2px solid #4fd1c5;outline-offset:3px}
 .brand{display:inline-block;padding:12px 0;color:#9db0c3;text-decoration:none;font-weight:600}
 </style>
@@ -30,28 +32,57 @@ h2{font-size:19px;margin:0 0 8px}
 <h1>Neddy watch link</h1>
 <p class="hint">An Android app that lets your Neddy watch talk to Neddy through your phone’s internet, so it works where there’s no <span class="nw">Wi-Fi</span>. Android phones only for now.</p>
 
-<a class="big" href="/downloads/neddy-watch-link.apk" download>Download the app (Android)</a>
+<div id="noapp" class="card warn" hidden>
+  <h2>The app didn’t open</h2>
+  <p class="hint" style="margin:0">It isn’t installed, or it’s the older version (from before December 2026). Download it below and install it (it replaces the old one), then tap <strong>Open the watch link app</strong> again.</p>
+</div>
+<div id="link" class="card" hidden>
+  <h2>Link this phone to your Neddy account</h2>
+  <p class="hint" style="margin:0 0 12px">If the app is already on this phone, tap the button. It opens and links itself: no Bluetooth pairing, no code to type.</p>
+  <a id="open" class="big" href="#">Open the watch link app</a>
+  <p class="small" style="margin:12px 0 0">Not installed yet? Download it below, install it, then come back to this page and tap <strong>Open the watch link app</strong>. This link works once, for 15 minutes.</p>
+</div>
+<p id="notandroid" class="hint" hidden>This page needs an Android phone. Open it on the phone you want to link (point its camera at the code in the Neddy app).</p>
+<a class="big" id="get" href="/downloads/neddy-watch-link.apk" download>Download the app (Android)</a>
 <p class="small">About 1.5 MB. It isn’t on Google Play yet, so Android is careful with it: Chrome may say the file might be harmful (tap <strong>Download anyway</strong>), Android asks once to allow installing apps from your browser (say yes for this one), and Play Protect may ask to scan it or warn about an unknown app (tap <strong>Install anyway</strong>).</p>
-
 <div class="card">
-  <h2>Then link your watch</h2>
+  <h2>Then link it</h2>
   <ol class="steps">
-    <li>On the watch, press the big button (PWR on the 2.06), tap the <strong>i</strong> (Info) and swipe up to <strong>Phone</strong>. Tap <strong>LINK A PHONE</strong>.</li>
-    <li>In the app, tap <strong>Find my watch</strong> and allow <strong>Nearby devices</strong> (on older Android, <strong>Location</strong>, which has to stay on).</li>
-    <li>When your phone asks for a code, type the six digits the watch shows.</li>
+    <li id="step1">In the Neddy app on this phone, go to <strong>You › Account › Your devices</strong> and tap <strong>Link this phone</strong>, then <strong>Open the watch link app</strong>. (On a computer, tap <strong>Link a phone</strong> and point this phone’s camera at the code.)</li>
+    <li>When the app asks, allow <strong>Nearby devices</strong> (on older Android, <strong>Location</strong>, which has to stay on).</li>
     <li>Tap <strong>Let it run in the background</strong>, so Android doesn’t stop the link.</li>
   </ol>
+  <p class="small" style="margin:8px 0 0">That’s all. There’s nothing to do on the watch, and no code to type. The watch and phone find each other by themselves, also after being apart or restarted.</p>
 </div>
-
 <div class="card">
   <h2>Good to know</h2>
   <ul class="steps">
     <li>The watch uses <span class="nw">Wi-Fi</span> first. Within about a minute of losing <span class="nw">Wi-Fi</span>, it switches to your phone. It looks for your saved <span class="nw">Wi-Fi</span> every few minutes and switches back when one is near.</li>
     <li>Keep the phone within about 10 metres, with Bluetooth on. A notification shows while the link is running.</li>
     <li>Recordings made on the watch still wait for <span class="nw">Wi-Fi</span> to be sent.</li>
+    <li>Already had the app before December 2026? Update it with the download above and link it with <strong>Link this phone</strong>. The old Bluetooth pairing isn’t used any more. The app tries to forget it by itself; if Android keeps it, the app shows <strong>Forget the old pairing</strong> with a button to Bluetooth settings.</li>
     <li>It’s new and hasn’t been tried on a real watch and phone yet. If something doesn’t work, tell Neddy what the app and the watch say.</li>
   </ul>
 </div>
 </main>
+<script>
+// A one-time link from the Neddy app arrives after the # (never sent to any server): #c=<code>&s=<Neddy's address>.
+(function () {
+  var q = new URLSearchParams(location.hash.slice(1));
+  var c = q.get('c') || '', s = q.get('s') || '';
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(c) || !/^[a-z0-9.-]{3,253}$/.test(s)) return;
+  var android = /Android/i.test(navigator.userAgent);
+  if (!android) { document.getElementById('notandroid').hidden = false; return; }
+  // Coming back here means Chrome couldn't open the app: ?tried=1 says so, and the download comes first.
+  var tried = /[?&]tried=1/.test(location.search);
+  var back = location.origin + location.pathname + '?tried=1#' + location.hash.slice(1);
+  document.getElementById('open').href = 'intent://claim?c=' + encodeURIComponent(c) + '&s=' + encodeURIComponent(s) +
+    '#Intent;scheme=neddylink;package=com.neatoventures.neddybridge;S.browser_fallback_url=' + encodeURIComponent(back) + ';end';
+  document.getElementById('link').hidden = false;
+  if (tried) { document.getElementById('noapp').hidden = false; document.getElementById('open').classList.add('alt'); }   // install first, then open
+  else document.getElementById('get').classList.add('alt');   // opening the app is the next step; the download is the fallback
+  document.getElementById('step1').hidden = true;          // (already done: this page came from that link)
+})();
+</script>
 </body>
 </html>

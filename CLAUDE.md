@@ -1001,3 +1001,9 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   something else draws over it (redraw on `uiAll`). The usability reviewer found the tour drawing over the light and stealing its
   taps, and a demo or recording stuck behind it. List every other owner of the screen (tour, demo, moments, recorder, problem screens)
   and walk each against the new one.
+- **Never let a pairing be the thing that can break (owner, 2026-12-08):** the watch's Bluetooth bond to the phone broke after going out of
+  range and couldn't be fixed without wiping both sides (the app deleted its own bond after three turn-aways; the watch only took a
+  new pairing from a hidden screen). Trust now comes from the person's account (phone-links.ts): a key the server holds and either side
+  can fetch again, a proof both ways on every connection, and encryption of our own (neddy_secure.h / Secure.kt, held to shared test
+  vectors). Nothing on a device ever wipes itself on failure: it fetches again and backs off. A device link should have no state that only
+  one side keeps.
