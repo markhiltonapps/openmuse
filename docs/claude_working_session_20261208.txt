@@ -182,3 +182,32 @@ Wearable demo video (owner's recording, evening)
   and the clips come from its software. neddy.css: .wrist-top, .demo. Screenshots at 390x844 and 1280x800 looked at, play tested
   in Chromium (plays, controls on, clips paused, no page errors). Scripts in the scratchpad (track_watch.py, demo2_render.py,
   demo2_overlay.py, demo2_end.py); not in the repo.
+
+Website: less text, more Neddy (owner, evening)
+- Owner: "there seems to be a ton of text... too much to read... more visual and less text. Neddy needs to show up more."
+  Choices: each section = headline + one line + 3 picture tiles (recommended); a "How Neddy works" page for the detail
+  (recommended); Neddy: new art for each section, a guide that follows the scroll, and the existing pictures (all three).
+- Art: 11 new Neddy poses made with Higgsfield (GPT Image 2.6, high, transparent background, the waving and standing
+  Neddy as references; about 14 credits): listen, remember, done, headsup, travel, proud, record, coach, devices, private,
+  paint. Cropped and saved as apps/mobile/public/home/pose-*.webp (600 tall, 34-63 KB each, lazy-loaded).
+- neddy.html: every section now a headline, one line, three flat picture tiles (.pics, Lucide icons) and a "How it works"
+  link (aria-label "How it works: <part>"). Neddy stands beside each phone on wide screens (.pose) and over the heading on
+  narrow ones (.head-pose.narrow); Only/Meetings/Practice/Everywhere have him over the heading; Privacy and Make him yours
+  have a big Neddy beside the words (.big-pose). Words on the page (outside the phone pictures) went from ~3,650 to ~800.
+  Limits kept on the page: "unless you've said it's always fine", "A heads-up never sends or changes anything", "He plans
+  with your usual travel time, not live traffic", "With location on", "Not on sale yet", "Most card numbers hidden from AI".
+- The guide (screens 1440 px and wider): a small Neddy in the bottom-right corner in the NEXT part's pose with "Next: …";
+  a click scrolls there and focuses its heading. He steps aside at once while his corner meets a phone, card, tile, demo or
+  buttons and comes back only after 160 px of clear scrolling (never while hovered), so he never covers anything and doesn't
+  blink. Pointer-only (tabindex -1, aria-hidden): the menu and Tab reach the same places. Hidden at the top and at the invite.
+- how-it-works.html (new): every word of the old sections, regrouped under subheads, with each part's limits ("Where it
+  stops"); a picture menu of the twelve parts; Neddy's pose sticky beside each card on wide screens; "Back to the home page"
+  and "All parts" under each card. Linked from the menus and footers of the home, Pricing and Compare pages.
+- Reviews: visual, usability and copy, two rounds each, all signed off. Round 1 found: art covering phone buttons on
+  phones; the guide over content at 1100-1500 px and blinking on 1366 px laptops; tiles that looked tappable; dropped limits
+  in short lines ("he asks first", "never changes anything", the travel location condition, traffic).
+- Checks: screenshots at 390x844 and 1280x800 (and 768/1100/1440/1913 by the reviewers) looked at; no page errors, no sideways
+  scroll; deep links land below the header. Biome: the site files had lint findings before this change; the new page adds
+  only the deliberate role="list" (Safari drops list semantics without bullets).
+- Known / pending: the hero's Neddy still overlaps the hero phone's Talk button (as before). How it works has no screenshots
+  of its own in Help (the website isn't in the app's Help). Not pushed.

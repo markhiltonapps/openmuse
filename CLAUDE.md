@@ -960,6 +960,12 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   low-power state: walk it in both directions and ask what each side effect of the shared "disconnected" path does to the screen.
   A chip setting a feature depends on (the power key's turn-on time, 0x27) is set explicitly and its old value shown on the watch,
   never assumed.
+- **A website that shows instead of tells (owner, 2026-12-08):** the home page is a headline, one line and three picture tiles
+  per part, with the full detail and every limit on how-it-works.html; a short line must keep the limit that makes it true
+  ("unless you've said it's always fine", "with location on"). Art placed over a phone mockup must be checked at 390 and 1280
+  for what it covers (it hid Approve and Done); a fixed corner element needs its own margin (≥1440 px here), must step aside
+  over content with a delay before it comes back, or it blinks on common laptops (1366 px). Tiles that do nothing must not
+  look like buttons (no border or shadow).
 - **Character moments on the watch (owner, 2026-12-07):** generated clips carry the character's own motion; the watch adds what the
   clip can't (the rise and overshoot, smoke that stays in the world, a ripple "on the glass", the sound), as an animator would. Frames
   at 12 fps (on twos), motion every screen frame. Check a clip's framing before building on it (the first knock cut his arm off); sample
