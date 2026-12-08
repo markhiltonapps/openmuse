@@ -5,6 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Neddy · Your own agent</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<link rel="canonical" href="https://neddy.neatoventures.com/">
+<script>
+// The bare address shows this page to visitors. Anyone using the app on this device goes on to it at once, with whatever the
+// link carried: signed in here, the installed app, a tab already using the app, or an app link (#login=…). Not when they came
+// here from the website's own pages (so people who are signed in can still read the site).
+(function () {
+  try {
+    var l = location, r = document.referrer, fromSite = false;
+    if (r) { var u = new URL(r); fromSite = u.origin === l.origin && /\.html$/.test(u.pathname); }
+    var installed = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    var used = sessionStorage.getItem('neddy.app') === '1';
+    var signedIn = !!localStorage.getItem('openmuse.session');
+    if (l.pathname === '/' && !fromSite && (installed || used || signedIn || l.hash.indexOf('=') >= 0)) l.replace('/app' + l.search + l.hash);
+  } catch (e) {}
+})();
+</script>
 <meta name="description" content="Neddy is your own private agent. He talks, listens, remembers what you tell him and gets things done, on your phone, at your desk and in the car. Early access by invite.">
 <meta name="theme-color" content="#151219">
 <meta name="color-scheme" content="dark">
@@ -818,6 +834,53 @@
   });
   onScroll();
 })();
+</script>
+<!-- Ask Neddy: the website chat (a Votel.ai agent that answers from the site and the Help guide). Bottom left, so it never meets
+     the corner guide on the right. -->
+<script>
+  (function(w,d,s,l,i){
+    w[l]=w[l]||[];
+    w[l].config = {
+      "id": "widget-1796763063550-3qnts3d8g",
+      "name": "Ask Neddy",
+      "enabled": true,
+      "widgetMode": "chat-voice",
+      "theme": "dark",
+      "primaryColor": "#3d86f0",
+      "textColor": "#ffffff",
+      "fontFamily": "system",
+      "customFontFamily": "",
+      "fontSize": 15,
+      "labelFontWeight": 600,
+      "position": "bottom-left",
+      "companyName": "Neddy",
+      "agentName": "Neddy",
+      "buttonText": "Ask Neddy",
+      "allowTranscriptToggle": true,
+      "gradientStartColor": "#3d86f0",
+      "gradientEndColor": "#1a47b8",
+      "placeholderText": "Ask me anything about Neddy",
+      "chatWidth": "normal",
+      "snapToScreen": false,
+      "snapPadding": 0,
+      "shortcutMessages": ["What can you do?", "How much does it cost?", "Is my data private?", "How do I get access?"],
+      "targetDivId": "",
+      "mountStrategy": "append",
+      "autoOpen": false,
+      "enableVisitorIdentity": true,
+      "customCSS": "",
+      "customJavaScript": "",
+      "metadata": {},
+      "agentId": "93d64893-925f-48cd-8343-39cbb4bc212e",
+      "apiUrl": "https://agency.neatoventures.com",
+      "stid": "36080530-7dbe-49ca-aab1-5277842b1a73"
+    };
+    var f=d.getElementsByTagName(s)[0],
+    j=d.createElement(s);
+    j.async=true;
+    j.src='https://agency.neatoventures.com/widget/embed.js?id='+i;
+    f.parentNode.insertBefore(j,f);
+  })(window,document,'script','NocotelWidget','widget-1796763063550-3qnts3d8g');
 </script>
 </body>
 </html>

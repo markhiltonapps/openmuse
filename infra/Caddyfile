@@ -22,6 +22,11 @@
 	# The Neddy watch link app (Android), installed by download while it isn't on Google Play: Android opens it as an app to install.
 	@apk path *.apk
 	header @apk Content-Type "application/vnd.android.package-archive"
+	# The bare address is the website (owner, 2026-12-08), so its address stays neddy.neatoventures.com. The website itself sends
+	# anyone using the app on that device (signed in, installed, sign-in links) on to /app. "/" with a query (?task=, ?request)
+	# is still the app, and /neddy.html still shows the website.
+	@home expression `{path} == "/" && {query} == ""`
+	rewrite @home /neddy.html
 	try_files {path} /index.html
 	file_server
 }

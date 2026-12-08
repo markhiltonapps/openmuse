@@ -211,3 +211,19 @@ Website: less text, more Neddy (owner, evening)
   only the deliberate role="list" (Safari drops list semantics without bullets).
 - Known / pending: the hero's Neddy still overlaps the hero phone's Talk button (as before). How it works has no screenshots
   of its own in Help (the website isn't in the app's Help). Not pushed.
+
+Ask Neddy on the website, and the bare address (owner, late evening)
+- Owner asked for an AI agent on the home page that answers anything about Neddy, built in Votel.ai (owner: under 3¢ a minute
+  there, so no limits of ours). Choices: typed with a mic to dictate; answer and offer Request access.
+- Votel.ai agent "Ask Neddy (website)" (agent 93d64893-925f-48cd-8343-39cbb4bc212e, account "Mark Hilton"), chat channel, live.
+  It speaks as Neddy, answers only from its knowledge base (the live how-it-works, pricing, compare and home pages, crawled: 6 pages;
+  plus two Help snippets: getting started, apps and connections), keeps the limits, says it isn't sure instead of guessing, never
+  collects personal details, and points to Request access. Widget widget-1796763063550-3qnts3d8g (chat-voice, dark, bottom left so it
+  never meets the corner guide, button "Ask Neddy", four starter questions) added to neddy.html before </body>. Tested in Chromium:
+  "How much does Neddy cost?" got the four plans and the Pricing link. Its closed state is a wide "Ask me anything about Neddy" bar.
+- The knowledge base is a crawl: when the site changes, re-crawl it in Votel.ai (or ask me). The rest of Help (in-app only) isn't in it.
+- Owner: make https://neddy.neatoventures.com/ the home page instead of /neddy.html. infra/Caddyfile now serves neddy.html at "/" (no
+  query); neddy.html forwards app users to /app (signed in, installed, tab using the app, #login= links) unless they came from the
+  site's pages; site links now point to "/"; canonical "/"; manifest start_url "/app". Tested with the real Caddy 2.8.4 config locally:
+  "/" = website, "/?request" "/?task=" "/app" = app, "/neddy.html" = website; in Chromium a visitor stays, a signed-in device and
+  "/#login=abc" go to /app (hash kept), a signed-in person clicking Home on How it works stays on the website.

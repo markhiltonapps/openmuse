@@ -833,9 +833,13 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
 - **Promises on screen must match the code (2026-11-25):** "hidden before any AI sees them" wasn't true on calls, "without
   your OK" ignored always-allow rules, and "the AI services don't train on it" wasn't enforced for every provider. Write the
   limit into the promise, or leave the promise out.
-- **The bare address is the website for visitors (2026-11-25):** index.html forwards `/` to `/neddy.html` unless the device is
-  signed in, the app is installed, the tab has used the app, or the link has `?`/`#`; `/app` always opens the app. Local
-  Playwright scripts set `sessionStorage["neddy.app"]="1"` before `goto("/")` (help-shots.mjs does), or they land on the website.
+- **The bare address is the website for visitors (2026-11-25; served at "/" itself since 2026-12-08):** on Railway, Caddy serves
+  neddy.html for `/` with no query (the address bar stays neddy.neatoventures.com), and neddy.html's first script sends anyone
+  signed in, the installed app, a tab already using the app, or an app link (`#login=…`) on to `/app`, except when they came from the
+  site's own pages. `/?task=`, `/?request` etc. are still the app; `/neddy.html` still shows the site; site links point to `/`.
+  Locally (python http.server, no Caddy) index.html's old forward still applies: Playwright scripts set
+  `sessionStorage["neddy.app"]="1"` before `goto("/")` (help-shots.mjs does), or they land on the website. Test Caddy changes with a
+  real caddy binary (`caddy validate`, then run it on a spare port), not by eye.
 - **Routines don't ask the person every day (owner, 2026-11-26):** a routine's result comes back in the app on its own; its
   email only to the person's own addresses runs without review (`self-send.ts`, routine jobs only; anyone else on to/cc/bcc
   still asks), and a new run puts away that routine's older runs still waiting. Recurring work that stops for the same OK
