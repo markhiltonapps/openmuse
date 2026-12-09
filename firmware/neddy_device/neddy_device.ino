@@ -250,6 +250,8 @@ static int napSleeps = 0, napWakes = 0;
 #define DEEP_REST_AFTER_MS (20UL * 60UL * 1000UL)
 static bool deepRestOn = true;            // "dr" in the idle facts; kept in prefs ("drest") for a start without Wi-Fi
 static RTC_DATA_ATTR uint32_t restCount = 0, restSecs = 0, restAt = 0;   // deep rests since the battery went in, their total length, and when the last began (UTC seconds)
+static RTC_DATA_ATTR uint32_t restLastSecs = 0;   // how long the last deep rest lasted (seconds)
+static RTC_DATA_ATTR char restLastWhy = 0;        // what ended it: 's' small button, 'b' big button, 't' its timer (an alarm), '?' something else
 static bool wokeFromRest = false;         // this start is a wake from deep rest
 static bool restButtonHeld = false;       // the small button that woke it is still down: not a press to talk until it is let go
 static bool wokeForAlarm = false;         // this start is deep rest's own timer, for an alarm about to ring
@@ -691,6 +693,7 @@ static void statusLoop() {
   m += String(",\"up\":") + (now / 1000) + ",\"connects\":" + wsConnects + ",\"saver\":" + (batterySaver ? 1 : 0);
   if (lastNapPct >= 0) m += String(",\"nap\":") + lastNapPct + ",\"rej\":" + lastNapRefused;   // how much of the last Wi-Fi-off stretch the processor really slept
   if (restCount) m += String(",\"rest\":") + restCount + ",\"restMin\":" + (restSecs / 60);         // deep rests since the battery went in, and their minutes
+  if (restLastWhy) m += String(",\"restLast\":") + restLastSecs + ",\"restWhy\":\"" + restLastWhy + "\"";   // the last one: how long, and what ended it
   if (clockSkewWorst) m += String(",\"skew\":") + clockSkewWorst;                                    // the watch's clock against Neddy's, worst since it started
   if (alarmList.n) m += String(",\"alarms\":") + alarmList.n;
   m += "}";
@@ -3261,12 +3264,14 @@ void setup() {
     rtc_gpio_deinit((gpio_num_t)PIN_PWR_KEY);
     quietStart = true;
     time_t t = time(nullptr);
-    if (restAt && t > (time_t)restAt) restSecs += (uint32_t)(t - restAt);
+    restLastSecs = restAt && t > (time_t)restAt ? (uint32_t)(t - restAt) : 0;
+    restSecs += restLastSecs;
     restAt = 0;
     const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
     wokeForAlarm = cause == ESP_SLEEP_WAKEUP_TIMER;
+    restLastWhy = wokeForAlarm ? 't' : cause == ESP_SLEEP_WAKEUP_EXT0 ? 's' : cause == ESP_SLEEP_WAKEUP_EXT1 ? 'b' : '?';
     LOGF("[rest] woken by %s (deep rest %u times, %u minutes in all)\n",
-         wokeForAlarm ? "its timer, for an alarm" : cause == ESP_SLEEP_WAKEUP_EXT0 ? "the small button" : "the big button", (unsigned)restCount, (unsigned)(restSecs / 60));
+         wokeForAlarm ? "its timer, for an alarm" : cause == ESP_SLEEP_WAKEUP_EXT0 ? "the small button" : cause == ESP_SLEEP_WAKEUP_EXT1 ? "the big button" : "something else", (unsigned)restCount, (unsigned)(restSecs / 60));
   }
   step("screen");
   pinMode(BUTTON, INPUT_PULLUP);
@@ -3769,10 +3774,17 @@ static void deepRestNow() {
   digitalWrite(TP_RESET_PIN, HIGH);              // the touch chip's reset held released, so it stays in its sleep
   gpio_hold_en((gpio_num_t)TP_RESET_PIN);
   gpio_deep_sleep_hold_en();
+  // The naps leave their own wake-ups set (a 100-500 ms timer, the light-sleep pin wake-ups). Left on, the timer ended every deep
+  // rest after half a second and the watch restarted, Wi-Fi and all, every 20 minutes (the owner's overnight log, 2026-12-09:
+  // 22 deep rests, 0 minutes in them). Clear them all, then set only deep rest's own.
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  gpio_wakeup_disable((gpio_num_t)BUTTON);
   esp_sleep_enable_ext0_wakeup((gpio_num_t)BUTTON, 0);                     // the small button (low while pressed)
   rtc_gpio_pullup_en((gpio_num_t)BUTTON);
   rtc_gpio_pulldown_dis((gpio_num_t)BUTTON);
   esp_sleep_enable_ext1_wakeup(1ULL << PIN_PWR_KEY, ESP_EXT1_WAKEUP_ANY_HIGH);   // the big button's pin (high while pressed)
+  rtc_gpio_pulldown_en((gpio_num_t)PIN_PWR_KEY);                           // held low while asleep, so a floating pin can't wake it
+  rtc_gpio_pullup_dis((gpio_num_t)PIN_PWR_KEY);
   const int64_t ring = alarmSecondsLeft();                                     // its own timer, half a minute before an alarm
   if (ring > 0) esp_sleep_enable_timer_wakeup((uint64_t)(ring - 30) * 1000000ULL);
   Serial.flush();

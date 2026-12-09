@@ -185,6 +185,9 @@ export interface DeviceStatus {
   /** Deep rests since the watch's battery went in, and their minutes in all. */
   deepRests?: number | null;
   deepRestMinutes?: number | null;
+  /** The last deep rest: how long it lasted (seconds) and what ended it. */
+  lastRestSeconds?: number | null;
+  lastRestWoke?: "small button" | "big button" | "alarm timer" | "other" | null;
   /** The watch's clock against Neddy's when Neddy's time arrived: the worst gap since it started, in seconds (+ = watch ahead). */
   clockSkew?: number | null;
   /** How many alarms the watch says it keeps. */

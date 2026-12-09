@@ -10,6 +10,7 @@ import {
 import {
   type Device,
   type DeviceSettings,
+  type DeviceStatus,
   type Devices,
   DOUBLE_PRESS,
   settingsOf,
@@ -55,6 +56,21 @@ export type WifiChange =
 const WIFI_ANSWER_MS = 8000;
 
 /** A name or password as the watch reads it: its UTF-8 bytes as hex, so nothing about it changes on the way (an iPhone's ’). */
+/** A deep rest's length for the log: seconds when short (a rest that ends at once is the thing to spot), else minutes or hours. */
+export function restLength(seconds: number): string {
+  if (seconds < 120) return `${seconds} s`;
+  if (seconds < 7200) return `${Math.round(seconds / 60)} min`;
+  return `${Math.round(seconds / 360) / 10} h`;
+}
+
+/** What ended the watch's last deep rest, from its one-letter code. */
+function restWoke(code: unknown): DeviceStatus["lastRestWoke"] {
+  if (code === "s") return "small button";
+  if (code === "b") return "big button";
+  if (code === "t") return "alarm timer";
+  return code ? "other" : null;
+}
+
 function toHex(text: string) {
   return Buffer.from(text, "utf8").toString("hex");
 }
@@ -527,6 +543,8 @@ export class DeviceBridge {
       rej?: unknown;
       rest?: unknown;
       restMin?: unknown;
+      restLast?: unknown;
+      restWhy?: unknown;
       skew?: unknown;
       alarms?: unknown;
       via?: unknown;
@@ -603,12 +621,14 @@ export class DeviceBridge {
         clockSkew: num(event.skew, -1_000_000, 1_000_000),
         alarmsOnWatch: num(event.alarms, 0, 100),
         deepRestMinutes: num(event.restMin, 0, 100_000_000),
+        lastRestSeconds: num(event.restLast, 0, 100_000_000),
+        lastRestWoke: restWoke(event.restWhy),
         viaPhone: event.via === "phone",
         phoneLinked: event.phone === 1 || event.via === "phone",
       };
       this.devices.setStatus(connection.device.id, status);
       this.log(
-        `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, ${status.viaPhone ? "through the phone" : `Wi-Fi ${status.wifiDbm ?? "?"} dBm`}, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}${status.deepRests ? `, ${status.deepRests} deep rests (${status.deepRestMinutes ?? 0} min)` : ""}${status.clockSkew ? `, clock off by up to ${status.clockSkew} s` : ""}${status.alarmsOnWatch ? `, ${status.alarmsOnWatch} alarms kept` : ""}`,
+        `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, ${status.viaPhone ? "through the phone" : `Wi-Fi ${status.wifiDbm ?? "?"} dBm`}, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}${status.deepRests ? `, ${status.deepRests} deep rests (${status.deepRestMinutes ?? 0} min)` : ""}${status.lastRestWoke ? `, the last lasted ${restLength(status.lastRestSeconds ?? 0)} and ended by the ${status.lastRestWoke}` : ""}${status.clockSkew ? `, clock off by up to ${status.clockSkew} s` : ""}${status.alarmsOnWatch ? `, ${status.alarmsOnWatch} alarms kept` : ""}`,
       );
       return;
     }

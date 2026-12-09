@@ -1032,3 +1032,9 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   "retires" a one-off at its time must keep it on the device's list for a grace period, or a device a second behind never rings it.
   Alarms follow a time-zone change. A web app can't ring a phone: phone alarms are notifications and are always called that.
   Anything a person can delete with one tap (×) gets an Undo. The 2.06 has a PCF85063 clock chip (0x51); the round 1.75C doesn't.
+
+- **Clear old wake-ups before deep sleep (2026-12-09):** ESP32 wake sources stay armed until disabled, so the naps' 0.5 s
+  timer ended every "deep rest" at once and the watch restarted (Wi-Fi and all) every 20 minutes: worse than not resting.
+  The log gave it away: deep rests counted, 0 minutes in them, a reconnect every 21 minutes all night. Call
+  `esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL)` before arming a sleep's own sources, and report each sleep's
+  length and wake cause so a night's log proves it worked.

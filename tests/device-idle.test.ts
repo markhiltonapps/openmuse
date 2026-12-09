@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { WebSocket } from "ws";
 import { createStore } from "../apps/server/src/db.ts";
 import { idleInfo, watchName, zoneOffsetMinutes } from "../apps/server/src/device-idle.ts";
-import { DeviceBridge } from "../apps/server/src/device-socket.ts";
+import { DeviceBridge, restLength } from "../apps/server/src/device-socket.ts";
 import {
   DEFAULT_DEVICE_SETTINGS,
   Devices,
@@ -1056,4 +1056,12 @@ test("a watch talking through the phone says so in its report, never a made-up W
   const phone = describeStatus({ ...base, wifiDbm: null, viaPhone: true }, 0);
   assert.match(phone, /through the phone/);
   assert.doesNotMatch(phone, /dBm/);
+});
+
+test("a deep rest's length reads in seconds when short, so one that ends at once stands out", () => {
+  assert.equal(restLength(0), "0 s");
+  assert.equal(restLength(1), "1 s");
+  assert.equal(restLength(119), "119 s");
+  assert.equal(restLength(1260), "21 min");
+  assert.equal(restLength(5 * 3600 + 1800), "5.5 h");
 });

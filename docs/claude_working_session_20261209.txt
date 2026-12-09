@@ -48,3 +48,27 @@ Alarms (owner, 2026-12-09)
   0 content under a mark, arduino_names_check ok, full suite 988/988; real arduino-cli builds for both watches (1.75C 6,197,571 bytes, 2.06 6,191,147). docs/neddy_device.zip rebuilt without settings.h.
 - Not done / limits: no "next alarm" mark on the idle face yet; no second ring after the 5-minute stop; a missed alarm (watch off,
   recording over an hour) is only logged; phone alarms are notifications until wake-up calls exist; none of it tried on a real watch.
+
+----------------------------------------------------------------------------------------------------
+Deep rest never rested (battery fix)
+----------------------------------------------------------------------------------------------------
+What the overnight log showed (Railway, 05:34-08:45 UTC): the watch reconnected every ~21 minutes all night, "up 1 min"
+each time, with 14 -> 22 deep rests counted and 0 minutes spent in them; the battery went 14% -> dead in about 3 hours.
+Cause: the naps arm a 100-500 ms timer wake-up (and light-sleep pin wake-ups) and deepRestNow never cleared them, so
+every deep rest ended after half a second and the watch restarted (screen, Wi-Fi, secure connection) every 20 minutes:
+more costly than simply staying in the nap.
+
+Changed:
+- firmware/neddy_device/neddy_device.ino: deepRestNow clears every wake-up source (esp_sleep_disable_wakeup_source ALL,
+  gpio_wakeup_disable on the small button) before setting deep rest's own (small button, big button, alarm timer); the
+  big button's pin gets the RTC pull-down while asleep so a floating pin can't wake it. The status message now carries
+  the last rest's length and what ended it (restLast seconds, restWhy s/b/t/?).
+- apps/server/src/device-socket.ts / devices.ts: the status line adds "the last lasted N and ended by the <small button |
+  big button | alarm timer | other>" (restLength: seconds under 2 minutes so a rest that ends at once stands out).
+- tests/device-idle.test.ts: restLength.
+- docs/neddy_device.zip rebuilt (no settings.h).
+
+Checks: real builds 175 and 206 (exit 0; 6.20 / 6.19 MB), Biome, pnpm typecheck, worker tsc, pnpm test 990 pass 0 fail.
+Help: no change (it already describes deep rest as it now really behaves).
+To confirm on the real watch: after flashing, a night's log should show deep rests with hours in them and "ended by the
+small/big button"; a rest that still ends in seconds with "other" means another wake source to find.
