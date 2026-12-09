@@ -67,6 +67,7 @@ import { ConversationQueue, type QueuedMessage } from "./conversation-queue";
 import { replyFailure, runConversationTurn } from "./conversation-run";
 import { ToolAppResult } from "./email-cards";
 import { isPicture } from "./file-kinds";
+import { GadgetToolCard } from "./gadgets-ui";
 import { HeadsUpCards, useHeadsUpShowing } from "./heads-ups-ui";
 import { MealToolCard, WorkoutToolCard } from "./health-ui";
 import { HelpAnswerCard } from "./help-ui";
@@ -193,6 +194,23 @@ export function WorkspaceTools() {
     parameters: displayParameters,
     render: ({ result, status }) => (
       <MiniAppToolCard result={result} loading={status !== "complete"} />
+    ),
+  });
+  // A gadget: being made (it checks on its own), then a Play button.
+  useRenderTool({
+    name: "make_gadget",
+    description: "Show the gadget the agent is making",
+    parameters: displayParameters,
+    render: ({ result, status }) => (
+      <GadgetToolCard result={result} loading={status !== "complete"} />
+    ),
+  });
+  useRenderTool({
+    name: "open_gadget",
+    description: "Show a gadget to play",
+    parameters: displayParameters,
+    render: ({ result, status }) => (
+      <GadgetToolCard result={result} loading={status !== "complete"} />
     ),
   });
   // A finished website shows as the same card, with an Open button; one still building shows nothing.

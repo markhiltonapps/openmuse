@@ -53,6 +53,7 @@ import DateTimeEditor from "./DateTimeEditor";
 import { localDateTime, zonedInstant } from "./date-time";
 import { AppEmailSheet } from "./email-cards";
 import { fileExtension, fileSummary, isPdf, isPicture } from "./file-kinds";
+import { GadgetSheet, GadgetsSheet } from "./gadgets-ui";
 import { HelpSheet } from "./help-ui";
 import { FoodLogSheet } from "./meal-checkins-ui";
 import { MeetingSheet } from "./meetings-ui";
@@ -100,6 +101,9 @@ export function Details({ detail }: { detail: Detail }) {
   if (detail.type === "food") return <FoodLogSheet log={detail.log} />;
   if (detail.type === "commitments") return <CommitmentsSheet tab={detail.tab} />;
   if (detail.type === "reminders") return <RemindersSheet />;
+  if (detail.type === "gadget")
+    return <GadgetSheet id={detail.id} onClose={close} added={detail.added} />;
+  if (detail.type === "gadgets") return <GadgetsSheet onClose={close} />;
   if (detail.type === "saved") return <SavedResultSheet artifact={detail.artifact} />;
   if (detail.type === "meeting") return <MeetingSheet id={detail.id} />;
   if (detail.type === "mail") return <MailDetail mail={detail.mail} />;

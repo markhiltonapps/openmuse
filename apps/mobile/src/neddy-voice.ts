@@ -80,13 +80,18 @@ let unlocked = false;
  */
 export function unlockAudio() {
   if (unlocked || !web()) return;
-  unlocked = true;
   try {
     const silent = new Audio(
       "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=",
     );
     silent.volume = 0;
-    void silent.play().catch(() => undefined);
+    // Only a play that went through counts: one outside a tap is refused, and the next tap tries again.
+    void silent.play().then(
+      () => {
+        unlocked = true;
+      },
+      () => undefined,
+    );
   } catch {
     // Nothing to unlock here.
   }

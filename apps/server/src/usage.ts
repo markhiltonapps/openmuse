@@ -36,7 +36,9 @@ export type UsageKind =
   /** Neddy's once-a-day look for anything worth mentioning (proactive.ts). */
   | "daily-check"
   /** Walking and driving directions written from map data (directions.ts). */
-  | "directions";
+  | "directions"
+  /** Gadgets made and changed on the strong model (gadgets/gadgets.ts). */
+  | "gadgets";
 
 /** Dollars per million tokens. */
 export interface Price {

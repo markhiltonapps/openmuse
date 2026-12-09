@@ -16,6 +16,12 @@ export const APP_PLACES = {
     about:
       "the first screen: a greeting, what needs them (approvals and jobs with a question), today's weather and calendar, the job the agent is on, and buttons to talk or type",
   },
+  gadgets: {
+    name: "Gadgets",
+    where: "Home › Gadgets",
+    about:
+      "the toys and tools the agent made them (a Magic 8-Ball, a whoopee cushion, a math quiz): tap one to play, share or change it, or Make one",
+  },
   feed: {
     name: "Feed",
     where: "☰ Menu (top left)",

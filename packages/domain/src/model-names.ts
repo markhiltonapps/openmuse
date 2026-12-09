@@ -40,6 +40,7 @@ export const USAGE_KINDS: Record<string, string> = {
   rehearsal: "Rehearsal coaching",
   "daily-check": "Daily check",
   directions: "Directions",
+  gadgets: "Gadgets",
 };
 
 /** How hard a model thinks, as the Models card and the agent call it. */

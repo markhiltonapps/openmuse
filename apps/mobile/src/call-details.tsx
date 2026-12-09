@@ -18,6 +18,7 @@ import { ChatActionCard } from "./chats-ui";
 import { ConnectCard, OwnAppCard } from "./connect-card";
 import { EmailCards, emailItems } from "./email-cards";
 import { fileLabel } from "./file-kinds";
+import { GadgetToolCard } from "./gadgets-ui";
 import { HelpAnswerCard } from "./help-ui";
 import { MeetingsToolCard } from "./meetings-ui";
 import { ParkedCarToolCard } from "./parked-car-card";
@@ -186,6 +187,9 @@ export function CallDetails({
                   return <MeetingsToolCard key={key} result={result} onCall={onCall} />;
                 case "rehearse":
                   return <RehearseToolCard key={key} result={result} onCall={onCall} />;
+                case "make_gadget":
+                case "open_gadget":
+                  return <GadgetToolCard key={key} result={result} loading={false} />;
                 case "manage_chats":
                   return (
                     <ChatActionCard key={key} result={result} onCall={onCall} saved={!onCall} />

@@ -13,6 +13,14 @@ export interface RenderMetrics {
   smallTargets: string[];
   lowContrast: string[];
   clipped: string[];
+  /** Script errors seen while it loaded (and, for a gadget, when its middle was tapped). */
+  errors?: string[];
+  /** Visible elements on the first screen (0 is a blank page). */
+  shown?: number;
+}
+export interface RenderOptions {
+  /** A gadget: buttons are measured as tap targets, and its middle is tapped once to see if the script copes. */
+  play?: boolean;
 }
 export interface RenderedPage {
   metrics: RenderMetrics;
@@ -39,7 +47,7 @@ const within = <T>(work: Promise<T>, ms: number, what: string) => {
 };
 
 /** Runs inside the page: measures what a reader would trip over. */
-function measure(width: number) {
+function measure([width, targets]: [number, string]) {
   const channel = (n: number) => {
     const s = n / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
@@ -75,7 +83,7 @@ function measure(width: number) {
   };
 
   const smallTargets: string[] = [];
-  for (const el of Array.from(document.querySelectorAll(".btn, .links a, .brand"))) {
+  for (const el of Array.from(document.querySelectorAll(targets))) {
     if (!visible(el)) continue;
     const r = el.getBoundingClientRect();
     if (el.matches(".links a") && width >= 600) continue;
@@ -122,10 +130,18 @@ function measure(width: number) {
     smallTargets,
     lowContrast,
     clipped,
+    shown: Array.from(document.body.querySelectorAll("*")).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return visible(el) && r.width * r.height > 400 && r.top < window.innerHeight;
+    }).length,
   };
 }
 
-export async function renderPage(html: string, widths: number[]): Promise<RenderedPage[]> {
+export async function renderPage(
+  html: string,
+  widths: number[],
+  options: RenderOptions = {},
+): Promise<RenderedPage[]> {
   if (!html.trim() || html.length > 1_000_000)
     throw new WorkerError("INVALID_BODY", "A page of at most 1 MB is required.", 400);
   const sizes = widths.filter((w) => Number.isInteger(w) && w >= 280 && w <= 2000).slice(0, 3);
@@ -168,12 +184,31 @@ export async function renderPage(html: string, widths: number[]): Promise<Render
               /^(data|about|blob):/.test(route.request().url()) ? route.continue() : route.abort(),
             );
             const page = await context.newPage();
+            const errors: string[] = [];
+            page.on("pageerror", (error) => errors.push(error.message.slice(0, 300)));
+            page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
             await page.setContent(html, { waitUntil: "load", timeout: 15_000 });
             await page.evaluate(() => document.fonts.ready);
-            await page.waitForTimeout(150);
+            await page.waitForTimeout(options.play ? 400 : 150);
             // tsx's compiler wraps named functions in a helper the page doesn't have; give it a stand-in.
             await page.evaluate("globalThis.__name = (fn) => fn");
-            const metrics = (await page.evaluate(measure, width)) as RenderMetrics;
+            const metrics = (await page.evaluate(measure, [
+              width,
+              options.play ? "button, .g-big, .g-tile" : ".btn, .links a, .brand",
+            ] as [number, string])) as RenderMetrics;
+            if (options.play) {
+              // A first tap where most people would tap: the middle of the screen, then the first button.
+              const height = width < 600 ? 844 : 800;
+              await page.mouse.click(width / 2, height / 2).catch(() => undefined);
+              await page.waitForTimeout(500);
+              await page
+                .locator("button:visible")
+                .first()
+                .click({ timeout: 1500, trial: false })
+                .catch(() => undefined);
+              await page.waitForTimeout(600);
+              metrics.errors = errors;
+            } else if (errors.length) metrics.errors = errors;
             const jpeg = await page.screenshot({
               type: "jpeg",
               quality: 72,

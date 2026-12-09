@@ -18,6 +18,7 @@ import {
   Phone,
   Plane,
   Receipt,
+  Sparkles,
   UserPlus,
   X,
 } from "lucide-react-native";
@@ -36,6 +37,7 @@ import { Mascot, useReducedMotion } from "./avatar";
 import { type AppDay, todaysEvents } from "./calendar-apps";
 import { useDriving } from "./driving";
 import { Emoji } from "./emoji";
+import { GadgetsRow, useGadgets } from "./gadgets-ui";
 import { GlossFill, OnGloss } from "./gloss";
 import { comingUp, countWords as count, recentFew, scheduleWords, whenWords } from "./home-lists";
 import { useCallControls } from "./live-call";
@@ -170,6 +172,9 @@ export function HomeScreen({ desktop }: { desktop: boolean }) {
       );
     }
   };
+  const gadgets = useGadgets();
+  // "See all" only when some gadgets don't fit on Home.
+  const [gadgetsHidden, setGadgetsHidden] = useState(0);
   const [appDay, setAppDay] = useState<AppDay | null>();
   useEffect(() => {
     api.request<AppDay>("/api/calendar/today").then(setAppDay, () => setAppDay(null));
@@ -396,6 +401,26 @@ export function HomeScreen({ desktop }: { desktop: boolean }) {
           )}
           {/* Something to check or a return date closing: with what needs you, above the day. */}
           <ReceiptBoxHome place="top" />
+          {/* Gadgets, front and centre (owner, 2026-12-09): toys and tools Neddy makes from a sentence. */}
+          <HomeCard
+            title="Gadgets"
+            icon={Sparkles}
+            {...(gadgetsHidden > 0
+              ? {
+                  more: "See all",
+                  moreLabel: "See all your gadgets",
+                  onMore: () => open({ type: "gadgets" }),
+                }
+              : {})}
+          >
+            <GadgetsRow
+              list={gadgets.list}
+              available={gadgets.available}
+              failed={gadgets.failed}
+              onHidden={setGadgetsHidden}
+              onOpen={(id) => open({ type: "gadget", id })}
+            />
+          </HomeCard>
           <View style={{ flexDirection: "row", gap: desktop ? 16 : 12, alignItems: "stretch" }}>
             <HomeCard
               title="Today"

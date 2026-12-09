@@ -1287,6 +1287,70 @@ h1 span {
   font-size: 15px;
 }
 
+/* Gadgets band: what you said, and the gadgets Neddy made */
+.gadgets {
+  border-radius: 28px;
+  padding: 24px;
+  display: grid;
+  gap: 18px;
+}
+.gadgets .g-ask {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--peach);
+}
+.gadgets .gtiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.gadgets .gt {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.gadgets .gt i {
+  width: 76px;
+  height: 76px;
+  border-radius: 24px;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 40px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(155deg, var(--g), var(--g2));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 10px 22px rgba(0, 0, 0, 0.3);
+}
+.gadgets .gt.add i {
+  background: none;
+  border: 2px dashed rgba(255, 255, 255, 0.5);
+  box-shadow: none;
+}
+.gadgets .gt.add .ic {
+  width: 30px;
+  height: 30px;
+}
+.gadgets .gt b {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.gadgets .g-note {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-3);
+}
+@media (max-width: 480px) {
+  .gadgets .gtiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* Pinned scene */
 .pin {
   height: 300vh;

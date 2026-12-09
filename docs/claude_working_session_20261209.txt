@@ -72,3 +72,61 @@ Checks: real builds 175 and 206 (exit 0; 6.20 / 6.19 MB), Biome, pnpm typecheck,
 Help: no change (it already describes deep rest as it now really behaves).
 To confirm on the real watch: after flashing, a night's log should show deep rests with hours in them and "ended by the
 small/big button"; a rest that still ends in seconds with "other" means another wake source to find.
+
+----------------------------------------------------------------------------------------------------
+Gadgets, phone version (owner, 2026-12-09, after MetaMuse's Charm ad: "make me a whoopee cushion")
+----------------------------------------------------------------------------------------------------
+Owner's choices: called "Gadgets"; a card near the top of Home; links anyone can play (no Neddy needed) + "Add to my
+Neddy" copies + links never expire; separate from mini apps, same sandbox engine; same rules for everyone; phone
+first, then both watches (round included).
+
+What it is: say what you want ("a Magic 8-Ball that answers out loud") and the strong model makes a small sandboxed
+page in a minute or two. It's checked as code and, when the browser worker is there, opened and tapped once in a real
+browser; the model fixes what's found (one more round). Changing it rebuilds from the working gadget plus the change;
+the old version plays meanwhile.
+
+Server (apps/server/src/gadgets/):
+- kit.ts: the play kit every gadget gets (CSS + the G library): sounds made with Web Audio (fart blast/rip/squeak/mix
+  with wetness and pitch, ding, correct, wrong, tada, boing, pop, whoosh, drumroll, magic, coin, alarm, thunder...),
+  G.say (Neddy's voice through the host), G.listen (the host's answer panel), shake/bump/flip/tilt, vibrate,
+  save/load, confetti. A tested 10-colour palette (gadgetColour) and readable button text (accentInk).
+  "Tap for sound" appears when a sound is asked for before any tap (and as soon as motion starts).
+- prompt.ts / checks.ts: the builder's instructions and four-part reply; checks for network, eval, storage, dialogs,
+  leaving the page, outside loads, password boxes, scripts that don't parse; play problems (script errors on load and
+  on a tap, blank, sideways scroll, too tall, small targets).
+- gadgets.ts: store, builds (25 per person per 24 h, 400 server-wide, 2 at once, 60 kept, 6-min deadline, orphan
+  reaper), Try again from the first request, a failed change kept and redone, unique names, failure notices,
+  permanent share links with Undo (same link restored), copies that never carry the maker's words, tools
+  (make_gadget, open_gadget, list_gadgets, share_gadget, unshare_gadget, delete_gadget with confirmId + a clear yes
+  in the person's own next message, never from a call). Only our own error texts reach the screen.
+- play-page.ts: /g/<code> public page (Tap to play, choices, typed answers, the phone's own voice, motion with
+  permission, "Have Neddy? Add it"), /g/<code>/play the sandboxed gadget.
+- Worker /render takes play:true: catches page errors, taps the middle and the first button.
+- voice-pipecat.ts: at most 300 NEW voice lines per person per hour (gadgets talk).
+App: gadgets-ui.tsx (Home card, tiles with Making…/Didn't work badges, ideas, See all sheet, player sheet with share,
+change, delete, Try again, Try the change again, call guard "End the call and play", Tap to play after a link),
+GadgetFrame.web.tsx (the host: Neddy's voice, answer panel, motion row, save/load, theme), chat and call cards,
+?gadget= link copies and opens, "gadgets" place, draft() now closes an open sheet (so drafted words are never hidden),
+unlockAudio only counts a play that worked.
+Help: new topic "gadgets" (group Get started) with picture "gadgets"; Home-based pictures retaken (the card is new on
+Home). app-guide.ts describes the card. Website: new #gadgets band on the home page and a Gadgets part on How it works.
+
+Reviews: visual, usability and copy, three to four rounds each; all signed off. Round 1 found real problems: tiles off
+centre, a deleted gadget coming back, failures silent, Try again losing the request, sheets hiding the chat, iPhone
+share failing, silent first sound, gadgets talking over a live call, delete decided by the model, raw errors on screen.
+
+Tests: tests/gadgets.test.ts (12): parsing, checks, play problems, sandbox page, fix round, make/change/share/copy/
+delete-by-yes, failures + limit, orphan, public page, deleted-while-building, retry from first request, unique
+names, retry of a failed change. Full suite before the last fixes: 999 pass, 1 fail (the missing Help picture).
+
+Known limits / not done (from the reviews):
+- No real model build has run yet (tests use canned replies; the sandbox has no model). How long a build really
+  takes and how good gadgets are must be checked on Railway; "a minute or two" is an estimate.
+- Not tried on a real iPhone or Android: sound, speech, motion, listening, sharing, installed and in Safari.
+- The phone app's WebView has no host (no Neddy voice, motion or answer panel there); the web app is the full one.
+- Reserve the motion row's space before it shows; two taps on the share-link path (Tap to play, then Tap for sound);
+  ETag polling for /api/gadgets; Escape inside the gadget doesn't close the sheet; tapping a gadget's notice doesn't
+  open it; a call still connecting isn't treated as on.
+- One accent rule: gadget tiles carry their own colours (owner rule says one teal accent for Home chrome). The card's
+  header icon stays teal; the tiles are content, like app icons. Owner to confirm.
+Pending: the watch version (task: bigger app partition, a small script engine, My gadgets tile, voice).

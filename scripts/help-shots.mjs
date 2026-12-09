@@ -27,6 +27,28 @@ const OUT = join(ROOT, "apps/mobile/public/help/shots");
 const SIZES = join(ROOT, "apps/mobile/src/help-shots.ts");
 const APP = process.env.HELP_SHOTS_APP ?? "http://127.0.0.1:8081/";
 const PORTHOLE = join(ROOT, "apps/mobile/public/home/neddy-wave-porthole.webp");
+const GADGET_PAGE = join(ROOT, "scripts/help-gadget.html");
+const gadget = (id, title, emoji, color, extra = {}) => ({
+  id,
+  title,
+  emoji,
+  color,
+  uses: [],
+  version: 1,
+  status: "ready",
+  ready: true,
+  shared: false,
+  updatedAt: "2026-12-09T18:00:00.000Z",
+  ...extra,
+});
+const SAMPLE_GADGETS = [
+  gadget("g-cushion", "Whoopee Cushion", "💨", "#FF4F8B", {
+    description: "Tap it or sit on your phone for a really loud one.",
+    uses: ["sound", "motion"],
+  }),
+  gadget("g-ball", "Magic 8-Ball", "🎱", "#3B2BB5"),
+  gadget("g-quiz", "Sam’s Math Quiz", "➕", "#00A699"),
+];
 const WIDTH = 390;
 const HEIGHT = 844;
 /** The pictures are shown at most 360px wide: twice that for sharp phone screens. */
@@ -109,6 +131,16 @@ async function open(context, state, height = HEIGHT, backdrop = "none", start = 
     /poster/.test(route.request().url())
       ? route.fulfill({ path: PORTHOLE, contentType: "image/webp" })
       : route.fulfill({ status: 404, body: "" }),
+  );
+  // Gadgets: the sample server runs no model, so three made ones are shown on Home in every picture;
+  // the Whoopee Cushion plays a real gadget page (scripts/help-gadget.html, made with the kit).
+  await page.route(/\/api\/gadgets$/, (route) =>
+    route.fulfill({ json: { available: true, gadgets: SAMPLE_GADGETS } }),
+  );
+  await page.route(/\/api\/gadgets\/g-cushion$/, (route) =>
+    route.fulfill({
+      json: { ...SAMPLE_GADGETS[0], document: readFileSync(GADGET_PAGE, "utf8"), link: null },
+    }),
   );
   // Everyone sees these pictures: what the agent knows about "you" uses a made-up name, whatever
   // the sample server was given while testing.
@@ -446,6 +478,33 @@ const SHOTS = [
       2: (p) => button(p, /^Today:/),
       3: (p) => button(p, /^Working on|^Give .* a job/),
       4: (p) => button(p, /^Talk to /),
+    },
+  },
+  {
+    id: "gadgets",
+    start: "home",
+    go: async (p) => {
+      await p
+        .getByRole("button", { name: /^Whoopee Cushion\. Opens it/ })
+        .first()
+        .waitFor({ timeout: 20000 });
+      // Home scrolls inside its own container: bring the Gadgets card up to the top, clear of the Talk bar.
+      await p.evaluate(() => {
+        const heading = [...document.querySelectorAll('[role="heading"]')].find(
+          (h) => (h.textContent ?? "").trim() === "Gadgets",
+        );
+        if (!heading) return;
+        heading.scrollIntoView({ block: "start" });
+        // Leave room for the header (menu, Neddy, clipboard) above the card.
+        let box = heading.parentElement;
+        while (box && box.scrollHeight <= box.clientHeight + 1) box = box.parentElement;
+        box?.scrollBy(0, -190);
+      });
+      await p.waitForTimeout(800);
+    },
+    marks: {
+      1: { find: (p) => button(p, /^Make one\. Opens the chat/), side: "top-right" },
+      2: { find: (p) => button(p, /^Whoopee Cushion\. Opens it/), side: "top-right" },
     },
   },
   {
@@ -1649,7 +1708,10 @@ const SHOTS = [
         route.request().method() === "POST"
           ? route.fulfill({
               status: 201,
-              json: { code: "sample-code-for-the-help-picture", expiresAt: new Date(Date.now() + 900_000).toISOString() },
+              json: {
+                code: "sample-code-for-the-help-picture",
+                expiresAt: new Date(Date.now() + 900_000).toISOString(),
+              },
             })
           : route.fulfill({
               json: {

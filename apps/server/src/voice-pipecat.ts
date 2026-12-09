@@ -584,6 +584,11 @@ function wordMatches(word: string, text: string) {
 /** A line said outside a call is at most this long, and this many are kept. */
 export const SAY_LIMIT = 300;
 const SAID_KEPT = 200;
+/**
+ * New lines one person can have made in an hour. Gadgets say things in Neddy's voice (a quiz asks a new
+ * question each turn), so a gadget left running can't run up the voice bill. Lines already made are free.
+ */
+export const NEW_LINES_PER_HOUR = 300;
 
 export class CallVoices {
   private offer?: { at: number; value: Offered };
@@ -591,6 +596,7 @@ export class CallVoices {
   private readonly samples = new Map<string, { body: ArrayBuffer; type: string }>();
   /** Lines said on request, by voice and text, newest last. */
   private readonly said = new Map<string, { body: ArrayBuffer; type: string }>();
+  private readonly newLines = new Map<string, number[]>();
   constructor(
     private readonly db: Store,
     private readonly url: string,
@@ -803,6 +809,15 @@ export class CallVoices {
       this.said.set(key, kept);
       return kept;
     }
+    const now = Date.now();
+    const recent = (this.newLines.get(owner) ?? []).filter((at) => now - at < 3_600_000);
+    if (recent.length >= NEW_LINES_PER_HOUR)
+      throw new AppError(
+        "That’s a lot of talking for one hour. The voice is resting for a bit.",
+        429,
+      );
+    recent.push(now);
+    this.newLines.set(owner, recent);
     const response = await this.fetcher(
       `${this.url}/v1/voices/${encodeURIComponent(voice)}/say?text=${encodeURIComponent(line)}`,
       { headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(30_000) },

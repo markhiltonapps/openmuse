@@ -39,6 +39,7 @@ import { directionsInstructions, directionsToolSpecs } from "../directions.ts";
 import { FamilyWeeks } from "../family-weeks.ts";
 import { shareToolSpecs } from "../file-shares.ts";
 import { fileToolInstructions, fileToolSpecs } from "../file-tools.ts";
+import { gadgetInstructions, gadgetToolSpecs } from "../gadgets/gadgets.ts";
 import { headsUpInstructions, headsUpToolSpecs } from "../heads-ups.ts";
 import { healthTargets, healthToolInstructions, healthToolSpecs } from "../health-tools.ts";
 import { helpToolInstructions, helpToolSpecs } from "../help-tools.ts";
@@ -904,6 +905,24 @@ export class ConversationAgent extends AbstractAgent {
         ...(this.service.websites?.available
           ? websiteToolSpecs(this.service.websites, this.owner)
           : []),
+        ...(this.service.gadgets?.available
+          ? gadgetToolSpecs(this.service.gadgets, this.owner, {
+              call: input.threadId.startsWith("voice-"),
+              latest: () => {
+                const messages = input.messages as {
+                  id?: string;
+                  role?: string;
+                  content?: unknown;
+                }[];
+                const last = [...messages].reverse().find((m) => m.role === "user");
+                return { id: last?.id, words: latestWords(messages) };
+              },
+              // A call from the watch has no screen to play a gadget on (yet).
+              device:
+                input.threadId.startsWith("voice-") &&
+                (input.forwardedProps as { deviceCall?: boolean } | undefined)?.deviceCall === true,
+            })
+          : []),
         ...(this.service.devices
           ? deviceToolSpecs(this.service.devices, this.owner, {
               talkReady: this.service.devicesTalkReady,
@@ -1547,6 +1566,7 @@ export class ConversationAgent extends AbstractAgent {
         richCardInstructions +
         miniAppInstructions +
         (this.service.websites?.available ? websiteInstructions : "") +
+        (this.service.gadgets?.available ? gadgetInstructions : "") +
         spaceInstructions +
         (logins?.available ? signInInstructions : "") +
         (mailAlerts ? mailAlertInstructions : "") +

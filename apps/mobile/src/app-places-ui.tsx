@@ -70,6 +70,7 @@ const ICONS: Record<AppPlaceId, LucideIcon> = {
   feed: Newspaper,
   plans: ClipboardList,
   reminders: AlarmClock,
+  gadgets: Sparkles,
   calendar: CalendarDays,
   mail: Mail,
   updates: Bell,
@@ -374,6 +375,7 @@ export function usePlace(request: PlaceRequest) {
     if (task) return open({ type: "task", taskId: task.id });
     if (request.place === "plans") return open({ type: "commitments", tab: request.tab });
     if (request.place === "reminders") return open({ type: "reminders" });
+    if (request.place === "gadgets") return open({ type: "gadgets" });
     if (request.place === "backdrop") return open({ type: "backdrop" });
     if (request.place === "updates") return open({ type: "notifications" });
     if (request.place === "log-meal") return open({ type: "food", log: true });

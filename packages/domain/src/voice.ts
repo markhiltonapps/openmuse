@@ -16,6 +16,8 @@ export const CALL_DETAIL_TOOLS = [
   "call_voice",
   "park_car",
   "find_nearby",
+  "make_gadget",
+  "open_gadget",
 ] as const;
 /** A conversation to practise: who Neddy plays, what it's about, and what they want out of it. */
 export interface RehearsalAsk {

@@ -156,6 +156,13 @@ export function toolActivity(name: string, args: Record<string, unknown> = {}): 
       return { kind: "browse", label: "Signing in…" };
     case "enter_sign_in_code":
       return { kind: "browse", label: "Entering the sign-in code…" };
+    case "make_gadget":
+      return { kind: "writing", label: "Starting your gadget…" };
+    case "open_gadget":
+    case "list_gadgets":
+      return { kind: "thinking", label: "Finding your gadget…" };
+    case "share_gadget":
+      return { kind: "writing", label: "Making a share link…" };
     case "make_mini_app":
       return { kind: "writing", label: "Building your mini app…" };
     case "share_mini_app":

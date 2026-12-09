@@ -64,6 +64,9 @@ export type Detail =
       id?: string;
       nudge?: string;
     }
+  /** One gadget to play (gadgets-ui.tsx), or all of them. */
+  | { type: "gadget"; id: string; added?: "new" | "already" }
+  | { type: "gadgets" }
   | { type: "menu" };
 export interface WorkspaceContextValue {
   workspace: Workspace;

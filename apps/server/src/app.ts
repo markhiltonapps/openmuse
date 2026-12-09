@@ -67,6 +67,8 @@ import { FamilyWeeks } from "./family-weeks.ts";
 import { FeedService } from "./feed.ts";
 import { FileShares } from "./file-shares.ts";
 import { Files } from "./files.ts";
+import { Gadgets, gadgetDocument, workerPlayer } from "./gadgets/gadgets.ts";
+import { PLAY_PAGE_POLICY, playPage } from "./gadgets/play-page.ts";
 import { GoogleAuth } from "./google-auth.ts";
 import { headsUpEmail } from "./heads-up-email.ts";
 import { HeadsUps } from "./heads-ups.ts";
@@ -936,6 +938,22 @@ export async function createApp(
     },
     ready: () => config.agentBackend === "model" && Boolean(agent.modelForBuild().model),
   });
+  // Gadgets: toys and tools made from a sentence on the strong model, tried out in the browser worker (owner, 2026-12-09).
+  const gadgets = new Gadgets(db, {
+    plan: () => agent.modelForBuild(),
+    complete: (options) => agent.complete(options),
+    usage: (owner) => usage.sink(owner, "gadgets"),
+    play: workerPlayer(config),
+    ready: () => config.agentBackend === "model" && Boolean(agent.modelForBuild().model),
+    publicUrl: config.publicUrl,
+    ...(config.appUrl ? { appUrl: config.appUrl } : {}),
+    everyone: async () =>
+      (await db.scan<{ id: string; at: string }>("gadget-starts")).map(({ value }) => value),
+    notify: async (owner, title, body, key) => {
+      await agent.notify(owner, title, body, undefined, key);
+    },
+  });
+  agent.gadgets = gadgets;
   whereabouts.onReport((event) => placeReminders.seen(event));
   if (config.mode === "live")
     agent.nearby = new Nearby({
@@ -1602,6 +1620,35 @@ export async function createApp(
       return c.html(goneDocument(found.message), 404, { "x-robots-tag": "noindex, nofollow" });
     if (found instanceof Error) throw found;
     return c.html(appDocument(found as Awaited<ReturnType<typeof agent.miniApps.open>>), 200, {
+      "cache-control": "private, no-store",
+      "x-robots-tag": "noindex, nofollow",
+      "content-security-policy": MINI_APP_HEADER_POLICY,
+    });
+  });
+  // A gadget's share link: a page anyone can play it on (no sign-in), with "Add to my Neddy".
+  const gadgetGone = (message: string) =>
+    goneDocument(message).replace("This link isn’t available", "This gadget isn’t available");
+  app.get("/g/:token", async (c) => {
+    const token = c.req.param("token");
+    const found = await gadgets.opened(token).catch((error: unknown) => error);
+    if (found instanceof AppError)
+      return c.html(gadgetGone(found.message), 404, { "x-robots-tag": "noindex, nofollow" });
+    if (found instanceof Error) throw found;
+    const gadget = found as Awaited<ReturnType<typeof gadgets.opened>>;
+    return c.html(playPage(gadget, token, gadgets.addUrl(token), config.appUrl), 200, {
+      "cache-control": "private, no-store",
+      "x-robots-tag": "noindex, nofollow",
+      "content-security-policy": PLAY_PAGE_POLICY,
+      "referrer-policy": "no-referrer",
+    });
+  });
+  // The gadget itself, inside that page: sandboxed, no network, always its latest version.
+  app.get("/g/:token/play", async (c) => {
+    const found = await gadgets.opened(c.req.param("token")).catch((error: unknown) => error);
+    if (found instanceof AppError)
+      return c.html(gadgetGone(found.message), 404, { "x-robots-tag": "noindex, nofollow" });
+    if (found instanceof Error) throw found;
+    return c.html(gadgetDocument(found as Awaited<ReturnType<typeof gadgets.opened>>), 200, {
       "cache-control": "private, no-store",
       "x-robots-tag": "noindex, nofollow",
       "content-security-policy": MINI_APP_HEADER_POLICY,
@@ -3035,6 +3082,61 @@ export async function createApp(
   app.post("/api/mini-apps/:id/unshare", async (c) =>
     c.json(await agent.miniApps.unshare(c.get("owner"), c.req.param("id"))),
   );
+  app.get("/api/gadgets", async (c) =>
+    c.json({ available: gadgets.available, gadgets: await gadgets.list(c.get("owner")) }),
+  );
+  app.get("/api/gadgets/:id", async (c) => {
+    const owner = c.get("owner");
+    const gadget = await gadgets.get(owner, c.req.param("id"));
+    return c.json({
+      ...gadget,
+      ...(gadget.ready ? { document: await gadgets.document(owner, gadget.id) } : {}),
+      link: (await gadgets.link(owner, gadget.id)) ?? null,
+    });
+  });
+  app.post("/api/gadgets/:id/delete", async (c) =>
+    c.json(await gadgets.remove(c.get("owner"), c.req.param("id"))),
+  );
+  // Try again: one that didn't get made is made again from what was first asked (counts toward the day's limit).
+  app.post("/api/gadgets/:id/retry", async (c) => {
+    const started = await gadgets.start(c.get("owner"), {
+      ask: "try again",
+      of: c.req.param("id"),
+    });
+    if ("reason" in started) {
+      const why: Record<string, string> = {
+        limit:
+          "That’s the most gadgets for today. One frees up 24 hours after the oldest was started.",
+        busy: "Two gadgets are already being made. Try again when one is done.",
+        "busy-server": "Lots of gadgets are being made right now. Try again later today.",
+        gone: "That gadget was deleted.",
+        "no-model": "Gadgets aren’t switched on here yet.",
+        "what-change": "There’s no change to try again. Say what you’d like changed.",
+      };
+      throw new AppError(
+        why[started.reason as string] ?? "It couldn’t start. Try again in a minute.",
+        409,
+      );
+    }
+    return c.json(started.gadget, 202);
+  });
+  app.post("/api/gadgets/:id/share", async (c) => {
+    // `restore`: Undo after Stop sharing brings back the same link.
+    const body = z
+      .object({ restore: z.string().max(300).optional() })
+      .parse(await c.req.json().catch(() => ({})));
+    return c.json(await gadgets.share(c.get("owner"), c.req.param("id"), body.restore), 201);
+  });
+  app.post("/api/gadgets/:id/unshare", async (c) =>
+    c.json(await gadgets.unshare(c.get("owner"), c.req.param("id"))),
+  );
+  // "Add to my Neddy" from a share link: their own copy.
+  app.post("/api/gadgets/copy", async (c) => {
+    const body = z
+      .object({ token: z.string().max(80) })
+      .parse(await c.req.json().catch(() => ({})));
+    return c.json(await gadgets.copy(c.get("owner"), body.token), 201);
+  });
   app.get("/api/logins", async (c) =>
     c.json({ available: logins.available, logins: await logins.list(c.get("owner")) }),
   );

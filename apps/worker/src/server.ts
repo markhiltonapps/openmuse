@@ -81,7 +81,7 @@ export async function createWorkerServer(options: {
         if (typeof body.html !== "string")
           throw new WorkerError("INVALID_BODY", "The page's html is required.", 400);
         const widths = Array.isArray(body.widths) ? body.widths.map(Number) : [390, 1280];
-        json(200, { pages: await renderPage(body.html, widths) });
+        json(200, { pages: await renderPage(body.html, widths, { play: body.play === true }) });
         return;
       }
       const match =

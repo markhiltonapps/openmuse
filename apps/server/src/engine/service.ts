@@ -61,6 +61,7 @@ import { AppError } from "../errors.ts";
 import { FileShares } from "../file-shares.ts";
 import type { LookAtImage } from "../file-tools.ts";
 import type { Files } from "../files.ts";
+import type { Gadgets } from "../gadgets/gadgets.ts";
 import type { HeadsUps } from "../heads-ups.ts";
 import type { HealthService } from "../health.ts";
 import { ideasSystemPrompt, parseIdeas } from "../ideas-ai.ts";
@@ -1693,6 +1694,8 @@ export class AgentService {
   placeReminders?: PlaceReminders;
   /** Websites built for people on a stronger model, in the background. */
   websites?: WebsiteBuilds;
+  /** Toys and tools made from a sentence (gadgets/gadgets.ts). */
+  gadgets?: Gadgets;
   /** Small button-held devices (the watch-style board) the person has paired. */
   devices?: Devices;
   /** Heads-ups on the wrist: notices kept for the person's watches (answered by voice through manage_devices). */

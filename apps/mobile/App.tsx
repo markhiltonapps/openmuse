@@ -64,6 +64,7 @@ import { ChatButton, ChatReporter, ChatsSheet, onOpenChats } from "./src/chats-u
 import { ComputerDraftProvider } from "./src/computer-drafts";
 import { Details } from "./src/details";
 import { FeedScreen } from "./src/feed";
+import { gadgetsChanged, takeGadgetLink } from "./src/gadgets-ui";
 import { HomeScreen, HomeTalkRow, waitingOnYou } from "./src/home";
 import { countWords } from "./src/home-lists";
 import { CallBar, CallNews, LiveCallProvider, useCallControls, useCallNews } from "./src/live-call";
@@ -289,6 +290,8 @@ function WorkspaceApp({ token }: { token: string }) {
   const draft = useCallback((text: string) => {
     setPrompt({ id: Date.now(), text, draft: true });
     setSection("chat");
+    // The words wait in the chat's message box: a sheet left open would hide it.
+    setDetail(undefined);
   }, []);
   // A tapped meal check-in or heads-up opens chat, where its card is waiting.
   useEffect(
@@ -336,6 +339,21 @@ function WorkspaceApp({ token }: { token: string }) {
     const help = takeHelpLink();
     if (help !== undefined) setDetail({ type: "help", topic: help || undefined });
   }, []);
+  // "Add to my Neddy" from a gadget's share page (/?gadget=…): their own copy, opened to play. A sheet hides
+  // toasts, so the sheet itself says where it came from ("Added from a share link").
+  useEffect(() => {
+    const token = takeGadgetLink();
+    if (!token) return;
+    void api
+      .request<{ gadget: { id: string }; already?: boolean }>("/api/gadgets/copy", { token })
+      .then(
+        ({ gadget, already }) => {
+          setDetail({ type: "gadget", id: gadget.id, added: already ? "already" : "new" });
+          gadgetsChanged();
+        },
+        (e) => setToast(e instanceof Error ? e.message : "Couldn’t add that gadget."),
+      );
+  }, [api]);
   if (!workspace)
     return (
       <SafeAreaView

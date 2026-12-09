@@ -140,6 +140,12 @@ function shown(tool: CallDetailTool, raw: string) {
       return result.picture && typeof result.picture === "object"
         ? { picture: result.picture }
         : undefined;
+    case "make_gadget":
+    case "open_gadget":
+      // The gadget, with Play once it's ready (the card checks on it while it's being made).
+      return result.gadget && typeof result.gadget === "object"
+        ? { gadget: result.gadget }
+        : undefined;
     case "get_help":
       // The help topics found, as cards that open them in Help.
       return some("topics")

@@ -1038,3 +1038,15 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   The log gave it away: deep rests counted, 0 minutes in them, a reconnect every 21 minutes all night. Call
   `esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL)` before arming a sleep's own sources, and report each sleep's
   length and wake cause so a night's log proves it worked.
+- **Gadgets (owner, 2026-12-09):** toys made from a sentence run as sandboxed pages built inside a kit
+  (`apps/server/src/gadgets/kit.ts`): the model writes only the gadget; sounds, voice, listening, motion and saving
+  come from the kit and are answered by a host (the app's GadgetFrame, the public /g/ page) by postMessage. A gadget
+  is tried in a real browser (worker /render with play) before anyone sees it, and only our own error texts reach
+  the screen. Phones only allow sound after a tap inside the frame that plays it: ask for the tap before the first
+  sound (motion gadgets especially), and never mark audio unlocked until a play really worked. A Play on the call
+  screen must end the call and open the gadget as an app-level detail, or both close together. Anything that can be
+  "tried again" keeps what was asked (asks, failedChange); a bare "try again" is never sent to the model.
+- **Help pictures that reload (2026-12-09):** since the app moves its address to `/app`, a shot that calls `p.reload()`
+  lands on `/app`, which `python3 -m http.server` doesn't have (a blank 404 page and a 30 s timeout). Put a copy of
+  the build's `index.html` at `<build>/app/index.html` before taking pictures.
+
