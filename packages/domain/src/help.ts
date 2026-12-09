@@ -602,6 +602,42 @@ export const HELP_TOPICS: HelpTopic[] = [
     related: ["watch-notices", "watch-screens", "devices"],
   },
   {
+    id: "watch-gadgets",
+    group: "talk",
+    title: "Gadgets on your watch",
+    summary:
+      "If you have a Neddy watch, each gadget you make also gets its own small watch version when one can be made, kept on the watch so it plays even without Wi-Fi.",
+    shot: "watch-gadgets",
+    steps: [
+      "Make a gadget as usual (say “Make me a whoopee cushion”). A minute or two after it’s ready on your phone, its watch version is made, and the watch gets it the next time it’s connected.",
+      "On the watch, press the **big button** (**PWR** on the 2.06) for the menu and tap the sparkle (the **1**).",
+      "Your gadgets are listed newest first (the **2**); swipe up for more. Tap one to play it (the **3**). One that can’t play yet says why under its name; tap it and the row says what to do.",
+      "Gadgets that talk use {agent}’s own voice while the watch is connected, and they’re made to show the words on the screen too (the **4**). Either button goes back to the list. A heads-up waits up to 30 seconds while you play, then closes the gadget and shows (an urgent one shows at once).",
+    ],
+    body: [
+      "What a gadget’s row can say: **Getting it from Neddy…** (or **Arrives when connected**), **Being made…**, **Waiting its turn…** (older gadgets get theirs a few a day), **Couldn’t get it yet** (it tries again by itself in a few minutes), **No room on the watch** (in the app, delete one you don’t use) or **Phone only for now** (its watch version didn’t work: say “Make my Magic 8-Ball work on my watch”).",
+      "The watch keeps its gadgets and their scores in its own memory. A change you make (“make the fart wetter”) reaches the watch too; until it does, the older version plays. A gadget you delete is deleted from the watch as well.",
+      "Each watch version is tried out on our server on both kinds of Neddy watch before your watch gets it. If one still stops on the watch, it says **This gadget stopped** and its name: hold the **small button** (**BOOT** on the 2.06) there and say “Fix my Magic 8-Ball” (or just “fix it”), or tap to go back. The gadget’s page in the app also offers **Ask {agent} to fix it on the watch** (if it stopped while the watch was offline, once the watch connects again). A fix for the watch makes only its watch version again: the phone version stays as it is, and it doesn’t count toward your gadgets for the day (up to 10 watch fixes in any 24 hours).",
+      "Honest limits: this is new and hasn’t been tried on a real watch yet. It needs the newest watch software, installed over USB once. Installing it clears any recording the watch hasn’t sent yet, so let those send first. Shake and tilt haven’t been tried on a real watch yet (tilt may point the wrong way). The watch holds your 40 newest gadgets. A gadget closes after 3 minutes untouched (timers and stopwatches are made to stay open longer, up to 30 minutes), and gives way to alarms, recordings and urgent heads-ups. Watch versions are made only for people with a watch, up to 10 older gadgets a day; one that can’t be made for the watch plays on the phone only.",
+    ],
+    say: [
+      "Make me a whoopee cushion.",
+      "Fix my Magic 8-Ball on my watch.",
+      "Make my Magic 8-Ball work on my watch.",
+    ],
+    keywords: [
+      "gadget",
+      "watch",
+      "toy",
+      "game",
+      "whoopee",
+      "8-ball",
+      "play on watch",
+      "watch gadgets",
+    ],
+    related: ["gadgets", "watch-screens"],
+  },
+  {
     id: "watch-tour",
     group: "talk",
     title: "Your watch’s first-time tour",
@@ -2805,7 +2841,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "Gadgets can make sounds, talk out loud ({agent}’s voice in the app when it can, otherwise the phone’s own voice), listen for an answer (tap **Tap to talk**, tap a choice, or type it), and react when you shake, tilt or flip your phone (on an iPhone, tap **Allow motion** when it asks). Each one is made to work with taps too, so it plays on a computer.",
       "Each one is made on a stronger AI model, then checked, and usually tried out in a test browser, before you see it. If something doesn’t work, tap **Change it** and say what’s wrong. A gadget runs on its own: it can’t see your account, your messages or anything else in the app, and it can’t reach the internet.",
       "On a call, a gadget can’t play while you’re talking: **End the call and play** ends the call first. To delete one, open it and tap **Delete gadget**, or ask in the chat and answer yes.",
-      "Honest limits: you can make or change up to 25 gadgets in any 24 hours (tries that don’t work out count too), and keep up to 60. A gadget is a small page, so it can’t use your camera or your contacts. Listening and motion work best in Chrome or Safari on a phone; on a computer, use taps. Gadgets don’t play on the Neddy watch yet.",
+      "Honest limits: you can make or change up to 25 gadgets in any 24 hours (tries that don’t work out count too), and keep up to 60. A gadget is a small page, so it can’t use your camera or your contacts. Listening and motion work best in Chrome or Safari on a phone; on a computer, use taps. With a Neddy watch, most gadgets play on the watch too (see Gadgets on your watch).",
     ],
     say: [
       "Make me a Magic 8-Ball that answers out loud.",
@@ -2826,7 +2862,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "quiz",
       "fun",
     ],
-    related: ["mini-apps", "share-files"],
+    related: ["watch-gadgets", "mini-apps", "share-files"],
   },
   {
     id: "mini-apps",

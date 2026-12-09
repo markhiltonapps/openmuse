@@ -288,7 +288,8 @@ static void uiTrackedCentered(const NeddyFont &f, int cx, int y, const char *s, 
 
 // ---- line icons, drawn from shapes so they stay crisp at any size. `s` is the icon's size in pixels (its box), centred on cx, cy.
 enum { UI_IC_MIC, UI_IC_BULB, UI_IC_PEOPLE, UI_IC_MOON, UI_IC_CLOCK, UI_IC_SLIDERS, UI_IC_INFO, UI_IC_POWER, UI_IC_SUN, UI_IC_RESTART,
-       UI_IC_CHAT, UI_IC_NONE, UI_IC_BARS1, UI_IC_BARS2, UI_IC_BARS3, UI_IC_CHECK, UI_IC_CLOUDSUN, UI_IC_CALENDAR, UI_IC_SCREENOFF, UI_IC_TORCH };
+       UI_IC_CHAT, UI_IC_NONE, UI_IC_BARS1, UI_IC_BARS2, UI_IC_BARS3, UI_IC_CHECK, UI_IC_CLOUDSUN, UI_IC_CALENDAR, UI_IC_SCREENOFF, UI_IC_TORCH,
+       UI_IC_SPARKLE };
 static void uiIconAdd(int id, float cx, float cy, float s, uint16_t col) {
   const float k = s / 100.0f, w = 7.0f * k;                 // designed on a 100 x 100 grid, lines 7 wide
 #define P(x, y) cx + ((x) - 50) * k, cy + ((y) - 50) * k
@@ -401,6 +402,16 @@ static void uiIconAdd(int id, float cx, float cy, float s, uint16_t col) {
       uiShAdd(UI_SH_SEG, P(20, 20), P(30, 32), w * 0.5f, 0, col);
       uiShAdd(UI_SH_SEG, P(80, 20), P(70, 32), w * 0.5f, 0, col);
       break;
+    case UI_IC_SPARKLE: {                                                              // gadgets: a big four-point star and a small one
+      // A star with concave sides: a square, with a disc of the background (black: icons sit on black) carved from each corner.
+      auto star = [&](float x, float y, float h) {
+        uiShAdd(UI_SH_BOX, P(x, y), h * k, h * k, 0, 0, col);
+        for (int c = 0; c < 4; c++) uiShAdd(UI_SH_DISC, P(x + (c & 1 ? h : -h), y + (c & 2 ? h : -h)), h * k, 0, 0, 0, UI_BLACK);
+      };
+      star(44, 54, 30);
+      star(80, 20, 11);
+      break;
+    }
     case UI_IC_CHECK:
       uiShAdd(UI_SH_SEG, P(28, 52), P(44, 68), w * 0.6f, 0, col);
       uiShAdd(UI_SH_SEG, P(44, 68), P(74, 34), w * 0.6f, 0, col);

@@ -12,7 +12,7 @@
 // Recording (menu > Record): the sound is kept in the watch's own flash, in a partition called "rec" (neddy_rec.h). That partition comes
 // from partitions.csv in this sketch folder, which needs Arduino's Tools > Flash Size > 32MB and Tools > Partition Scheme > Custom. (The table
 // itself always comes from partitions.csv, but the IDE checks the program's size against the scheme chosen in the menu: Huge APP allows only
-// 3 MB and Neddy's animated scenes make it about 4.4 MB, so it stopped with "Sketch too big". Custom allows the 6 MB that partitions.csv gives.)
+// 3 MB and Neddy's animated scenes make it about 4.4 MB, so it stopped with "Sketch too big". Custom allows the 8 MB that partitions.csv gives since 2026-12-09, when gadgets added a Lua engine.)
 // Without it the Record tile says "Not available" and everything else works as before.
 
 #include <Arduino.h>
@@ -20,6 +20,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <Preferences.h>
+#include <LittleFS.h>                 // the gadgets' own small partition ("gadgets" in partitions.csv)
 #include <Wire.h>
 #include <ESP_I2S.h>
 #include <WebSocketsClient.h>
@@ -100,6 +101,7 @@ Arduino_GFX *gfx = new Arduino_CO5300(bus, PIN_LCD_RESET, 0 /* rotation */, BOAR
 #include "neddy_secure.h"   // the phone link's handshake and encryption (no Bluetooth pairing)
 #include "neddy_scene.h"     // Neddy's animated scenes (recording, weather): JPEG frames in flash, decoded one at a time
 #include "neddy_moment.h"    // his bigger moments (the start-up entrance, the knock): their frames and how they are drawn
+#include "neddy_gadget.h"    // gadgets: small Lua programs the watch keeps and runs (src/lua is Lua 5.4)
 #include "neddy_sfx.h"       // the whoosh and the glass "tink", made on the watch
 #include "neddy_setup_page.h"
 #include "neddy_raise.h"
@@ -194,6 +196,9 @@ static WebSocketsClient ws;
 static bool wsUp = false;
 // Everything to Neddy goes through these two: the websocket on Wi-Fi, or the Bluetooth link to the phone app (see "Phone link" below).
 static void netText(const char *text);
+static void gadOnList(const String &text);       // (gadgets, below startSocket)
+static void gadOnPart(const String &text);
+static int gadSoundN = 0;                          // a gadget sound still being fed to the speaker (0: none)
 static void netAudio(const int16_t *mono, size_t frames);
 static void phoneTurn();
 static bool onPhone = false;   // talking to Neddy through the phone right now (see "Phone link")
@@ -769,12 +774,13 @@ static bool imuStart() {
 }
 // Called every turn of the loop. Reads the chip about 30 times a second, and only while something is dimmed (a bright screen has nothing to wake),
 // or all the time in a test build (NEDDY_RAISE_DEBUG 1) so the readout and the raise count are live.
+static bool gadMotionWanted = false;             // a gadget that shakes or tilts is open (it reads the chip itself: gadMotionLoop)
 static void raiseLoop() {
   static uint32_t lastPoll = 0, retryAt = 0, lastNote = 0, lastGood = 0;
   static bool wasNeeded = false;
   static int seen = 0, g[3] = { 0, 0, 0 };
   uint32_t now = millis();
-  if (!uiIdle.raise && !(NEDDY_ROUND && uiIdle.rotate && !uiScreenOff)) {   // nothing needs it (auto-rotate only reads it while the screen is lit): the chip stops measuring
+  if (!uiIdle.raise && !(NEDDY_ROUND && uiIdle.rotate && !uiScreenOff) && !gadMotionWanted) {   // nothing needs it (auto-rotate only reads it while the screen is lit): the chip stops measuring
     if (imuOn) { imuWrite(0x08, 0x00); imuWrite(0x02, 0x41); imuOn = false; wasNeeded = false; }   // (CTRL1 bit 0: its own clock off too, the data sheet's power-down)
     if (NEDDY_RAISE_DEBUG) snprintf(uiImuDbg, sizeof(uiImuDbg), "raise to wake: off");
     return;
@@ -859,7 +865,7 @@ static void rotateLoop() {
   if (!imuSample(g, imuBig)) return;
   // The chip reads "up" (it feels the push against gravity), so gravity's direction is the opposite.
   int right = -NEDDY_ROT_RIGHT_SIGN * g[NEDDY_ROT_RIGHT_AXIS], down = -NEDDY_ROT_DOWN_SIGN * g[NEDDY_ROT_DOWN_AXIS], face = g[NEDDY_IMU_UP_AXIS];
-  if (!fingerDown && uiCalm()) {                                 // never under a finger, nor while talking, thinking or answering
+  if (!fingerDown && uiCalm() && !uiGadOn) {                    // never under a finger, nor while talking, thinking or answering, nor in a gadget (it reads the tilt itself)
     int k = frOrientFeed(orient, frRot, now, right, down, face);
     if (k != frRot) { LOGF("[rotate] turn %d -> %d (right %d, down %d, face %d mg)\n", frRot, k, right, down, face); uiTurn(k); }
   }
@@ -1645,6 +1651,12 @@ static void recInit() {
   uiRecAvailable = recPart != nullptr;
   if (!recPart) { LOGLN("[rec] no 'rec' partition: choose Flash Size 32MB and keep partitions.csv in the sketch folder"); return; }
   recIO = RecIO{ rpErase, rpWrite, rpRead, recPart->size };
+  // The layout changed on 2026-12-09 (a bigger program and the gadgets' partition moved "rec" up 3 MB): the first start on it clears the
+  // header, so old sound that now sits where the header is can never pass for a recording.
+  if (prefs.getInt("parts", 1) < 2) {
+    if (recPart->size == 0x16F0000) { rpErase(0, REC_SECTOR); LOGLN("[rec] new flash layout: the recorder starts empty"); }
+    prefs.putInt("parts", 2);
+  }
   recFound = recLook(recIO);
   LOGF("[rec] partition %u bytes, found: present %d sent %d slots %u\n", (unsigned)recPart->size, recFound.present, recFound.sent, (unsigned)recFound.slots);
   recRefreshSub();
@@ -1960,7 +1972,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
                          ttl > 0 ? (uint32_t)ttl : 0);
             // The soft chime: not while they're talking or listening, and never into a recording. When Neddy brings it on paper (a new
             // notice), his knocks on the glass are its sound instead (the same chime setting decides whether they're heard).
-            const bool chime = jsonInt(text, "chime", 0) != 0 && !held && mode != M_LISTEN && mode != M_SPEAK && uiRec.state == UI_RECS_OFF;
+            const bool chime = jsonInt(text, "chime", 0) != 0 && !held && mode != M_LISTEN && mode != M_SPEAK && uiRec.state == UI_RECS_OFF && !uiGadOn;   // (in a gadget: its own sounds; the notice comes within 30 s)
             noticeChimeOk = jsonInt(text, "chime", 0) != 0;
             if (uiNoticeIntro || (uiPaperWanted() && strcmp(uiNoticeIntroId, id.c_str()) != 0)) noticeIntroSound = chime;   // (also when it waits behind the menu)
             else if (chime) playChime();
@@ -2073,7 +2085,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         String message = plain(jsonString(text, "message"));
         LOGF("[error] %s\n", message.c_str());
         problem = message;
-        if (!held) {
+        if (!held && !uiGadOn) {                                    // (a gadget keeps the screen: its own trouble shows on it)
           screenProblem("Neddy says", message);
           mode = M_PROBLEM;
           problemUntil = millis() + 5000;  // the loop puts the normal screen back
@@ -2122,6 +2134,10 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         pendingDoAt = millis();
       } else if (kind == "wifi.add" || kind == "wifi.remove" || kind == "wifi.list") {
         wifiAppMessage(kind, text);
+      } else if (kind == "gadgets") {
+        gadOnList(text);
+      } else if (kind == "gadget.part") {
+        gadOnPart(text);
       } else if (kind == "session.closed") {
         LOGLN("[neddy] the call ended");
         if (!held && mode != M_LISTEN) setMode(M_READY);
@@ -2137,6 +2153,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
       if (length) {
         voiceAt = millis();
         if (demoStep) { LOGLN("[demo] Neddy is talking: the demo stops"); demoEnd(); }   // his words never share the speaker with it
+        gadSoundN = 0;                                                // (nor with a gadget's sound: a gadget's w.say is him talking)
         xStreamBufferSend(playBuffer, payload, length, 0);
       }
       break;
@@ -2159,6 +2176,7 @@ static void doLoop() {
   if (talkedJustBefore && !voiceSince(pendingDoAt) && waited < 12000) return;          // his reply to it hasn't come yet
   int what = pendingDo;
   pendingDo = DO_NONE;
+  if (uiGadOn) uiGadEnd(millis(), 2);                           // a gadget gives way to anything asked for (it saves its values as it closes)
   if (what != DO_TORCH && what != DO_TORCH_OFF && what != DO_TOUR) uiTorchOff(millis());   // anything else asked for: the flashlight goes off first
   if (what == DO_SCREEN_OFF) { uiScreenOffSoon(millis()); return; }
   if (what == DO_POWER_OFF) { if (uiRec.state == UI_RECS_OFF && recState == RS_IDLE) powerOffNow(); return; }   // (never in the middle of a recording)
@@ -2179,6 +2197,311 @@ static void doLoop() {
     return;
   }
   uiStartRecording(pendingDoMode);
+}
+
+// ---------------------------------------------------------------- gadgets (owner, 2026-12-09)
+// Neddy sends the list of the person's gadgets ({"type":"gadgets","items":[{"id","t","c","v","s"}]}: a 16-character id, the name, its colour,
+// the watch version's number, and r = on the watch / m = being made / q = waiting its turn / p = phone only) when the watch connects and whenever it changes. The watch
+// keeps the list and each program in its own small flash partition ("gadgets", LittleFS), so they play with no Wi-Fi at all. A program it
+// doesn't have yet is fetched one part at a time (gadget.get -> gadget.part, ~1.4 KB of program as hex each, so it fits the phone link's 4 KB
+// messages too); a gadget that's gone from the list is deleted here with its saved values.
+#define GAD_PART_BYTES 1400
+#define GAD_ROOT "/gfs"
+static bool gadFsOk = false;
+static GadRow gadRows[UI_GAD_MAX];
+static uint8_t *gadBuf = nullptr;                // a program as it arrives or is opened (PSRAM, G_SCRIPT_MAX)
+static size_t gadBufN = 0;
+static int gadWant = -1, gadWantPart = 0, gadWantTries = 0;
+static uint32_t gadWantAt = 0, gadRestUntil = 0;
+static const int16_t *gadPcm = nullptr;
+static int gadPcmAt = 0;
+static uint32_t gadSaidAt = 0;                   // the open gadget last asked Neddy to say something then (0: not this time)
+
+static String gadPath(const char *dir, const char *id) { return String(dir) + "/" + id; }
+static bool gadIdOk(const char *id) {            // 16 lowercase hex characters, nothing else (they name files)
+  int n = 0;
+  for (; id[n]; n++) if (!((id[n] >= '0' && id[n] <= '9') || (id[n] >= 'a' && id[n] <= 'f'))) return false;
+  return n >= 8 && n <= 20;
+}
+static void gadIndexSave() {
+  if (!gadFsOk) return;
+  File f = LittleFS.open("/index", "w");
+  if (!f) return;
+  for (int i = 0; i < uiGadCount; i++) {
+    const GadRow &r = gadRows[i];
+    f.printf("%s\t%d\t%d\t%c\t%s\t%s\n", uiGadItems[i].id, r.v, r.have, r.state, r.colour, uiGadItems[i].title);
+  }
+  f.close();
+}
+// What a row shows: on the watch and current, still coming, being made, or phone only.
+static uint8_t gadStateOf(const GadRow &r) {
+  if (r.state == 'r') return r.have > 0 ? UI_GAD_READY                        // (an older version plays until the new one is here)
+                           : r.trouble == 2 ? UI_GAD_FULL : r.trouble == 1 ? UI_GAD_STUCK : UI_GAD_GETTING;
+  if (r.state == 'm') return r.have > 0 ? UI_GAD_READY : UI_GAD_MAKING;
+  if (r.state == 'q') return r.have > 0 ? UI_GAD_READY : UI_GAD_WAITING;
+  return r.have > 0 ? UI_GAD_READY : UI_GAD_PHONE;
+}
+static void gadIndexLoad() {
+  uiGadCount = 0;
+  File f = LittleFS.open("/index", "r");
+  if (!f) return;
+  while (f.available() && uiGadCount < UI_GAD_MAX) {
+    String line = f.readStringUntil('\n');
+    int t[5], k = 0, from = 0;
+    for (int i = 0; i < (int)line.length() && k < 5; i++) if (line[i] == '\t') t[k++] = i;
+    if (k < 5) continue;
+    UiGadItem &g = uiGadItems[uiGadCount];
+    GadRow &r = gadRows[uiGadCount];
+    snprintf(g.id, sizeof(g.id), "%s", line.substring(from, t[0]).c_str());
+    r.v = line.substring(t[0] + 1, t[1]).toInt();
+    r.have = line.substring(t[1] + 1, t[2]).toInt();
+    r.state = line[t[2] + 1];
+    snprintf(r.colour, sizeof(r.colour), "%s", line.substring(t[3] + 1, t[4]).c_str());
+    snprintf(g.title, sizeof(g.title), "%s", line.substring(t[4] + 1).c_str());
+    if (!gadIdOk(g.id)) continue;
+    if (r.have && !LittleFS.exists(gadPath("/g", g.id))) r.have = 0;
+    g.colour = gFromHex(r.colour, UI_TEAL);
+    g.state = gadStateOf(r);
+    uiGadCount++;
+  }
+  f.close();
+  uiGadKnown = true;
+}
+static void gadListChanged() { if (uiMenuOn() && uiShl == UI_SHL_GAD) uiAll = true; }
+// The list from Neddy: replaces the one kept here; programs of gadgets no longer in it are deleted.
+static void gadOnList(const String &text) {
+  if (!gadFsOk) return;
+  static UiGadItem *items = nullptr; static GadRow *rows = nullptr;   // (PSRAM, made once: too big for the loop's stack)
+  if (!items) items = (UiGadItem *)heap_caps_malloc(sizeof(UiGadItem) * UI_GAD_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!rows) rows = (GadRow *)heap_caps_malloc(sizeof(GadRow) * UI_GAD_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!items || !rows) return;
+  int n = 0;
+  int at = text.indexOf("\"items\"");
+  while (at >= 0 && n < UI_GAD_MAX) {
+    int open = text.indexOf("{\"id\":\"", at);
+    if (open < 0) break;
+    int close = text.indexOf('}', open);
+    if (close < 0) break;
+    String one = text.substring(open, close + 1);
+    at = close + 1;
+    UiGadItem &g = items[n]; GadRow &r = rows[n];
+    snprintf(g.id, sizeof(g.id), "%s", jsonString(one, "id").c_str());
+    if (!gadIdOk(g.id)) continue;
+    snprintf(g.title, sizeof(g.title), "%s", plain(jsonString(one, "t")).c_str());
+    snprintf(r.colour, sizeof(r.colour), "%s", jsonString(one, "c").c_str());
+    r.v = jsonInt(one, "v", 0);
+    String st = jsonString(one, "s"); r.state = st.length() ? st[0] : 'p';
+    r.have = 0; r.trouble = 0;
+    for (int i = 0; i < uiGadCount; i++) if (!strcmp(uiGadItems[i].id, g.id)) r.have = gadRows[i].have;
+    if (r.have && !LittleFS.exists(gadPath("/g", g.id))) r.have = 0;
+    g.colour = gFromHex(r.colour, UI_TEAL);
+    g.state = gadStateOf(r);
+    n++;
+  }
+  for (int i = 0; i < uiGadCount; i++) {                         // gone from the list: its program and saved values go too
+    bool kept = false;
+    for (int j = 0; j < n; j++) if (!strcmp(items[j].id, uiGadItems[i].id)) kept = true;
+    if (kept) continue;
+    LittleFS.remove(gadPath("/g", uiGadItems[i].id));
+    LittleFS.remove(gadPath("/s", uiGadItems[i].id));
+    LittleFS.remove(gadPath("/p", uiGadItems[i].id));
+  }
+  if (gadWant >= 0) gadWant = -1;                                 // (the fetch starts again from the new list)
+  memcpy(uiGadItems, items, sizeof(UiGadItem) * n); memcpy(gadRows, rows, sizeof(GadRow) * n);
+  uiGadCount = n; uiGadKnown = true;
+  gadIndexSave();
+  gadListChanged();
+  gadRestUntil = 0;
+  gadSendKeptProblems();                                          // (a list means Neddy is listening: problems from offline play go now)
+  LOGF("[gadgets] list: %d\n", n);
+}
+// Fetching a row didn't work (1: nothing came back or it was too big, 2: no room to keep it): its row says so, and all fetching rests
+// for 5 minutes (a new list starts it again).
+static void gadTrouble(int i, uint8_t what) {
+  gadWant = -1; gadRestUntil = millis() + 300000UL;
+  if (i < 0 || i >= uiGadCount) return;
+  gadRows[i].trouble = what;
+  uiGadItems[i].state = gadStateOf(gadRows[i]);
+  gadListChanged();
+}
+static void gadAsk(int i, int part) {
+  char m[96];
+  snprintf(m, sizeof(m), "{\"type\":\"gadget.get\",\"id\":\"%s\",\"v\":%d,\"part\":%d}", uiGadItems[i].id, gadRows[i].v, part);
+  netText(m);
+  gadWant = i; gadWantPart = part; gadWantAt = millis();
+}
+// One part of the program being fetched: added to the buffer; the last one writes the file.
+static void gadOnPart(const String &text) {
+  if (gadWant < 0 || gadWant >= uiGadCount || !gadBuf) return;
+  const int i = gadWant;
+  if (jsonString(text, "id") != uiGadItems[i].id || jsonInt(text, "v", -1) != gadRows[i].v || jsonInt(text, "part", -1) != gadWantPart) return;
+  if (jsonInt(text, "gone", 0)) { gadRows[i].state = 'p'; uiGadItems[i].state = gadStateOf(gadRows[i]); gadWant = -1; gadIndexSave(); gadListChanged(); return; }
+  const int of = jsonInt(text, "of", 0);
+  String hex = jsonString(text, "hex");
+  if (gadWantPart == 0) gadBufN = 0;
+  if (of <= 0 || of > G_SCRIPT_MAX / GAD_PART_BYTES + 1 || gadBufN + hex.length() / 2 > G_SCRIPT_MAX) { gadTrouble(i, 1); return; }
+  for (int k = 0; k + 1 < (int)hex.length(); k += 2) {
+    auto nib = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0; };
+    gadBuf[gadBufN++] = (uint8_t)(nib(hex[k]) * 16 + nib(hex[k + 1]));
+  }
+  gadWantTries = 0;
+  if (gadWantPart + 1 < of) { gadAsk(i, gadWantPart + 1); return; }
+  File f = LittleFS.open(gadPath("/g", uiGadItems[i].id), "w");   // the whole program: kept for good (until it changes or is deleted)
+  bool ok = f && f.write(gadBuf, gadBufN) == gadBufN;
+  if (f) f.close();
+  gadWant = -1;
+  if (!ok) { LOGLN("[gadgets] couldn't store a program (flash full?)"); LittleFS.remove(gadPath("/g", uiGadItems[i].id)); gadTrouble(i, 2); return; }
+  gadRows[i].have = gadRows[i].v; gadRows[i].trouble = 0;
+  uiGadItems[i].state = gadStateOf(gadRows[i]);
+  gadIndexSave();
+  gadListChanged();
+  LOGF("[gadgets] got %s v%d (%u bytes)\n", uiGadItems[i].id, gadRows[i].v, (unsigned)gadBufN);
+}
+// Fetches what's missing, one program at a time, while Neddy is reachable (and never during a recording or a talk).
+static void gadFetchLoop() {
+  if (!gadFsOk || !gadBuf || !wsUp || held || recState != RS_IDLE || uiGadOn) return;
+  const uint32_t now = millis();
+  if (gadWant >= 0) {
+    if (now - gadWantAt < 15000UL) return;
+    if (++gadWantTries > 3) { gadTrouble(gadWant, 1); return; }   // nothing back three times: try again in 5 minutes (the row says so)
+    gadAsk(gadWant, gadWantPart);
+    return;
+  }
+  if (gadRestUntil && (int32_t)(now - gadRestUntil) < 0) return;
+  for (int i = 0; i < uiGadCount; i++)
+    if (gadRows[i].state == 'r' && gadRows[i].have != gadRows[i].v) { gadWantTries = 0; gadAsk(i, 0); return; }
+}
+// The speaker gets a gadget's sound a little at a time (never more than ~0.1 s ahead), so a new sound cuts in almost at once.
+static void gadSoundLoop() {
+  if (!gadSoundN || !gadPcm || !playBuffer) return;
+  while (gadPcmAt < gadSoundN && xStreamBufferBytesAvailable(playBuffer) < 3200) {
+    int n = gadSoundN - gadPcmAt; if (n > 320) n = 320;
+    if (xStreamBufferSend(playBuffer, gadPcm + gadPcmAt, n * 2, 0) == 0) break;
+    gadPcmAt += n;
+  }
+  if (gadPcmAt >= gadSoundN) gadSoundN = 0;
+}
+// The motion chip while a gadget that shakes or tilts is open: the same axes auto-rotate uses (screen right, screen down), ~30 times a second.
+static void gadMotionLoop() {
+  static uint32_t lastPoll = 0, retryAt = 0;
+  if (!uiGadOn || !gadMotionWanted) return;
+  const uint32_t now = millis();
+  if (!imuOn) { if (now < retryAt) return; if (!imuStart()) { retryAt = now + 10000UL; return; } }
+  if (now - lastPoll < 33) return;
+  lastPoll = now;
+  int g[3];
+  if (!imuSample(g, imuBig)) return;
+  int right = -NEDDY_ROT_RIGHT_SIGN * g[NEDDY_ROT_RIGHT_AXIS], down = -NEDDY_ROT_DOWN_SIGN * g[NEDDY_ROT_DOWN_AXIS], face = g[NEDDY_IMU_UP_AXIS];
+  gadMotion(now, right, down, face);
+}
+// What the engine needs from the watch.
+static uint32_t gadHostNow() { return millis(); }
+static void gadHostPlay(const int16_t *pcm, int n) {
+  if (!PLAY_ANSWERS || speakerVolume <= 0) return;               // muted: silent, like the chime
+  if (voiceAt && millis() - voiceAt < 400) return;               // Neddy is saying the gadget's words: one stream never carries two sources
+  speakerWake();
+  gadPcm = pcm; gadPcmAt = 0; gadSoundN = n;
+  gadSoundLoop();
+}
+static void gadHostStop() { gadSoundN = 0; }
+static bool gadHostSay(const char *text) {
+  if (!wsUp) return false;
+  String m = "{\"type\":\"gadget.say\",\"text\":\"";
+  for (const char *p = text; *p; p++) {
+    if (*p == '"' || *p == '\\') m += '\\';
+    m += (*p < 32) ? ' ' : *p;
+  }
+  m += "\"}";
+  netText(m.c_str());
+  gadSaidAt = millis() | 1;
+  return true;
+}
+// A gadget that closes takes its sounds with it: its own sound stops, and words it asked Neddy to say stop too (here and at the server).
+static void gadQuiet() {
+  const bool said = gadSaidAt && millis() - gadSaidAt < 60000UL;
+  if (gadSoundN || said) { gadSoundN = 0; flushPlayback = true; }
+  if (said && wsUp) netText("{\"type\":\"gadget.say.stop\"}");
+  gadSaidAt = 0;
+}
+static void gadHostSave(const char *id, const char *data, int n) {
+  if (!gadFsOk || !gadIdOk(id) || !LittleFS.exists(gadPath("/g", id))) return;   // (a gadget deleted meanwhile leaves nothing behind)
+  File f = LittleFS.open(gadPath("/s", id), "w");
+  if (f) { f.write((const uint8_t *)data, n); f.close(); }
+}
+static int gadHostLoad(const char *id, char *buf, int max) {
+  if (!gadFsOk || !gadIdOk(id)) return 0;
+  File f = LittleFS.open(gadPath("/s", id), "r");
+  if (!f) return 0;
+  int n = f.read((uint8_t *)buf, max);
+  f.close();
+  return n > 0 ? n : 0;
+}
+static void gadHostMotion(bool on) { gadMotionWanted = on; }
+static void gadSendProblem(const char *id, int version, const char *what) {
+  String m = String("{\"type\":\"gadget.problem\",\"id\":\"") + id + "\",\"v\":" + version + ",\"what\":\"";
+  for (const char *p = what; *p; p++) { if (*p == '"' || *p == '\\') m += '\\'; m += (*p < 32) ? ' ' : *p; }
+  m += "\"}";
+  netText(m.c_str());
+}
+// A gadget that stopped while the watch was offline: what it said is kept (/p/<id>) and sent with the next list, so Neddy can still fix it.
+static void gadHostProblem(const char *id, int version, const char *what) {
+  LOGF("[gadgets] %s v%d stopped: %s\n", id, version, what);
+  if (wsUp) { gadSendProblem(id, version, what); return; }
+  if (!gadFsOk || !gadIdOk(id)) return;
+  File f = LittleFS.open(gadPath("/p", id), "w");
+  if (f) { f.printf("%d\n%s", version, what); f.close(); }
+}
+static void gadSendKeptProblems() {
+  if (!gadFsOk || !wsUp) return;
+  File dir = LittleFS.open("/p");
+  if (!dir) return;
+  char names[8][24]; int n = 0;
+  for (File f = dir.openNextFile(); f && n < 8; f = dir.openNextFile()) {
+    const char *base = strrchr(f.name(), '/'); base = base ? base + 1 : f.name();
+    if (gadIdOk(base)) {
+      String v = f.readStringUntil('\n'), what = f.readString();
+      gadSendProblem(base, v.toInt(), what.c_str());
+    }
+    snprintf(names[n++], sizeof(names[0]), "%s", base);
+    f.close();
+  }
+  dir.close();
+  for (int k = 0; k < n; k++) LittleFS.remove(gadPath("/p", names[k]));
+}
+static uint32_t gadHostRand() { return esp_random(); }
+// The UI's side: open a row's gadget (its program read from flash), pass touches, run a turn, close.
+static bool gadUiOpen(int i) {
+  if (!gadFsOk || !gadBuf || i < 0 || i >= uiGadCount) return false;
+  File f = LittleFS.open(gadPath("/g", uiGadItems[i].id), "r");
+  if (!f) { gadRows[i].have = 0; uiGadItems[i].state = gadStateOf(gadRows[i]); gadIndexSave(); return false; }
+  gadBufN = f.read(gadBuf, G_SCRIPT_MAX);
+  f.close();
+  if (gadWant >= 0) gadWant = -1;                                 // (a fetch in progress used the same buffer: it starts again later)
+  snprintf(gadTitle, sizeof(gadTitle), "%s", uiGadItems[i].title);   // ("This gadget stopped" says which to fix)
+  gadOpen(uiGadItems[i].id, gadRows[i].have, gadRows[i].colour, (const char *)gadBuf, gadBufN);
+  return gad.on;
+}
+static void gadUiTouch(uint32_t ms, bool down, int x, int y) { gadTouch(ms, down, x, y); }
+static int gadUiTick(uint32_t ms, bool all) {
+  if (gad.on) { gadTick(ms, all); if (!gad.on) gadQuiet(); }
+  return gad.on ? -1 : (gadClosedHow < 0 ? 0 : gadClosedHow);
+}
+static void gadUiClose(int how) { gadClose(how); gadQuiet(); }
+static bool gadUiBroken() { return gad.on && gad.broken; }
+// At start: the partition (formatted the first time), the list kept from last time, and the hooks.
+static void gadSetup() {
+  gadBuf = (uint8_t *)heap_caps_malloc(G_SCRIPT_MAX + 16, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  gadFsOk = LittleFS.begin(true, GAD_ROOT, 6, "gadgets");
+  if (gadFsOk) {
+    if (!LittleFS.exists("/g")) LittleFS.mkdir("/g");
+    if (!LittleFS.exists("/s")) LittleFS.mkdir("/s");
+    if (!LittleFS.exists("/p")) LittleFS.mkdir("/p");
+    gadIndexLoad();
+  }
+  uiGadNoStore = !gadFsOk;
+  LOGF("[gadgets] storage %s, %d kept\n", gadFsOk ? "ok" : "MISSING (install with partitions.csv)", uiGadCount);
+  gadHost = { gadHostNow, gadHostPlay, gadHostStop, gadHostSay, gadHostSave, gadHostLoad, gadHostMotion, gadHostProblem, gadHostRand };
+  uiGadH = { gadUiOpen, gadUiTouch, gadUiTick, gadUiClose, gadUiBroken };
 }
 
 static void startSocket() {
@@ -3018,7 +3341,7 @@ static void tourLoop() {
     return;
   }
   const bool talking = held || uiMode == UI_LISTEN || uiMode == UI_THINK || uiMode == UI_SPEAK;
-  const bool busy = talking || uiMenuOn() || uiCard.on || recState != RS_IDLE || pendingDo != DO_NONE || uiNoticeIntro || demoStep || uiTorch.on || uiAlarm.on;
+  const bool busy = talking || uiMenuOn() || uiCard.on || recState != RS_IDLE || pendingDo != DO_NONE || uiNoticeIntro || demoStep || uiTorch.on || uiAlarm.on || uiGadOn;
   uiTourTick(millis(), uiMode == UI_READY && mode == M_READY, busy, talking);
   if (uiTour.step == UI_TOUR_OFF) { tourFinish(true); return; }   // skipped on the hello screen
   if (uiTour.step == UI_TOUR_BYE) {                // "We did it!": his cheer, the notes, then the clock
@@ -3433,6 +3756,7 @@ void setup() {
   entranceRun();
   step("recorder");
   recInit();
+  gadSetup();
   step("main loop");
 }
 
@@ -4483,6 +4807,10 @@ void loop() {
   step("motion chip");
   rotateLoop();
   raiseLoop();
+  gadMotionLoop();
+  step("gadgets");
+  gadSoundLoop();
+  gadFetchLoop();
   step("recorder tick");
   recTick();
   step("buttons");

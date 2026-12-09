@@ -1050,3 +1050,14 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   lands on `/app`, which `python3 -m http.server` doesn't have (a blank 404 page and a 30 s timeout). Put a copy of
   the build's `index.html` at `<build>/app/index.html` before taking pictures.
 
+- **Gadgets on the watch (owner, 2026-12-09):** each gadget gets a small Lua program the watch runs itself (neddy_gadget.h, Lua 5.4
+  in PSRAM, an instruction-count hook for time limits, no pcall/load), written by the strong model from the phone version and checked
+  on the server in a real Lua (wasmoon) with a stand-in toolkit that measures text with the watch's own font widths, on both screens.
+  Anything the watch draws from a model must be checked against the watch's real numbers (fonts, safe box), and the C and TS lists of
+  names are compared by a test. A full-screen app on the watch needs the same give-way list as the flashlight (alarm, recording,
+  urgent heads-up, voice actions), its sounds must stop when it closes (including words it asked the server to say), and a screen
+  that reports a failure needs a delay before a tap dismisses it and a way to act on it there (the small button talks). A picture in
+  Help found a real bug (wrap split a word mid-letter): look at every render, and pick the sample so it reads right ("Ask again"
+  looked like a button). Words on a screen that tell people what to say ("fix it") need something behind them: the agent must be
+  able to tell what "it" is (the call's context names it) and the tool must do only what the words promise (watch_only leaves the
+  phone version alone). A number a device fetches by must change whenever the thing changes, even when the source version didn't.

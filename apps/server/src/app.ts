@@ -96,7 +96,7 @@ import {
 import { appDocument, goneDocument, MINI_APP_HEADER_POLICY } from "./mini-apps.ts";
 import { ModelChoices, SERVER_MODEL } from "./model-choices.ts";
 import { monitorChecks } from "./monitor-history.ts";
-import { ffmpegAvailable, ffmpegMp3 } from "./mp3.ts";
+import { decodePcm16k, ffmpegAvailable, ffmpegMp3 } from "./mp3.ts";
 import { Nearby } from "./nearby.ts";
 import { historyStepsEmail } from "./onboarding.ts";
 import { PastChats } from "./past-chats.ts";
@@ -587,8 +587,15 @@ export async function createApp(
   });
   // Notices are kept only for people with a watch (nobody else would ever see or clear them).
   const hasWatch = async (owner: string) => (await devices.list(owner).catch(() => [])).length > 0;
-  const wristNote = async (owner: string) =>
-    onScreenNote(await wristNotices.onScreen(owner).catch(() => undefined));
+  const wristNote = async (owner: string) => {
+    const notice = onScreenNote(await wristNotices.onScreen(owner).catch(() => undefined));
+    // "Fix it" said on the watch right after a gadget stopped there means that gadget.
+    const stopped = await gadgets.justStopped(owner).catch(() => undefined);
+    const gadget = stopped
+      ? `A gadget just stopped on their watch: “${stopped.title}” (id ${stopped.id}), saying “${stopped.what.slice(0, 120)}”. If they say “fix it”, it means this one: make_gadget with of ${stopped.id}, watch_only true, and ask “it stopped on the watch: ${stopped.what.slice(0, 120)}”.`
+      : "";
+    return [notice, gadget].filter(Boolean).join(" ");
+  };
   // Who the voice is and what it knows: the same for OpenAI's voice and our own.
   const liveContext = async (owner: string) => {
     const [identity, timeZone, about, memories, today, travel] = await Promise.all([
@@ -952,8 +959,27 @@ export async function createApp(
     notify: async (owner, title, body, key) => {
       await agent.notify(owner, title, body, undefined, key);
     },
+    // A watch version is made only for people with a watch (one more strong-model call a build).
+    hasWatch: async (owner) => (await devices.list(owner)).length > 0,
   });
   agent.gadgets = gadgets;
+  // Gadgets on the watch: the list when it connects and on every change, programs a part at a time, "stopped" reports, and a
+  // gadget's w.say in the person's call voice (our own voice service), decoded to the watch's 16 kHz samples.
+  deviceBridge.onGadgets({
+    list: (owner) => gadgets.watchList(owner),
+    part: (owner, id, version, part) => gadgets.watchPart(owner, id, version, part),
+    stopped: (owner, id, version, what) => gadgets.watchStopped(owner, id, version, what),
+    ensure: (owner) => gadgets.ensureWatch(owner),
+    ...(callVoices
+      ? {
+          say: async (owner: string, text: string) => {
+            const line = await callVoices.say(owner, text);
+            return decodePcm16k(new Uint8Array(line.body));
+          },
+        }
+      : {}),
+  });
+  gadgets.onWatchChange((owner) => deviceBridge.gadgetsChanged(owner));
   whereabouts.onReport((event) => placeReminders.seen(event));
   if (config.mode === "live")
     agent.nearby = new Nearby({

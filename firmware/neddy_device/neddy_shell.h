@@ -9,6 +9,8 @@
 //   Settings: one setting a page, swiped sideways: brightness, volume, dim after, screen off after, colour, battery saver,
 //     raise to wake, animation, what a double press of PWR does, phone only, and the Demo (PLAY DEMO: Neddy's moments, about 30 s).
 //     Every one can also be changed (or played) by asking Neddy.
+//   Gadgets (the sparkle icon, owner 2026-12-09): the person's gadgets as big rows, swiped up and down a page at a time; tap one to
+//     play it (neddy_gadget.h). One that isn't on the watch yet says why under its name (coming from Neddy, still being made, phone only).
 //   Watch face (the clock icon): each face full size; swipe sideways through Info, Analog, Neon and Neddy (his arms are the hands), tap to choose.
 //   Info: swiped up and down: battery, firmware and recording room; memory and the board; Wi-Fi (the one in use, how many are saved,
 //     and Add Wi-Fi, which opens the Wi-Fi setup to save another, such as a phone's hotspot); Phone (the link through the Neddy watch
@@ -21,7 +23,7 @@
 enum { UI_SET_ANIM = 1, UI_SET_FACE = 2, UI_SET_VOLUME = 3, UI_SET_BRIGHT = 4, UI_SET_DIM = 5, UI_SET_OFF = 6, UI_SET_ACCENT = 7,
        UI_SET_SAVER = 8, UI_SET_RAISE = 9, UI_SET_DOUBLE = 10, UI_SET_ROTATE = 11, UI_SET_PHONE = 12 };
 enum { UI_ACT_RESTART = 1, UI_ACT_ADDWIFI = 2, UI_ACT_POWEROFF = 4, UI_ACT_DEMO = 5 };   // (3 was LINK A PHONE, gone since 2026-12-08)
-enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO, UI_SHL_FACE };
+enum { UI_SHL_HOME, UI_SHL_REC, UI_SHL_SET, UI_SHL_INFO, UI_SHL_FACE, UI_SHL_GAD };
 static int uiShl = UI_SHL_HOME, uiShlPage = 0;
 
 static int uiDoublePress = 0;                    // a double press of PWR: 0 starts a recording (the mode used last), 1 talks hands-free, 2 nothing
@@ -34,10 +36,11 @@ static bool uiShellHome() { return uiMenuOn() && uiShl == UI_SHL_HOME; }
 
 // ---- where the launcher's icons go: the battery at the top, seven icons along the bottom arc (a circle on the round screen, an
 // oval on the rectangle), like the reference: weather, watch face, next meeting, record, settings, info, screen off.
-// The flashlight (owner, 2026-12-08) sits beside the battery at the top.
-enum { UI_L_BATTERY, UI_L_WEATHER, UI_L_FACE, UI_L_MEETING, UI_L_RECORD, UI_L_SETTINGS, UI_L_INFO, UI_L_OFF, UI_L_TORCH, UI_L_N };
-static const float UI_L_ANGLES[UI_L_N] = { -110, 190, 156.67f, 123.33f, 90, 56.67f, 23.33f, -10, -70 };
-static const int UI_L_ICONS[UI_L_N] = { UI_IC_INFO, UI_IC_CLOUDSUN, UI_IC_CLOCK, UI_IC_CALENDAR, UI_IC_MIC, UI_IC_SLIDERS, UI_IC_INFO, UI_IC_SCREENOFF, UI_IC_TORCH };
+// The flashlight (owner, 2026-12-08) sits right of the battery at the top, gadgets (2026-12-09) left of it: the three 35 degrees apart,
+// so the flashlight stays clear of the round watch's BACK mark (by the big button, at about -40 degrees).
+enum { UI_L_BATTERY, UI_L_WEATHER, UI_L_FACE, UI_L_MEETING, UI_L_RECORD, UI_L_SETTINGS, UI_L_INFO, UI_L_OFF, UI_L_TORCH, UI_L_GADGETS, UI_L_N };
+static const float UI_L_ANGLES[UI_L_N] = { -100, 190, 156.67f, 123.33f, 90, 56.67f, 23.33f, -10, -65, -135 };
+static const int UI_L_ICONS[UI_L_N] = { UI_IC_INFO, UI_IC_CLOUDSUN, UI_IC_CLOCK, UI_IC_CALENDAR, UI_IC_MIC, UI_IC_SLIDERS, UI_IC_INFO, UI_IC_SCREENOFF, UI_IC_TORCH, UI_IC_SPARKLE };
 static void uiLauncherPos(int i, float *x, float *y) {
   float a = UI_L_ANGLES[i] * 0.0174533f;
 #if NEDDY_ROUND
@@ -436,8 +439,148 @@ static void uiFacePick(uint32_t ms) {
   }
 }
 
+// ---- the Gadgets list: big rows (a coloured tile with the first letter, the name, and a note when it can't play on the watch yet),
+// a page at a time, swiped up and down. Rows sit inside the round screen's circle (each as wide as the circle allows at its height).
+#define UI_GAD_ROWS (NEDDY_ROUND ? 3 : 4)
+#define UI_GAD_ROW_H (NEDDY_ROUND ? 86 : 92)
+#define UI_GAD_ROW_GAP (NEDDY_ROUND ? 10 : 12)
+#define UI_GAD_TILE (NEDDY_ROUND ? 56 : 64)
+static int uiGadPage = 0;
+static int uiGadPages() { int n = (uiGadCount + UI_GAD_ROWS - 1) / UI_GAD_ROWS; return n < 1 ? 1 : n; }
+static int uiGadRowTop(int i) {
+  const int total = UI_GAD_ROWS * UI_GAD_ROW_H + (UI_GAD_ROWS - 1) * UI_GAD_ROW_GAP;
+  return ((UI_H - total) / 2 + (NEDDY_ROUND ? 6 : 16) + i * (UI_GAD_ROW_H + UI_GAD_ROW_GAP)) & ~1;
+}
+// A row's left and right edges (even, for the screen). Only the right end keeps clear of what's on the right (the page dots, and on
+// the round watch BACK by the big button), so names keep the width of the left side.
+static void uiGadRowSpan(int i, int *l, int *r) {
+  int t = uiGadRowTop(i);
+  const bool middle = NEDDY_ROUND && t < UI_CY && t + UI_GAD_ROW_H > UI_CY;      // the row beside the page dots (round: on the right edge)
+  const bool top = NEDDY_ROUND && t < UI_CY - 100;                                 // the round top row: well clear of BACK (by the big button)
+  const int lm = NEDDY_ROUND ? 20 : 16;
+  const int rm = NEDDY_ROUND ? (middle ? 36 : top ? 40 : 20) : (uiGadPages() > 1 ? 40 : 16);
+  *l = (UI_CX - uiHalfBand(t, t + UI_GAD_ROW_H, lm)) & ~1;
+  *r = (UI_CX + uiHalfBand(t, t + UI_GAD_ROW_H, rm)) & ~1;
+}
+// Why a row can't play yet, in words that stay true offline (a watch with no connection never says it's "getting" anything).
+// A row that was tapped says what to do about it instead, for a moment.
+static const char *uiGadNote(const UiGadItem &g, bool lit) {
+  switch (g.state) {
+    case UI_GAD_GETTING: return uiNet == UI_NET_OK ? "Getting it from Neddy..." : "Arrives when connected";
+    case UI_GAD_STUCK: return uiNet != UI_NET_OK ? "Arrives when connected" : lit ? "It tries again soon" : "Couldn't get it yet";
+    case UI_GAD_FULL: return lit ? "Delete one in the app" : "No room on the watch";
+    case UI_GAD_MAKING: return "Being made...";
+    case UI_GAD_WAITING: return "Waiting its turn...";
+    case UI_GAD_PHONE: return lit ? "Ask Neddy to make it work" : "Phone only for now";
+    default: return "";
+  }
+}
+static bool uiLightColour(uint16_t c) { return 0.299f * ((c >> 11) * 8) + 0.587f * (((c >> 5) & 63) * 4) + 0.114f * ((c & 31) * 8) > 153; }
+static void uiDrawGadgets() {
+  uiTopTitle("GADGETS", UI_LABEL);
+  if (uiGadNoStore) {                               // (an install without the gadgets partition: nothing can be kept)
+    uiIcon(UI_IC_SPARKLE, UI_CX - 6, UI_CY - 76, 84, UI_GREY);
+    uiTextCentered(NFONT_TITLE, UI_CY - 6, "No gadget storage", UI_WHITE);
+    uiTextCentered(NFONT_MID, UI_CY + 48, "Install the watch's", UI_LABEL);
+    uiTextCentered(NFONT_MID, UI_CY + 82, "software again over USB", UI_LABEL);
+    return;
+  }
+  if (uiGadCount == 0) {
+    uiIcon(UI_IC_SPARKLE, UI_CX - 6, UI_CY - 76, 84, uiAcc());
+    const bool online = uiNet == UI_NET_OK;
+    if (!uiGadKnown || !online) {
+      uiTextCentered(NFONT_TITLE, UI_CY - 6, online ? "Getting them..." : "Not here yet", UI_WHITE);
+      uiTextCentered(NFONT_MID, UI_CY + 48, online ? "Your gadgets come" : "They come from Neddy", UI_LABEL);
+      uiTextCentered(NFONT_MID, UI_CY + 82, online ? "from Neddy" : "when the watch connects", UI_LABEL);
+    } else {
+      uiTextCentered(NFONT_TITLE, UI_CY - 6, "No gadgets yet", UI_WHITE);
+      uiTextCentered(NFONT_MID, UI_CY + 48, "Hold the " BTN_TALK " and say", UI_LABEL);
+      uiTextCentered(NFONT_MID, UI_CY + 82, "\"Make me a Magic 8-Ball\"", UI_WHITE);
+    }
+    return;
+  }
+  if (uiShlPage >= uiGadPages()) uiShlPage = uiGadPages() - 1;
+  const uint16_t card = uiRgb(30, 31, 38);
+  // One name size for the whole page: the big one only if every name on it fits (rows of mixed sizes look like one is selected).
+  bool allFit = true;
+  for (int i = 0; i < UI_GAD_ROWS; i++) {
+    const int idx = uiShlPage * UI_GAD_ROWS + i;
+    if (idx >= uiGadCount) break;
+    int left, right; uiGadRowSpan(i, &left, &right);
+    const int textX = left + 14 + UI_GAD_TILE + 14, textW = right - 16 - textX;
+    if (uiTextWidth(NFONT_BODY, uiGadItems[idx].title) > textW) allFit = false;
+  }
+  const NeddyFont &nf = allFit ? NFONT_BODY : NFONT_MID;
+  for (int i = 0; i < UI_GAD_ROWS; i++) {
+    const int idx = uiShlPage * UI_GAD_ROWS + i;
+    if (idx >= uiGadCount) break;
+    const UiGadItem &g = uiGadItems[idx];
+    const bool ready = g.state == UI_GAD_READY;
+    int left, right; uiGadRowSpan(i, &left, &right);
+    const int top = uiGadRowTop(i), cy = top + UI_GAD_ROW_H / 2, half = (right - left) / 2, mid = left + half;
+    const int tile = UI_GAD_TILE, tileX = left + 14 + tile / 2;
+    const uint16_t tileCol = ready ? g.colour : uiBlend(g.colour, UI_GREY, 0.6f);
+    const bool lit = idx == uiGadSaidRow && uiGadSaidAt && uiNowMs < uiGadSaidAt;   // tapped but can't play: the row lights up with its note
+    const uint16_t rowCard = lit ? uiBlend(card, uiAcc(), 0.18f) : card;
+    uiShClear();
+    uiShAdd(UI_SH_BOX, mid, cy, half, UI_GAD_ROW_H / 2, 26, 0, rowCard);
+    uiShAdd(UI_SH_BOX, tileX, cy, tile / 2, tile / 2, 16, 0, tileCol);
+    uiShPaint(left - 2, top - 2, 2 * half + 4, UI_GAD_ROW_H + 4);
+    char first[2] = { g.title[0] ? (char)(g.title[0] >= 'a' && g.title[0] <= 'z' ? g.title[0] - 32 : g.title[0]) : '?', 0 };
+    uiBg = tileCol;
+    uiText(NFONT_TITLE, tileX - uiTextWidth(NFONT_TITLE, first) / 2, cy - NFONT_TITLE.h / 2, first, uiLightColour(tileCol) ? uiRgb(18, 20, 24) : UI_WHITE);
+    const int textX = left + 14 + tile + 14, textW = right - 16 - textX;
+    char name[40]; uiFit(name, sizeof(name), nf, g.title, textW);
+    const char *note = uiGadNote(g, lit);
+    uiBg = rowCard;
+    if (note[0]) {
+      uiText(nf, textX, cy - nf.h + 2, name, ready ? UI_WHITE : uiRgb(176, 180, 186));   // the name stays the brighter line
+      char n2[40]; uiFit(n2, sizeof(n2), NFONT_SMALL, note, textW);
+      uiText(NFONT_SMALL, textX, cy + 8, n2, lit ? UI_WHITE : UI_GREY);
+    } else if (uiTextWidth(nf, g.title) > textW) {      // a long name with no note takes both lines, broken at a space ("Whoopee / Cushion")
+      char one[40]; int cut = 0;
+      for (int k = 0; g.title[k] && k < 39; k++) {
+        if (g.title[k] != ' ') continue;
+        memcpy(one, g.title, k); one[k] = 0;
+        if (uiTextWidth(nf, one) <= textW) cut = k; else break;
+      }
+      if (cut > 0) {
+        memcpy(one, g.title, cut); one[cut] = 0;
+        char two[40]; uiFit(two, sizeof(two), nf, g.title + cut + 1, textW);
+        uiText(nf, textX, cy - nf.h + 2, one, UI_WHITE);
+        uiText(nf, textX, cy + 2, two, UI_WHITE);
+      } else {
+        uiText(nf, textX, cy - nf.h / 2, name, UI_WHITE);
+      }
+    } else {
+      uiText(nf, textX, cy - nf.h / 2, name, UI_WHITE);
+    }
+    uiBg = UI_BLACK;
+  }
+  if (uiGadPages() > 1) { uiShClear(); uiPageDotsAdd(uiGadPages(), uiShlPage, true); uiShPaintAll(); }
+}
+static void uiGadListOpen(uint32_t ms) {
+  uiShl = UI_SHL_GAD;
+  uiShlPage = uiGadPage < uiGadPages() ? uiGadPage : uiGadPages() - 1;
+  uiStartCard(ms, UI_CARD_MENU);
+}
+static void uiGadTap(uint32_t ms, int x, int y) {
+  if (uiNearBigButtonMark(x, y, 60)) return;        // (a press aimed at BACK beside the big button isn't a row)
+  for (int i = 0; i < UI_GAD_ROWS; i++) {
+    const int idx = uiShlPage * UI_GAD_ROWS + i;
+    if (idx >= uiGadCount) break;
+    const int top = uiGadRowTop(i);
+    int left, right; uiGadRowSpan(i, &left, &right);
+    if (y < top - UI_GAD_ROW_GAP / 2 || y >= top + UI_GAD_ROW_H + UI_GAD_ROW_GAP / 2 || x < left - 10 || x > right + 10) continue;
+    if (uiGadItems[idx].state == UI_GAD_READY) { uiGadPage = uiShlPage; uiGadStart(ms, idx); }
+    else { uiGadSaidRow = idx; uiGadSaidAt = ms + 2500; uiAll = true; }   // it can't play yet: the row and its note light up (2.5 s)
+    return;
+  }
+}
+
 static void uiShellDraw() {
   if (uiShl == UI_SHL_FACE) { uiDrawFacePicker(); return; }
+  if (uiShl == UI_SHL_GAD) { uiDrawGadgets(); return; }
   if (uiShl == UI_SHL_HOME) uiDrawLauncher();
   else if (uiShl == UI_SHL_REC) uiDrawRecPage();
   else if (uiShl == UI_SHL_SET) uiDrawSettings();
@@ -475,6 +618,7 @@ static void uiPwrDouble(uint32_t ms) {
 static void uiPwrPress(uint32_t ms) {
   if (uiAlarm.on) { uiPwrFirst = 0; uiAlarmEnd(ms, UI_ALARM_SNOOZED); return; }   // an alarm ringing: the big button snoozes it
   if (uiTorch.on) { uiPwrFirst = 0; uiTorchOff(ms); return; }   // the flashlight: the big button turns it off, and nothing else
+  if (uiGadOn) { uiPwrFirst = 0; uiGadEnd(ms, 0); return; }     // a gadget: back to the list
   if (uiDoublePress == 2 || (uiMenuOn() && uiShl != UI_SHL_HOME)) { uiPwrFirst = 0; uiPwrSingle(ms); return; }
   if (uiPwrFirst && ms - uiPwrFirst < UI_PWR_DOUBLE_MS) { uiPwrFirst = 0; uiPwrDouble(ms); return; }
   uiPwrFirst = ms ? ms : 1;
@@ -506,6 +650,11 @@ static bool uiBoot(uint32_t ms, bool down) {
   if (uiAlarmBoot(ms, down)) { uiBootDown = down; uiBootTalking = false; uiBootTapAt = 0; return false; }   // an alarm ringing: never talk
   if (uiTorch.on && down && !uiBootDown) { uiTorchOff(ms); uiTorch.bootHeld = true; }   // the flashlight: the small button turns it off
   if (uiTorch.bootHeld) { if (!down) uiTorch.bootHeld = false; uiBootDown = down; return false; }   // (and that press doesn't talk)
+  if (uiGadOn && down && !uiBootDown) {            // a gadget: the small button goes back to the list too
+    if (uiGadH.broken && uiGadH.broken()) uiGadEnd(ms, 2);   // ...except on "This gadget stopped": it closes and the hold talks ("fix it")
+    else { uiGadEnd(ms, 0); uiGadBootHeld = true; }
+  }
+  if (uiGadBootHeld) { if (!down) uiGadBootHeld = false; uiBootDown = down; return false; }
   if (down && !uiBootDown) { uiBootDownAt = ms; if (uiIdleOn || uiScreenOff || uiDimmed) uiWokeByPerson(ms); uiActivity(ms); }
   if (down && !uiBootTalking && ms - uiBootDownAt >= UI_BOOT_HOLD_MS) { uiBootTalking = true; uiBootTapAt = 0; }
   if (!down && uiBootDown) {
@@ -642,6 +791,7 @@ static void uiLauncherTap(uint32_t ms, int x, int y) {
       case UI_L_RECORD: uiShellGo(UI_SHL_REC, uiRecMode); return;
       case UI_L_OFF: uiScreenOffSoon(ms); return;
       case UI_L_TORCH: uiTorchOn(ms); return;
+      case UI_L_GADGETS: uiShellGo(UI_SHL_GAD, uiGadPage < uiGadPages() ? uiGadPage : 0); return;
       case UI_L_FACE: uiShellGo(UI_SHL_FACE, uiFace < UI_FACES ? uiFace : 0); return;   // the face picker, starting on the face in use
       case UI_L_MEETING: uiShowNextMeeting(ms); return;
       case UI_L_WEATHER:
@@ -751,10 +901,14 @@ static void uiShellTouch(uint32_t ms, bool down, int x, int y) {
       } else if (ady >= UI_SWIPE && ady * 2 > adx * 3 && uiShl == UI_SHL_INFO) {
         int p = uiShlPage + (dy < 0 ? 1 : -1);
         if (p >= 0 && p < UI_INFO_N) uiShellGo(uiShl, p);
+      } else if (ady >= UI_SWIPE && ady * 2 > adx * 3 && uiShl == UI_SHL_GAD) {
+        int p = uiShlPage + (dy < 0 ? 1 : -1);
+        if (p >= 0 && p < uiGadPages()) { uiGadPage = p; uiShellGo(uiShl, p); }
       } else if (adx < UI_SLOP && ady < UI_SLOP && ms - uiSt.at < UI_TAP_MS) {
         if (uiShl == UI_SHL_HOME) uiLauncherTap(ms, uiSt.x0, uiSt.y0);
         else if (uiShl == UI_SHL_SET) uiSettingsTap(uiSt.x0, uiSt.y0);
         else if (uiShl == UI_SHL_FACE) uiFaceTap(ms, uiSt.x0, uiSt.y0, uiSt.samples, uiSt.at);
+        else if (uiShl == UI_SHL_GAD) uiGadTap(ms, uiSt.x0, uiSt.y0);
         else if (uiOnAddWifi(uiSt.x0, uiSt.y0) && uiOut.action) { uiClearCard(); uiOut.action(UI_ACT_ADDWIFI); }
       }
     }

@@ -83,6 +83,10 @@ function fromHex(hex: unknown): string | null {
 export const DEVICE_AUDIO_PATH = "/api/device/audio";
 /** Control messages a device may send; anything else is ignored. */
 const FROM_DEVICE = new Set([
+  "gadget.get",
+  "gadget.say",
+  "gadget.problem",
+  "gadget.say.stop",
   "ptt.start",
   "ptt.end",
   "session.close",
@@ -140,6 +144,26 @@ interface Connection {
   noticeOn?: string;
   /** No new notice before this (a "Turned off" card is being read). */
   noticeHoldUntil?: number;
+  /** When a gadget last asked Neddy to say something (one line a second at most). */
+  gadgetSaidAt?: number;
+  /** A gadget's line being sent to the watch (stopped when a newer one comes or a call starts). */
+  gadgetVoice?: { stop: () => void };
+}
+
+/** What the watch needs from gadgets (gadgets/gadgets.ts): its list, the programs a part at a time, and where problems go. */
+export interface WatchGadgetsLink {
+  list(owner: string): Promise<unknown[]>;
+  part(
+    owner: string,
+    id: string,
+    version: number,
+    part: number,
+  ): Promise<{ hex: string; of: number } | undefined>;
+  stopped(owner: string, id: string, version: number, what: string): Promise<void>;
+  /** Older gadgets get their watch version (a few a day) once a watch connects. */
+  ensure(owner: string): void;
+  /** A gadget's line in Neddy's own call voice, as 16 kHz mono 16-bit samples (undefined when the voice isn't there). */
+  say?(owner: string, text: string): Promise<Uint8Array | undefined>;
 }
 
 function frameBytes(data: RawData): Uint8Array {
@@ -174,6 +198,66 @@ export class DeviceBridge {
   ) {
     this.linkKeyFor = hook;
     this.linkSent = sent;
+  }
+  /** Gadgets on the watch (owner, 2026-12-09): the list when it connects and whenever it changes; programs on request. */
+  private gadgets?: WatchGadgetsLink;
+  onGadgets(link: WatchGadgetsLink) {
+    this.gadgets = link;
+  }
+  /** Sends a person's gadget list to each of their watches (a new gadget, a new version, a deletion). */
+  gadgetsChanged(owner: string) {
+    for (const connection of this.connections.values())
+      if (connection.owner === owner) void this.pushGadgets(connection);
+  }
+  private async pushGadgets(connection: Connection) {
+    if (!this.gadgets) return;
+    try {
+      const items = await this.gadgets.list(connection.owner);
+      this.sendText(connection, { type: "gadgets", items });
+    } catch {
+      // The watch keeps the list it has; it hears again on the next change or connection.
+    }
+  }
+  private async gadgetPart(connection: Connection, id: string, version: number, part: number) {
+    const found = await this.gadgets
+      ?.part(connection.owner, id, version, part)
+      .catch(() => undefined);
+    this.sendText(
+      connection,
+      found
+        ? { type: "gadget.part", id, v: version, part, of: found.of, hex: found.hex }
+        : { type: "gadget.part", id, v: version, part, gone: 1 },
+    );
+  }
+  /** A gadget's w.say: the line in Neddy's voice, sent to the watch at the pace it plays (never during a call). */
+  private async gadgetSay(connection: Connection, text: string) {
+    if (!this.gadgets?.say || connection.call) return;
+    const now = this.now();
+    if (connection.gadgetSaidAt && now - connection.gadgetSaidAt < 800) return; // (the watch allows 1.2 s: room for jitter)
+    connection.gadgetSaidAt = now;
+    const pcm = await this.gadgets.say(connection.owner, text).catch(() => undefined);
+    if (!pcm?.length || connection.call || connection.ws.readyState !== 1) return;
+    connection.gadgetVoice?.stop();
+    const CHUNK = 3200; // 100 ms
+    let at = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+    connection.gadgetVoice = { stop };
+    const send = () => {
+      if (stopped || connection.call || connection.ws.readyState !== 1) return;
+      // A little ahead to start (no gap at the beginning), then about as fast as it plays.
+      for (let n = 0; n < (at === 0 ? 3 : 1) && at < pcm.length; n++, at += CHUNK)
+        connection.ws.send(pcm.subarray(at, Math.min(at + CHUNK, pcm.length)), { binary: true });
+      if (at < pcm.length) {
+        timer = setTimeout(send, 90);
+        timer.unref?.();
+      } else if (connection.gadgetVoice?.stop === stop) connection.gadgetVoice = undefined;
+    };
+    send();
   }
   /** The alarms a watch keeps and rings itself (alarms.ts): sent when it connects and whenever they change. */
   private alarmsFor?: (owner: string) => Promise<unknown[]>;
@@ -356,6 +440,8 @@ export class DeviceBridge {
     this.sendLink(connection);
     this.sendAlarms(connection);
     void this.pushIdle(connection);
+    void this.pushGadgets(connection);
+    this.gadgets?.ensure(owner);
     // What Neddy said while the watch slept (Wi-Fi off) shows now that it's awake, and anything it still
     // shows from before that was answered elsewhere or ran out meanwhile goes (notice.sync names the current one).
     void this.syncNotice(connection);
@@ -560,6 +646,36 @@ export class DeviceBridge {
     const type = typeof event.type === "string" ? event.type : "";
     if (!FROM_DEVICE.has(type)) return;
     if (type === "ping") return this.sendText(connection, { type: "pong" });
+    if (type === "gadget.get") {
+      const g = event as { id?: unknown; v?: unknown; part?: unknown };
+      const id = typeof g.id === "string" && /^[0-9a-f]{8,20}$/.test(g.id) ? g.id : "";
+      const v = typeof g.v === "number" ? g.v : -1;
+      const part = typeof g.part === "number" ? g.part : -1;
+      if (id && v >= 0 && part >= 0 && part < 64) void this.gadgetPart(connection, id, v, part);
+      return;
+    }
+    if (type === "gadget.say") {
+      const text =
+        typeof (event as { text?: unknown }).text === "string"
+          ? String((event as { text: string }).text)
+              .slice(0, 200)
+              .trim()
+          : "";
+      if (text) void this.gadgetSay(connection, text);
+      return;
+    }
+    if (type === "gadget.say.stop") {
+      connection.gadgetVoice?.stop(); // the gadget closed: its line stops too
+      connection.gadgetVoice = undefined;
+      return;
+    }
+    if (type === "gadget.problem") {
+      const g = event as { id?: unknown; v?: unknown; what?: unknown };
+      const id = typeof g.id === "string" && /^[0-9a-f]{8,20}$/.test(g.id) ? g.id : "";
+      if (id && typeof g.v === "number" && typeof g.what === "string")
+        void this.gadgets?.stopped(connection.owner, id, g.v, g.what).catch(() => undefined);
+      return;
+    }
     if (type === "link.ok") {
       // The watch saved its phone link key (it says the key's id): the key before it can stop working.
       const key = connection.linkKey;
@@ -755,6 +871,7 @@ export class DeviceBridge {
       const socket = voice.audioSocket(connection.owner, sessionId);
       const call: Call = { id: sessionId, socket, open: false, ended: false };
       connection.call = call;
+      connection.gadgetVoice?.stop(); // (a gadget's line never talks over a call)
       // The weather (and any other card) the agent looks up while they talk: drawn on the device's screen.
       call.unwatch = voice.watchCards?.(connection.owner, sessionId, (card) =>
         this.sendText(connection, { type: "card", ...deviceWire(card) }),

@@ -24,6 +24,9 @@ The Help guide's picture of the watch's own screens (topic "watch-screens"), mad
   button and say hi, 3 press the big button, 4 We did it!
   With "alarms" it makes watch-alarms-{light,dark}.webp (topic "alarms"), from the plain round build: 1 an alarm ringing, 2 HOLD TO STOP
   half held.
+  With "gadgets" it makes watch-gadgets-{light,dark}.webp (topic "watch-gadgets") from the gadget test's round frames
+  (firmware/tools/gadget_test.cpp, built with -DNEDDY_ROUND=1 and run with a folder): 1 the menu's sparkle icon, 2 the Gadgets list,
+  3 a gadget playing, 4 the Magic 8-Ball's answer.
 """
 import os, sys
 from PIL import Image, ImageDraw, ImageFont
@@ -37,14 +40,16 @@ NOTICES = KIND == 'notices'
 MOMENTS = KIND == 'moments'
 TOUR = KIND == 'tour'
 ALARMS = KIND == 'alarms'
-SCREENS = (['t1_hello', 't2_talk', 't4_menu', 't6_bye'] if TOUR else
+GADGETS = KIND == 'gadgets'
+SCREENS = (['launcher-round', 'list-round', 'playing-round', 'eightball-ui-round'] if GADGETS else
+           ['t1_hello', 't2_talk', 't4_menu', 't6_bye'] if TOUR else
            ['al1_ringing', 'al2_holding'] if ALARMS else
            ['n_notice_paper', 'n_notice_paper_short'] if NOTICES else
            ['e_entrance_1500', 'g_goodbye_2850', 'b_battery_1110', 'b_battery_6400', 'c_tea_1700', 'c_full_1200', 'n_notice_intro_2120', 'n_notice_paper', 'p11_setting'] if MOMENTS else
            ['q2_info', 'w6_add_join', 's6b_no_wifi', 's6e_rec_saved'] if WIFI else
            ['q3d_info_phone_none', 'q3b_info_phone_linked', 'p_phone_only_on', 's6e_phone_only_waiting'] if KIND == 'phone' else
            ['m1_launcher', 'n2_record_2', 'p0_setting', 'q0_info', 'p1_face_picker', 'f3b_neddy_1010', 'q3a_actions', 'q4_screen_off_notice'])   # the numbers, in order
-NAME = 'watch-alarms' if ALARMS else 'watch-tour' if TOUR else 'watch-moments' if MOMENTS else 'watch-notices' if NOTICES else 'watch-wifi' if WIFI else 'watch-phone' if KIND == 'phone' else 'watch-screens'
+NAME = 'watch-gadgets' if GADGETS else 'watch-alarms' if ALARMS else 'watch-tour' if TOUR else 'watch-moments' if MOMENTS else 'watch-notices' if NOTICES else 'watch-wifi' if WIFI else 'watch-phone' if KIND == 'phone' else 'watch-screens'
 BLUE = (20, 115, 200)                                               # the marks' blue (scripts/help-shots.mjs)
 W, GAP, PAD = 720, 20, 20
 COLS = 3 if MOMENTS else 2

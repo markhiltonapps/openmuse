@@ -119,3 +119,56 @@ export const ffmpegMp3: Mp3Encoder = async (parts, title) => {
     await rm(directory, { recursive: true, force: true }).catch(() => undefined);
   }
 };
+
+/**
+ * Any sound ffmpeg can read (a voice line's MP3 or WAV) as 16 kHz mono 16-bit samples, the watch's own speaker format (gadgets'
+ * w.say). Undefined when ffmpeg isn't there or can't read it.
+ */
+export function decodePcm16k(sound: Uint8Array): Promise<Uint8Array | undefined> {
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(
+        "ffmpeg",
+        [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-i",
+          "pipe:0",
+          "-f",
+          "s16le",
+          "-ac",
+          "1",
+          "-ar",
+          "16000",
+          "pipe:1",
+        ],
+        {
+          stdio: ["pipe", "pipe", "ignore"],
+        },
+      );
+    } catch {
+      resolve(undefined);
+      return;
+    }
+    const out: Buffer[] = [];
+    let size = 0;
+    const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
+    timer.unref();
+    child.stdout?.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= 16_000 * 2 * 60) out.push(chunk); // a minute at most: a line is a few seconds
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 && out.length ? new Uint8Array(Buffer.concat(out)) : undefined);
+    });
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(Buffer.from(sound));
+  });
+}

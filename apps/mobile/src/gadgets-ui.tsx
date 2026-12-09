@@ -1,4 +1,14 @@
-import { Link2, Link2Off, Pencil, Play, Plus, Share2, Trash2, Wand2 } from "lucide-react-native";
+import {
+  Link2,
+  Link2Off,
+  Pencil,
+  Play,
+  Plus,
+  Share2,
+  Trash2,
+  Wand2,
+  Watch,
+} from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -43,8 +53,51 @@ export interface GadgetView {
   ready: boolean;
   shared: boolean;
   updatedAt: string;
+  /** Only for people with a watch: whether this gadget also plays there (its own small version), and what it said if it stopped. */
+  watch?: { state: "ready" | "building" | "failed"; stopped?: string };
 }
 type Full = GadgetView & { document?: string; link: string | null };
+
+/** One line about the watch version (people with a watch): there too, still being made, phone only, or stopped there. */
+function OnTheWatch({
+  watch,
+  agent,
+  onFix,
+}: {
+  watch: NonNullable<GadgetView["watch"]>;
+  agent: string;
+  /** stopped: what the watch said when it stopped; empty when its watch version never worked. */
+  onFix: (stopped: string) => void;
+}) {
+  const failed = !watch.stopped && watch.state === "failed";
+  const words = watch.stopped
+    ? "It stopped working on your watch."
+    : watch.state === "ready"
+      ? "Ready for your watch too: open its menu and tap the sparkle."
+      : watch.state === "building"
+        ? "Making the watch version…"
+        : "This one plays on the phone only for now.";
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Watch size={18} color={colors.muted} />
+        <Text style={[s.muted, { flex: 1 }]}>{words}</Text>
+      </View>
+      {(!!watch.stopped || failed) && (
+        <Button
+          small
+          icon={Wand2}
+          style={{ alignSelf: "flex-start" }}
+          onPress={() => onFix(watch.stopped ?? "")}
+        >
+          {failed
+            ? `Ask ${agent} to make it work on the watch`
+            : `Ask ${agent} to fix it on the watch`}
+        </Button>
+      )}
+    </View>
+  );
+}
 
 /** Ideas for an empty card: each puts a whole request in the message box, to change before sending. */
 export const GADGET_IDEAS = [
@@ -833,6 +886,19 @@ export function GadgetSheet({
                 {`Ask ${agent} to fix it`}
               </Button>
             </View>
+          )}
+          {!!gadget.watch && gadget.ready && (
+            <OnTheWatch
+              watch={gadget.watch}
+              agent={agent}
+              onFix={(stopped) =>
+                say(
+                  stopped
+                    ? `Fix my ${gadget.title} on the watch. It said: “${stopped}”`
+                    : `Make my ${gadget.title} work on my watch.`,
+                )
+              }
+            />
           )}
           {gadget.ready && (
             <View style={{ gap: 10 }}>

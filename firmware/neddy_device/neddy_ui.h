@@ -1512,7 +1512,9 @@ struct UiRec {
 };
 static UiRec uiRec;
 #define UI_REC_DIM_MS 20000
+static void uiGadEnd(uint32_t ms, int how);
 static void uiRecRun(uint32_t ms, uint32_t elapsed, uint32_t left, int usedPct) {
+  if (uiRec.state != UI_RECS_RUN) uiGadEnd(ms, 2);   // a recording (asked by voice or from the app) takes the screen from a gadget
   if (uiRec.state != UI_RECS_RUN) { memset(&uiRec, 0, sizeof(uiRec)); uiRec.state = UI_RECS_RUN; uiRec.full = true; uiRec.lastTouch = ms; }
   if (uiRec.elapsed != elapsed || uiRec.left != left || uiRec.usedPct != usedPct) uiRec.dirty = true;
   uiRec.elapsed = elapsed; uiRec.left = left; uiRec.usedPct = usedPct;
@@ -1833,6 +1835,61 @@ static void uiLook(uint32_t ms, int x, int y) { uiLookX = x; uiLookY = y; uiLook
 // The sketch calls this when talking ended (the button, the time limit), so a hold or hands-free talk lets go.
 static void uiTouchTalkEnded() { uiTouchTalk = false; uiTchLatched = false; }
 
+// ---- gadgets (owner, 2026-12-09): toys made from a sentence ("a whoopee cushion"), run on the watch by neddy_gadget.h, which draws
+// them. Here: the list the menu shows, and who owns the screen. A gadget owns the whole screen like the flashlight: either button
+// leaves it (back to the Gadgets list; the press does nothing else), anything that must take the screen (an alarm, a recording, the
+// flashlight, an urgent heads-up) closes it first, other heads-ups wait, and it closes by itself after 3 minutes unused.
+enum { UI_GAD_READY, UI_GAD_GETTING, UI_GAD_PHONE, UI_GAD_MAKING, UI_GAD_WAITING, UI_GAD_STUCK, UI_GAD_FULL };
+// on the watch / coming from Neddy / phone only (its watch version didn't work) / its watch version being made / waiting its turn for one /
+// fetching it failed (it tries again in 5 minutes) / the watch's gadget storage is full
+struct UiGadItem { char id[24]; char title[28]; uint16_t colour; uint8_t state; };
+#define UI_GAD_MAX 40
+static UiGadItem uiGadItems[UI_GAD_MAX];
+static int uiGadCount = 0;
+static bool uiGadKnown = false;                 // the list came from Neddy (or from the watch's own copy) at least once
+static bool uiGadNoStore = false;               // the gadgets partition is missing (an older install): the list says so
+// The sketch's side: open a gadget from the list (true if it opened, even onto "stopped working"), pass a touch, run a turn (returns
+// -1 while it stays open, or how it closed: 0 a button or w.exit, 1 unused for 3 minutes), close it (how: 0 a button, 2 something else).
+struct UiGadHooks { bool (*open)(int index); void (*touch)(uint32_t ms, bool down, int x, int y); int (*tick)(uint32_t ms, bool all); void (*close)(int how);
+                    bool (*broken)(); };          // (broken: it is showing "This gadget stopped")
+static UiGadHooks uiGadH = {};
+static bool uiGadOn = false;
+static bool uiGadBootHeld = false;              // the small button that closed it is swallowed until let go (it doesn't talk)
+static uint32_t uiGadSaidAt = 0;                // a row's short note ("Phone only") lights up after a tap until then
+static int uiGadSaidRow = -1;
+static uint32_t uiGadNoticeAt = 0;              // a heads-up has waited behind the gadget since then (0: none waiting)
+#define UI_GAD_NOTICE_WAIT 30000UL              // after that long it closes the gadget and shows (an urgent one closes it at once)
+static void uiGadListOpen(uint32_t ms);         // (neddy_shell.h: the menu on the Gadgets list)
+static bool uiMarksUpdate();
+static void uiActivity(uint32_t ms);
+// Back from a gadget, however it ended: the usual screens draw again (the list, when a button or the gadget itself closed it).
+static void uiGadFinished(uint32_t ms, int how) {
+  uiGadOn = false;
+  uiGadNoticeAt = 0;
+  uiMarksOff();
+  uiNoticeWant = uiNotice.on;                    // a heads-up that waited comes now
+  if (uiOut.brightness) uiOut.brightness(uiFullLevel());
+  uiActivity(ms);
+  uiAll = true;
+  if (how == 0) uiGadListOpen(ms);
+}
+static void uiGadEnd(uint32_t ms, int how) {
+  if (!uiGadOn) return;
+  if (uiGadH.close) uiGadH.close(how);
+  uiGadFinished(ms, how);
+}
+static void uiClearCard();
+static void uiGadStart(uint32_t ms, int index) {
+  if (index < 0 || index >= uiGadCount || !uiGadH.open) return;
+  uiClearCard();                                 // (the menu it was opened from)
+  uiIdleOn = false; uiDimmed = false; uiScreenOff = false; uiScreenOffAuto = false;
+  uiGadOn = true;
+  uiMarksUpdate();                               // the BACK mark is there from the first picture
+  if (uiOut.brightness) uiOut.brightness(uiFullLevel());
+  uiLastActive = ms;
+  if (!uiGadH.open(index)) uiGadFinished(ms, 0);
+}
+
 // ---- the flashlight (owner, 2026-12-08): the menu's flashlight icon, or "turn on the flashlight on my watch". The whole screen white at
 // full brightness, with no marks or anything else over it. A tap or either button turns it off (the press does nothing else), and it
 // turns itself off after 5 minutes (a white screen at full brightness uses the battery fast and warms the watch).
@@ -1841,6 +1898,7 @@ static struct { bool on, drawn, touched, bootHeld; uint32_t since; } uiTorch = {
 static bool uiAlarmRinging();
 static void uiTorchOn(uint32_t ms) {
   if (uiAlarmRinging()) return;                    // an alarm ringing keeps the screen
+  uiGadEnd(ms, 2);                                 // (a gadget asked to give way: the light wins)
   uiClearCard();                                   // (the menu it was turned on from)
   uiTorch.on = true; uiTorch.drawn = false; uiTorch.touched = false; uiTorch.since = ms;
   uiIdleOn = false; uiDimmed = false; uiScreenOff = false; uiScreenOffAuto = false;
@@ -1962,7 +2020,7 @@ static void uiNoticeAgainTick(uint32_t ms) {
   uiNoticeIntro = true; uiNoticeAgain = true;
 }
 // Can the notice card take the screen now? Not over a conversation, the menu, a recording or another card.
-static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff && !uiTorch.on && !uiAlarm.on; }   // (the flashlight: it waits)
+static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff && !uiTorch.on && !uiAlarm.on && !uiGadOn; }   // (the flashlight, a gadget: it waits)
 // `ttl` = seconds it still matters (0 = not said); `from` = who sent it; `later` = Later is offered.
 static void uiShowNotice(uint32_t ms, const char *id, const char *title, const char *body, bool urgent,
                          const char *from = "", bool later = true, uint32_t ttl = 0) {
@@ -2053,6 +2111,7 @@ static bool uiDarkWaiting(uint32_t ms) {
 static void uiTouch(uint32_t ms, bool down, int x, int y) {
   if (uiAlarmTouch(ms, down)) return;              // an alarm ringing: a tap snoozes, a hold stops, and nothing else
   if (uiTorchTouch(ms, down)) return;              // the flashlight: a tap turns it off, and nothing else
+  if (uiGadOn) { uiLastActive = ms; if (uiGadH.touch) uiGadH.touch(ms, down, x, y); return; }   // a gadget: every touch is its own
   if (uiOffNoticeAt && down) { uiOffNoticeAt = 0; uiActivity(ms); uiAll = true; }   // touched during "Screen off": stays on
   if (uiDarkTouch(ms, down, x, y)) return;
   if (uiRec.state != UI_RECS_OFF) { uiRecTouch(ms, down, x, y); return; }
@@ -2722,6 +2781,7 @@ static int uiMarkKey = -1;
 static void uiMarksFor(int *small, int *big) {
   *small = UI_MK_NONE; *big = UI_MK_NONE;
   if (uiScreenOff || uiOffNoticeAt) return;
+  if (uiGadOn) { *big = UI_MK_BACK; return; }      // in a gadget the big button goes back to the list (the small one does too, unsaid)
   if (uiTourOwns()) {                               // the tour points at the button it teaches (and the big one skips its first screen)
     if (uiTour.step == UI_TOUR_TALK) *small = UI_MK_TALK;
     if (uiTour.step == UI_TOUR_HELLO) *big = UI_MK_SKIP;
@@ -2782,6 +2842,7 @@ static void uiMarksBackOnly() {}
 
 static void uiAlarmRing(uint32_t ms, int h, int m, const char *label) {
   uiTorchOff(ms);
+  uiGadEnd(ms, 2);
   uiClearCard();
   uiAlarm.on = true; uiAlarm.drawn = false; uiAlarm.down = false; uiAlarm.bootDown = false;
   uiAlarm.h = h; uiAlarm.m = m; uiAlarm.result = UI_ALARM_NONE; uiAlarm.since = ms; uiAlarm.shown = -1;
@@ -2842,6 +2903,22 @@ static void uiTick(uint32_t ms) {
   if (uiScreenOff) return;
   if (uiAlarmTick(ms)) return;                      // an alarm ringing owns the screen
   if (uiTorchTick(ms)) return;                      // the flashlight owns the screen (white, full brightness, no marks)
+  if (uiGadSaidAt && (int32_t)(ms - uiGadSaidAt) >= 0) { uiGadSaidAt = 0; uiGadSaidRow = -1; if (uiMenuOn()) uiAll = true; }   // a lit gadget row goes back
+  if (uiGadOn) {                                    // a gadget owns the screen (an urgent heads-up closes it; others wait)
+    if (uiNotice.on && uiNotice.until && (int32_t)(ms - uiNotice.until) >= 0) uiNoticeClear(uiNotice.id);   // (one past its time closes nothing)
+    const bool waiting = uiNotice.on && uiNoticeWant;
+    if (!waiting) uiGadNoticeAt = 0;
+    else if (!uiGadNoticeAt) uiGadNoticeAt = ms ? ms : 1;
+    if (waiting && (uiNotice.urgent || ms - uiGadNoticeAt >= UI_GAD_NOTICE_WAIT)) uiGadEnd(ms, 2);
+    else {
+      bool all = uiMarksUpdate() || uiAll;
+      uiAll = false;
+      uiLastActive = ms;                            // (no clock face, dimming or screen-off meanwhile: it closes itself when unused)
+      int how = uiGadH.tick ? uiGadH.tick(ms, all) : 0;
+      if (how >= 0) uiGadFinished(ms, how);
+      return;
+    }
+  }
   if (uiMarksUpdate()) { uiAll = true; if (uiRec.state != UI_RECS_OFF) uiRec.full = true; }   // the marks changed: draw it all again with them
   if (uiTourOwns()) { uiLastActive = ms; return; }   // the first-run tour draws its own screen (and the clock face waits)
   if (uiRec.state != UI_RECS_OFF) {                 // the recorder owns the screen; nothing else is drawn or woken

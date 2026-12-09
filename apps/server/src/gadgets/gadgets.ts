@@ -17,6 +17,7 @@ import {
   parseGadgetReply,
   requestPrompt,
 } from "./prompt.ts";
+import { buildWatch, watchColour, watchId, watchParts, watchPrompt, watchTitle } from "./watch.ts";
 
 /**
  * Gadgets (owner, 2026-12-09, after MetaMuse's Charm ad): small toys and tools Neddy makes from a sentence
@@ -52,10 +53,62 @@ export interface Gadget {
   played?: boolean;
   /** A copy added from someone's share link: its title there. */
   copiedFrom?: string;
+  /** The watch version (people with a watch): a Lua program the watch runs itself (watch.ts). */
+  watch?: GadgetWatch;
   createdAt: string;
   updatedAt: string;
 }
-export type GadgetView = Omit<Gadget, "parts" | "asks"> & { ready: boolean; shared: boolean };
+export interface GadgetWatch {
+  /** The program; missing until the first watch build works. */
+  lua?: string;
+  /** The phone version it was made from (the watch fetches again when it changes). */
+  version: number;
+  status: "building" | "ready" | "failed";
+  /** What the check still found (looks, not errors: a version that can't run isn't kept). */
+  problems?: string[];
+  /** Why the last watch build didn't work, in our own words. */
+  error?: string;
+  /** What the watch reported when this version stopped working on it, and when. */
+  stopped?: string;
+  stoppedAt?: string;
+  /** Watch-only rebuilds of this phone version so far (a fix for the watch): part of the number the watch fetches by. */
+  fix?: number;
+  builtAt?: string;
+  /** When the watch build in progress started (a restart mid-build leaves it "building": settle() reaps it). */
+  startedAt?: string;
+  /** When the last watch build failed (older gadgets try again a day later). */
+  failedAt?: string;
+}
+/** The number the watch fetches a program by: the phone version and how many watch-only fixes it has had. */
+export const watchNumber = (w: Pick<GadgetWatch, "version" | "fix">) =>
+  w.version * 100 + (w.fix ?? 0);
+/** Watch-only fixes a person can ask for in a day (each is one strong-model call; they don't count toward GADGET_BUILDS_PER_DAY). */
+export const WATCH_FIXES_PER_DAY = 10;
+/** How long "it" in "fix it" means the gadget that just stopped on the watch. */
+export const JUST_STOPPED_MS = 10 * 60_000;
+/** What the app sees of the watch version: never the program. */
+export interface GadgetWatchView {
+  state: "ready" | "building" | "failed";
+  stopped?: string;
+}
+export type GadgetView = Omit<Gadget, "parts" | "asks" | "watch"> & {
+  ready: boolean;
+  shared: boolean;
+  watch?: GadgetWatchView;
+};
+/** One row of the watch's Gadgets list: its short id, name, colour, the version to fetch, and r ready / m being made / q waiting its
+ * turn for a watch version (older gadgets, 10 a day) / p phone only. */
+export interface WatchListItem {
+  id: string;
+  t: string;
+  c: string;
+  v: number;
+  s: "r" | "m" | "q" | "p";
+}
+/** How many gadgets the watch keeps (UI_GAD_MAX in neddy_ui.h). */
+const WATCH_LIST_MAX = 40;
+/** Older gadgets get a watch version when a watch connects: a few a day, so a big collection doesn't run up a bill at once. */
+const WATCH_BACKFILL_PER_DAY = 10;
 
 interface GadgetShare {
   /** The link's code, hashed. */
@@ -106,6 +159,8 @@ export interface GadgetDeps {
   notify?: (owner: string, title: string, body: string, key: string) => Promise<void>;
   /** Everyone's build starts ("gadget-starts"), for the server-wide limit. */
   everyone?: () => Promise<{ at: string }[]>;
+  /** Whether this person has a watch: only then is a watch version made (one more model call a build). */
+  hasWatch?: (owner: string) => Promise<boolean>;
   now?: () => number;
 }
 
@@ -254,6 +309,10 @@ export async function buildGadget(
 export class Gadgets {
   private readonly running = new Map<string, Promise<void>>();
   private readonly starting = new Map<string, Promise<unknown>>();
+  private readonly watchListeners = new Set<(owner: string) => void>();
+  private readonly backfills = new Map<string, Promise<void>>();
+  private readonly watchRunning = new Set<string>();
+  private readonly backfilled = new Map<string, number[]>();
   constructor(
     private readonly db: Store,
     private readonly deps: GadgetDeps,
@@ -265,12 +324,24 @@ export class Gadgets {
     return this.deps.ready();
   }
   private async view(owner: string, gadget: Gadget): Promise<GadgetView> {
-    const { parts, asks: _asks, ...rest } = gadget;
+    const { parts, asks: _asks, watch, ...rest } = gadget;
     const links = await this.db.list<OwnLink>(owner, LINKS);
-    return { ...rest, ready: Boolean(parts), shared: links.some((l) => l.gadgetId === gadget.id) };
+    const watchView: GadgetWatchView | undefined = !watch
+      ? undefined
+      : {
+          state: watch.status === "building" ? "building" : watch.lua ? "ready" : "failed",
+          ...(watch.stopped && watch.lua ? { stopped: watch.stopped } : {}),
+        };
+    return {
+      ...rest,
+      ready: Boolean(parts),
+      shared: links.some((l) => l.gadgetId === gadget.id),
+      ...(watchView ? { watch: watchView } : {}),
+    };
   }
   /** A build nobody is running (the server restarted) is closed as interrupted. */
   private async settle(owner: string, gadget: Gadget) {
+    gadget = await this.settleWatch(owner, gadget);
     if (gadget.status !== "building" || this.running.has(gadget.id)) return gadget;
     if (this.now() - Date.parse(gadget.buildStartedAt ?? gadget.updatedAt) < ORPHAN_AFTER_MS)
       return gadget;
@@ -419,6 +490,7 @@ export class Gadgets {
   /** Waits for builds in flight (tests and shutdown). */
   async settled() {
     await Promise.all([...this.running.values()]);
+    await Promise.all([...this.backfills.values()]);
   }
   private async patch(owner: string, id: string, patch: Partial<Gadget>) {
     const current = await this.db.get<Gadget>(owner, KIND, id);
@@ -485,6 +557,9 @@ export class Gadgets {
           `gadget:${id}`,
         )
         .catch(() => undefined);
+      this.watchChanged(owner);
+      // Then the watch's own version of it (only for people with a watch), from the version just made.
+      await this.makeWatch(owner, id);
     } catch (error) {
       backgroundFailure("a gadget build", error);
       const latest = await this.db.get<Gadget>(owner, KIND, id);
@@ -506,6 +581,229 @@ export class Gadgets {
         .catch(() => undefined);
     }
   }
+  /** Whether this person has a watch (so their gadgets get a watch version). */
+  async hasWatch(owner: string) {
+    return (await this.deps.hasWatch?.(owner).catch(() => false)) ?? false;
+  }
+  /** Watches learn about changes to the list (a new gadget, a new version, a deletion). */
+  onWatchChange(listener: (owner: string) => void) {
+    this.watchListeners.add(listener);
+    return () => this.watchListeners.delete(listener);
+  }
+  private watchChanged(owner: string) {
+    for (const listener of this.watchListeners) {
+      try {
+        listener(owner);
+      } catch {
+        // A watch that can't be told now hears the list when it next connects.
+      }
+    }
+  }
+  /**
+   * The watch version of a gadget: written by the strong model from the phone version, run on both watch screens in a real Lua
+   * (watch.ts), one fix round. Only for people with a watch. When it doesn't work the gadget is phone-only on the watch's list
+   * (an older watch version keeps playing until a newer one works).
+   */
+  private async makeWatch(owner: string, id: string, fix = false) {
+    if (!(await this.deps.hasWatch?.(owner).catch(() => false))) return;
+    const gadget = await this.db.get<Gadget>(owner, KIND, id);
+    if (!gadget?.parts) return;
+    const version = gadget.version;
+    await this.patch(owner, id, {
+      watch: {
+        ...(gadget.watch ?? { version: 0 }),
+        status: "building",
+        error: undefined,
+        startedAt: new Date(this.now()).toISOString(),
+      },
+    });
+    this.watchRunning.add(id);
+    this.watchChanged(owner);
+    try {
+      const plan = this.deps.plan();
+      const sink = this.deps.usage?.(owner);
+      const parts = gadget.parts;
+      const work = buildWatch(
+        watchPrompt({
+          title: gadget.title,
+          ...(gadget.description ? { description: gadget.description } : {}),
+          asks: gadget.asks,
+          phone: { html: parts.html, css: parts.css ?? "", js: parts.js },
+          ...(gadget.watch?.stopped ? { stopped: gadget.watch.stopped } : {}),
+        }),
+        {
+          complete: (system, prompt) =>
+            this.deps.complete({
+              ...plan,
+              maxTokens: Math.max(plan.maxTokens ?? 0, 12_000),
+              system,
+              prompt,
+              ...(sink ? { onUsage: sink } : {}),
+            }),
+        },
+      );
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_r, reject) => {
+        timer = setTimeout(() => reject(new Error("the watch version took too long")), DEADLINE_MS);
+        timer.unref?.();
+      });
+      const built = await Promise.race([work, late]).finally(() => clearTimeout(timer));
+      const latest = await this.db.get<Gadget>(owner, KIND, id);
+      if (!latest || latest.version !== version) return; // deleted, or a newer version came meanwhile (its own watch build follows)
+      await this.db.put<Gadget>(owner, KIND, {
+        ...latest,
+        watch: {
+          lua: built.lua,
+          version,
+          // A fix for the watch keeps the phone version's number and adds one, so the watch fetches it again.
+          ...(fix && latest.watch?.version === version ? { fix: (latest.watch.fix ?? 0) + 1 } : {}),
+          status: "ready",
+          ...(built.problems.length ? { problems: built.problems } : {}),
+          builtAt: new Date(this.now()).toISOString(),
+        },
+      });
+    } catch (error) {
+      backgroundFailure("a gadget's watch version", error);
+      const latest = await this.db.get<Gadget>(owner, KIND, id);
+      if (!latest || latest.version !== version) return;
+      await this.db
+        .put<Gadget>(owner, KIND, {
+          ...latest,
+          watch: {
+            ...(latest.watch ?? { version: 0 }),
+            status: latest.watch?.lua ? "ready" : "failed",
+            error: "The watch version didn’t work, so it plays on the phone only for now.",
+            failedAt: new Date(this.now()).toISOString(),
+          },
+        })
+        .catch(() => undefined);
+    } finally {
+      this.watchRunning.delete(id);
+      this.watchChanged(owner);
+    }
+  }
+  /** A watch build nobody is running (the server restarted) ends as failed; an older watch version keeps playing. */
+  private async settleWatch(owner: string, gadget: Gadget) {
+    const w = gadget.watch;
+    if (w?.status !== "building" || this.watchRunning.has(gadget.id)) return gadget;
+    if (this.now() - Date.parse(w.startedAt ?? gadget.updatedAt) < DEADLINE_MS + 60_000)
+      return gadget;
+    const next: Gadget = {
+      ...gadget,
+      watch: {
+        ...w,
+        status: w.lua ? "ready" : "failed",
+        failedAt: new Date(this.now()).toISOString(),
+      },
+    };
+    await this.db.put(owner, KIND, next);
+    return next;
+  }
+  /** Gadgets made before this person had a watch (or before watches had gadgets) get a watch version, a few a day. */
+  ensureWatch(owner: string) {
+    if (this.backfills.has(owner)) return;
+    const job = (async () => {
+      if (!(await this.deps.hasWatch?.(owner).catch(() => false))) return;
+      const since = this.now() - DAY_MS;
+      const done = (this.backfilled.get(owner) ?? []).filter((at) => at > since);
+      for (const g of await this.all(owner)) {
+        if (done.length >= WATCH_BACKFILL_PER_DAY) break;
+        // Never tried, or failed over a day ago (a restart, a model hiccup): try (again).
+        const retry =
+          g.watch?.status === "failed" &&
+          !g.watch.lua &&
+          this.now() - Date.parse(g.watch.failedAt ?? g.updatedAt) > DAY_MS;
+        if (!g.parts || g.status === "building" || (g.watch && !retry)) continue;
+        done.push(this.now());
+        this.backfilled.set(owner, done);
+        await this.makeWatch(owner, g.id);
+      }
+    })()
+      .catch((error) => backgroundFailure("watch versions of older gadgets", error))
+      .finally(() => this.backfills.delete(owner));
+    this.backfills.set(owner, job);
+  }
+  /** The watch's Gadgets list: the newest first, as many as the watch keeps. */
+  async watchList(owner: string): Promise<WatchListItem[]> {
+    const all = (await this.all(owner)).filter((g) => g.parts).slice(0, WATCH_LIST_MAX);
+    return all.map((g) => ({
+      id: watchId(g.id),
+      t: watchTitle(g.title),
+      c: watchColour(g.color),
+      v: g.watch?.lua ? watchNumber(g.watch) : 0,
+      s: g.watch?.lua ? "r" : g.watch?.status === "building" ? "m" : !g.watch ? "q" : "p",
+    }));
+  }
+  /** One part of a gadget's watch program (the watch asks for them one at a time), or undefined when that version is gone. */
+  async watchPart(owner: string, wid: string, version: number, part: number) {
+    const gadget = (await this.db.list<Gadget>(owner, KIND)).find((g) => watchId(g.id) === wid);
+    if (!gadget?.watch?.lua || watchNumber(gadget.watch) !== version) return undefined;
+    const parts = watchParts(gadget.watch.lua);
+    if (part < 0 || part >= parts.length) return undefined;
+    return { hex: parts[part], of: parts.length };
+  }
+  /** The watch says a gadget stopped working on it: kept with that version, so the app can say so and Neddy can fix it. */
+  async watchStopped(owner: string, wid: string, version: number, what: string) {
+    const gadget = (await this.db.list<Gadget>(owner, KIND)).find((g) => watchId(g.id) === wid);
+    if (!gadget?.watch?.lua || watchNumber(gadget.watch) !== version) return;
+    await this.patch(owner, gadget.id, {
+      watch: {
+        ...gadget.watch,
+        stopped: what.slice(0, 200),
+        stoppedAt: new Date(this.now()).toISOString(),
+      },
+    });
+  }
+  /** The gadget that stopped on the watch in the last few minutes, if any: what "fix it" means on a call from the watch. */
+  async justStopped(owner: string) {
+    let best: { id: string; title: string; what: string; at: number } | undefined;
+    for (const g of await this.db.list<Gadget>(owner, KIND)) {
+      const w = g.watch;
+      if (!w?.stopped || !w.stoppedAt) continue;
+      const at = Date.parse(w.stoppedAt);
+      if (this.now() - at > JUST_STOPPED_MS || (best && best.at >= at)) continue;
+      best = { id: g.id, title: g.title, what: w.stopped, at };
+    }
+    return best;
+  }
+  /**
+   * Make only the watch version again (it stopped on the watch, or never worked there), from the phone version as it is, told what
+   * went wrong. The phone version isn't touched and it doesn't count toward the day's gadgets; a few a day.
+   */
+  async fixWatch(owner: string, id: string, what = "") {
+    const gadget = await this.find(owner, id);
+    if (!gadget.parts) return { reason: "not-ready" as const };
+    if (!(await this.deps.hasWatch?.(owner).catch(() => false)))
+      return { reason: "no-watch" as const };
+    if (gadget.watch?.status === "building" || this.watchRunning.has(id))
+      return { reason: "already" as const };
+    // (the fetch number is version * 100 + fixes: 99 fixes of one phone version is the most before it would reach the next)
+    if ((gadget.watch?.version === gadget.version ? (gadget.watch.fix ?? 0) : 0) >= 99)
+      return { reason: "watch-limit" as const };
+    // A few a day, over any 24 hours (like the gadget limit), never by a calendar day.
+    const since = this.now() - DAY_MS;
+    const kept = await this.db.get<{ id: string; at: number[] }>(
+      owner,
+      "gadget-watch-fixes",
+      "recent",
+    );
+    const recent = (kept?.at ?? []).filter((at) => at > since);
+    if (recent.length >= WATCH_FIXES_PER_DAY) return { reason: "watch-limit" as const };
+    await this.db.put(owner, "gadget-watch-fixes", { id: "recent", at: [...recent, this.now()] });
+    if (what.trim() && !gadget.watch?.stopped)
+      await this.patch(owner, id, {
+        watch: {
+          ...(gadget.watch ?? { version: 0, status: "failed" }),
+          stopped: what.slice(0, 200),
+        },
+      });
+    const key = `watch:${id}`;
+    const run = this.makeWatch(owner, id, true)
+      .catch((error) => backgroundFailure("a watch fix", error))
+      .finally(() => this.running.delete(key));
+    this.running.set(key, run);
+    return { started: true as const, title: gadget.title };
+  }
   /** "Magic 8-Ball", or "Magic 8-Ball 2" when they already have one, so a spoken name finds one gadget. */
   private async uniqueTitle(owner: string, title: string, id?: string) {
     const taken = new Set(
@@ -523,6 +821,7 @@ export class Gadgets {
     await this.find(owner, id);
     await this.unshare(owner, id);
     await this.db.remove(owner, KIND, id);
+    this.watchChanged(owner);
     return { ok: true };
   }
   /** The gadget's share link, made once and kept until turned off. */
@@ -608,10 +907,15 @@ export class Gadgets {
       status: "ready",
       played: original.played,
       copiedFrom: original.title,
+      // The watch program comes along when there is one (it's the same toy); a copy made before it existed gets one later.
+      ...(original.watch?.lua && original.watch.version === original.version
+        ? { watch: { lua: original.watch.lua, version: 1, status: "ready" as const, builtAt: at } }
+        : {}),
       createdAt: at,
       updatedAt: at,
     };
     await this.db.put(owner, KIND, copy);
+    this.watchChanged(owner);
     return { gadget: await this.view(owner, copy) };
   }
   /** Where "Add to my Neddy" sends someone from the play page. */
@@ -623,7 +927,7 @@ export class Gadgets {
 }
 
 export const gadgetInstructions =
-  ' GADGETS are small toys and tools you make from a sentence: a whoopee cushion, a Magic 8-Ball, a math quiz for a child, a snarky stopwatch, a coin flipper, a reaction game. When someone asks you to make, build or invent one ("make me a…", "can you make a game where…"), call make_gadget with their whole request in their own words (add anything they told you earlier that matters, like a child\'s name and age). If one choice would change it a lot and they haven\'t said, you may ask ONE quick, fun question first (one big blast or a ripping series?); otherwise make it straight away. It takes a minute or two: say so in a short, playful line and carry on. To change one ("make the fart wetter", "add a timer"), call make_gadget with its id as `of` and the change in `ask`. open_gadget shows one to play. When they say "gadget" (the Home tile puts "Make me a gadget: " in the message box), always use make_gadget, whatever it is. Otherwise, useful tools and dashboards they did not call a gadget (a tip calculator, a trip planner) are mini apps (make_mini_app).';
+  ' GADGETS are small toys and tools you make from a sentence: a whoopee cushion, a Magic 8-Ball, a math quiz for a child, a snarky stopwatch, a coin flipper, a reaction game. When someone asks you to make, build or invent one ("make me a…", "can you make a game where…"), call make_gadget with their whole request in their own words (add anything they told you earlier that matters, like a child\'s name and age). If one choice would change it a lot and they haven\'t said, you may ask ONE quick, fun question first (one big blast or a ripping series?); otherwise make it straight away. It takes a minute or two: say so in a short, playful line and carry on. To change one ("make the fart wetter", "add a timer"), call make_gadget with its id as `of` and the change in `ask`. open_gadget shows one to play. When they say "gadget" (the Home tile puts "Make me a gadget: " in the message box), always use make_gadget, whatever it is. People with a Neddy watch also get a watch version of most gadgets a minute or two after they are ready (on the watch: the menu, then the sparkle); one that cannot be made stays phone only. When one does not work on the watch (it stopped there, or it plays on the phone only), call make_gadget with its id as `of`, watch_only true and what went wrong in `ask`: only the watch version is made again and the phone version stays as it is. On a call from the watch, a bare "fix it" right after a gadget stopped there means that gadget (the call says which one). Otherwise, useful tools and dashboards they did not call a gadget (a tip calculator, a trip planner) are mini apps (make_mini_app).';
 
 const reasons: Record<string, string> = {
   "no-model": "Gadgets aren't switched on here yet.",
@@ -633,6 +937,12 @@ const reasons: Record<string, string> = {
   busy: "Two gadgets are already being made. Tell them this one can start once one is done, in a minute or two.",
   full: `They have ${MAX_GADGETS} gadgets, the most there can be. They can delete one from Home › Gadgets first.`,
   limit: `${GADGET_BUILDS_PER_DAY} gadgets or changes in any 24 hours is the most, because each one uses a stronger AI model. One frees up 24 hours after the oldest of them was started.`,
+  "not-ready":
+    "That gadget isn't ready on the phone yet, so there's nothing to make a watch version from. Say so.",
+  "no-watch": "They have no Neddy watch paired, so there's no watch version to make.",
+  already:
+    "Its watch version is already being made. It reaches the watch a minute or two after it's done.",
+  "watch-limit": `A watch version can be made again ${WATCH_FIXES_PER_DAY} times in any 24 hours, and those are used up. One frees up 24 hours after the oldest of them.`,
   "busy-server":
     "Lots of gadgets are being made across the whole service today, so this one has to wait. Tell them to try again later today.",
 };
@@ -641,6 +951,14 @@ const reasons: Record<string, string> = {
 /** Deletes asked about and waiting for the person's own yes, by confirmId. */
 const askedToDelete = new Map<string, { id: string; owner: string; after?: string; at: number }>();
 
+/** What a call from the watch hears about playing a gadget there: true for its watch version's state. */
+function onTheWatch(found: GadgetView) {
+  if (found.watch?.state === "ready")
+    return "It's on the watch: press the big button (PWR on the 2.06), tap the sparkle, then tap it.";
+  if (!found.watch || found.watch.state === "building")
+    return "Its watch version isn't ready yet. It plays in the app now, on Home under Gadgets.";
+  return "This one plays on the phone only for now, in the app on Home under Gadgets.";
+}
 export function gadgetToolSpecs(
   gadgets: Gadgets,
   owner: string,
@@ -654,7 +972,7 @@ export function gadgetToolSpecs(
 ) {
   // On a call from the watch there's no card and nothing to play on: it waits in the app.
   const where = options.device
-    ? "There's no screen for it on the watch yet: say it will be waiting in the app, on Home under Gadgets."
+    ? "It plays on the watch too once its watch version is ready, a few minutes from now: the big button (PWR on the 2.06), then the sparkle. It's also in the app, on Home under Gadgets."
     : "";
   const card = (g: GadgetView) => ({
     id: g.id,
@@ -668,6 +986,8 @@ export function gadgetToolSpecs(
     ...(g.change ? { change: g.change } : {}),
     ...(g.error ? { error: g.error } : {}),
     uses: g.uses,
+    // Its watch version, so "fix the one that stopped on my watch" finds it (and its last words there).
+    ...(g.watch ? { watch: g.watch } : {}),
   });
   return [
     {
@@ -682,20 +1002,46 @@ export function gadgetToolSpecs(
           .optional()
           .describe("A short working name, e.g. 'Whoopee cushion'"),
         of: z.string().max(60).optional().describe("To change a gadget: its id"),
+        watch_only: z
+          .boolean()
+          .optional()
+          .describe(
+            "With `of`: make only its watch version again (it stopped on the watch, or plays on the phone only there); the phone version is left as it is",
+          ),
       }),
-      execute: async (input: { ask: string; name?: string; of?: string }) => {
+      execute: async (input: { ask: string; name?: string; of?: string; watch_only?: boolean }) => {
+        if (input.watch_only && input.of) {
+          const fixed = await gadgets
+            .fixWatch(owner, input.of, input.ask)
+            .catch(() => ({ reason: "gone" as const }));
+          if ("reason" in fixed)
+            return {
+              started: false,
+              message: reasons[fixed.reason as string] ?? "It couldn't start.",
+            };
+          return {
+            started: true,
+            message: `Making ${fixed.title}'s watch version again, from what went wrong; the phone version stays as it is. It takes a minute or two and reaches the watch the next time it's connected (until then the older one is there). Say so in a short line.`,
+          };
+        }
         const started = await gadgets.start(owner, input);
         if ("reason" in started)
           return {
             started: false,
             message: reasons[started.reason as string] ?? "It couldn't start.",
           };
+        // People with a watch get it there too (a watch version is made after the phone's): say so only when true.
+        const onWatch = await gadgets.hasWatch(owner);
+        const watchLine =
+          onWatch && !options.device
+            ? " A watch version is made right after, a minute or two later, and reaches the watch the next time it's connected (menu, then the sparkle). Mention it in a few words."
+            : "";
         return {
           started: true,
           gadget: card(started.gadget),
           message: started.already
             ? `It's already being made${options.device ? `. ${where}` : "; the card shows how it's going"}.`
-            : `Started. It takes a minute or two${input.of ? "; the old version still plays until the change is in" : ""}. Say so in a short, fun line, then carry on${options.device ? `. ${where}` : "; the card turns into a Play button when it's ready."}`,
+            : `Started. It takes a minute or two${input.of ? "; the old version still plays until the change is in" : ""}. Say so in a short, fun line, then carry on${options.device ? `. ${where}` : "; the card turns into a Play button when it's ready."}${watchLine}`,
         };
       },
     },
@@ -732,7 +1078,7 @@ export function gadgetToolSpecs(
               ? `Still being made (${found.stage ?? "working"}). Say so briefly.`
               : found.status === "failed"
                 ? `It didn't get made. ${found.error ?? ""} Offer to try again.`
-                : `It's ready to play${options.device ? ` in the app. ${where}` : "."}${found.error ? ` The last change didn't go in. ${found.error} The earlier version still plays.` : ""}`,
+                : `${options.device ? onTheWatch(found) : "It's ready to play."}${found.error ? ` The last change didn't go in. ${found.error} The earlier version still plays.` : ""}`,
         };
       },
     },

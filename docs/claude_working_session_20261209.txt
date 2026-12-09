@@ -130,3 +130,108 @@ Known limits / not done (from the reviews):
 - One accent rule: gadget tiles carry their own colours (owner rule says one teal accent for Home chrome). The card's
   header icon stays teal; the tiles are content, like app icons. Owner to confirm.
 Pending: the watch version (task: bigger app partition, a small script engine, My gadgets tile, voice).
+
+----------------------------------------------------------------------------------------------------
+Gadgets on the watch (owner, 2026-12-09: "make the watch version")
+----------------------------------------------------------------------------------------------------
+Owner's choices: a little program on the watch (Lua), every gadget goes to the watch automatically (for people with a watch),
+opened from a menu tile (no voice opening). Both boards, the round one included.
+
+Firmware (firmware/neddy_device):
+- src/lua: Lua 5.4.7 from lua.org (sha256 9fbf5e28…1e30), unchanged; left out: io, os, loadlib, debug, utf8, the stand-alone programs.
+  LICENSE-lua.txt kept.
+- neddy_gadget.h (new): the engine. Lua in PSRAM (512 KB cap), text chunks only, no pcall/load/require/dofile/collectgarbage,
+  250 ms per event (800 ms to start) by an instruction-count hook, a 410x502 / 466x466 picture in PSRAM that gadgets draw into
+  (smooth shapes, the watch's own fonts with scale, buttons that darken while pressed), sent to the screen in even rows (and through
+  the round watch's frame layer, so the BACK mark stays). Toolkit `w`: clear rect frame circle ring line text measure wrap button rgb
+  ink mix play tone stop say after cancel time pick confetti save load vibrate(no-op) exit, plus W/H/cx/cy/round/safe/accent and colours.
+  Events: on_start on_tap on_down on_up on_swipe on_shake on_tilt on_tick. "This gadget stopped" screen on any error, reported to the
+  server. Closes after 3 minutes unused. Saved values in a small file per gadget.
+- neddy_gsfx.h (new): the kit's 17 sounds made on the watch (fart with blast/rip/squeak/mix and wetness, ding, correct, wrong, buzz,
+  tada, boing, pop, click, tick, beep, whoosh, drumroll, magic, coin, alarm, thunder) + w.tone; buzzy harmonics so the small speaker
+  plays the low ones.
+- neddy_ui.h / neddy_shell.h: a gadget owns the screen like the flashlight (either button back to the list, the press does nothing
+  else); alarms, recordings, the flashlight and urgent heads-ups close it, other heads-ups wait; BACK mark on the round watch. Menu:
+  a sparkle icon (launcher top arc re-spaced 35 degrees: gadgets -135, battery -100, flashlight -65) opens the Gadgets list (big rows,
+  colour tile + initial, name, a note when not playable; pages swiped up/down; empty states).
+- neddy_device.ino: LittleFS on the new "gadgets" partition (the list, the programs, saved values), the list from Neddy, programs
+  fetched a part at a time (1.4 KB, fits the phone link), sound fed ~0.1 s ahead (a new sound cuts in), motion chip on while a
+  shake/tilt gadget plays (tilt uses auto-rotate's axes: UNVERIFIED on the real boards), w.say through the server, device.do and the
+  tour give way. First start on the new layout clears the recorder's header once.
+- partitions.csv: app 8 MB (was 6), gadgets 1 MB (LittleFS), rec 0x910000..end (~24 MB, was ~27 MB: about 1 h 30 recording instead
+  of 1 h 40). NEEDS A FULL USB INSTALL; an unsent recording on the watch is lost; gadgets come back from Neddy by themselves.
+- Real builds (arduino-cli, owner's options): 1.75C 6,390,531 bytes, globals 104,604 (+3.9 KB; the big buffers are in PSRAM);
+  2.06 6,384,227 bytes. arduino_names_check ok.
+- PC tests: firmware/tools/gadget_test.cpp (both screens): every sound, the three example gadgets (firmware/tools/gadgets/*.lua)
+  drawn/tapped/shaken/saved, broken programs (syntax, endless loop, memory hog, pcall, load, compiled chunk, unknown sound, io/os),
+  w.exit, swipes, tilt, timers, odd saved values, idle close, text sizes; and the watch's own menu around them (icon, list, playing,
+  both buttons back, the small button never talks, alarm and flashlight take over, idle closes to the watch, paging, empty states).
+  0 odd windows. touch_test 333/336 and ui_sim still pass.
+Server:
+- gadgets/watch.ts (new): the guide the model writes to (same names as the watch: tests/gadget-watch.test.ts compares with the C
+  file, the sounds and the font widths), the check in a real Lua (wasmoon 1.16.0, MIT, new dependency) with a stand-in toolkit that
+  checks arguments like the watch and measures text with the watch's font widths (watch-fonts.ts, generated): both screens, taps,
+  every button, swipes, shakes, tilts, 3 s of ticks, an instruction budget per event and per tick, off-screen text/buttons, tiny
+  buttons, emoji. One fix round; a version that still breaks isn't kept.
+- gadgets.ts: after each phone build (only for people with a watch) the watch version is made from it (one more strong-model call,
+  ~12k tokens out max); an older one keeps playing until the new one works; failures leave it "Phone only". watchList (newest 40),
+  watchPart, watchStopped (kept and given to the next watch build), ensureWatch (older gadgets, 10 a day), copies carry the program.
+  The agent says "it'll be on your watch too" only when they have a watch.
+- device-socket.ts: "gadgets" list on connect and on change, gadget.get -> gadget.part (or gone), gadget.problem, gadget.say (the
+  person's call voice via the voice service, decoded by ffmpeg to 16 kHz samples, paced to the watch; never during a call).
+App: the gadget's page says "On your watch too…", "Making the watch version…", "plays on the phone only for now" or "It stopped
+working on your watch" + "Ask Neddy to fix it on the watch".
+Help: new topic "watch-gadgets" with picture watch-gadgets (firmware renders, 4 marks). Website: How it works (Gadgets + watch
+sections) and the home page's gadget note say the watch we're testing plays them.
+Tests: tests/gadget-watch.test.ts (8). Full suite 1009/1009 before the reviews.
+Known limits: never run on a real watch; Lua speed on the ESP32-S3 from PSRAM is unmeasured (budgets are guesses: 250 ms/event);
+tilt direction unverified; a pathological string pattern (string.find) can run long inside C where the hook can't stop it (the
+watch's watchdog would restart it); a full-screen redraw every tick costs ~40 ms on the QSPI screen (games run ~20-25 fps).
+
+Watch gadgets: design reviews round 1 and the fixes (visual 6 blockers, usability 8, copy 11; all fixed before round 2)
+- Copy: every watch/app/Help/website line rewritten per the copy reviewer (plain words, "the sparkle", no "Lua", honest limits).
+- Visual: concave sparkle icon; round list margins clear of BACK and the page dots; one name size per page; a tapped row lights up;
+  round safe box 96..370 (watch and server check agree); fallback big text capped; button labels shrink then "..."; quiz centred and
+  wider on the round watch; the cushion's shine squashes with it; Help panel 4 taken through the real UI (BACK mark shows).
+- Bug found by the picture: w.wrap split a word wider than its box mid-letter ("Definitel / y"). It now shrinks the text to fit its
+  longest word (half size at least); the server's check flags a word that still can't fit.
+- Usability: a watch build cut off by a restart is reaped (and failed builds retry after a day); row notes say what's really
+  happening (Couldn't get it yet / No room on the watch / Phone only for now, and what to do when tapped); no gadget storage says
+  so; w.keep(minutes) up to 30 for timers; a gadget's sound never plays over Neddy saying its words, and closing a gadget stops its
+  sound and its voice (gadget.say.stop); a waiting heads-up closes the gadget after 30 s (urgent: at once), no chime meanwhile;
+  "stopped" ignores touches for 1.5 s and the first 300 ms after opening are ignored; on "stopped" the small button closes it and
+  talks ("fix it"); problems from offline play are kept (/p/<id>) and sent with the next list; auto-rotate holds still in a gadget;
+  the app's "phone only" state offers "Ask Neddy to make it work on the watch".
+- Checks: gadget_test passes on both screens (new: heads-up wait/urgent, stopped delay and small-button talk, open delay, lit row,
+  trouble and no-storage screens); tests/gadget-watch.test.ts 8/8; full suite 1009/1009; tsc + app typecheck clean; biome clean on
+  the changed files (the repo-wide run trips over untracked Android build reports, and app.ts's unused PLAN_ORDER import is older);
+  real builds 1.75C 6,393,843 bytes (globals 104,628), 2.06 6,387,467; arduino_names_check ok.
+- Help: watch-gadgets topic updated (every note, heads-ups wait 30 s, fixing from the watch, timers up to 30 min); picture retaken.
+
+Watch gadgets: review rounds 2 and 3 (all three reviewers signed off in round 3)
+- "Fix it" from the watch now leads somewhere: the stopped screen names the gadget ("Hold the small button and say / "Fix my
+  Whoopee Cushion""), the server keeps when it stopped (stoppedAt) and, for 10 minutes, a call from the watch is told which gadget
+  stopped and the exact fix to make (app.ts wristNote -> Gadgets.justStopped).
+- Watch-only fix: make_gadget takes watch_only (with of). Only the watch version is made again (from the phone version as it is,
+  told what went wrong); the phone version isn't touched, it doesn't count toward the 25 a day, and it has its own limit of 10 in any
+  24 hours (and 99 per phone version). The watch fetches programs by version*100 + fixes, so a fix is really downloaded. The app's
+  phone-only state offers "Ask {agent} to make it work on the watch" (drafts "Make my X work on my watch.").
+- Round list: rows are lopsided (only the right end keeps clear of BACK and the page dots), and a long name with no note wraps to two
+  lines, so "Whoopee Cushion" shows whole.
+- w.text/w.wrap valign "middle" (capitals centred on y; measured at 0.47..0.50 of each font's height), in the engine, the server's
+  check and the guide. The 8-Ball centres its answer on one or two lines.
+- Nits: an expired heads-up no longer closes a gadget; a finger already down when "stopped" appears is ignored until it lifts; offline
+  rows never say "tries again soon"; empty-state sparkle centred; never "Fix my My ...".
+- Checks: gadget_test both screens; tests/gadget-watch.test.ts 8/8 (new: justStopped, fixWatch, the tool's watch_only path, valign,
+  long words); full suite 1009/1009; tsc + app typecheck clean; real builds 1.75C 6,394,859 bytes (globals 104,652), 2.06 6,388,423
+  (globals 95,764); arduino_names_check ok. docs/neddy_device.zip rebuilt (now includes neddy_gadget.h, neddy_gsfx.h and src/lua;
+  no settings.h).
+- Help: watch-gadgets topic (states in their own paragraph, BOOT named, the watch-only fix and its limit, heads-ups wait up to 30 s);
+  picture retaken (panel 4 through the real UI).
+
+For the owner, to try it (needs a full USB install, because the partition table changed):
+- Arduino IDE > Tools: Flash Size 32MB, Partition Scheme "Custom" (the sketch's partitions.csv), as before.
+- An unsent recording still on the watch is lost by the install: let it send first.
+- Gadgets come back from Neddy by themselves once the watch connects (newest 40). Menu > the sparkle.
+- Not tried on a real watch yet: Lua speed on the chip, shake and tilt directions, sounds through the small speaker.
+Pending: owner's first run of watch gadgets; battery follow-up from 0acad93; the simplification plan's 3 questions.
