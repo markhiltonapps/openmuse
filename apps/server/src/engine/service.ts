@@ -31,6 +31,7 @@ import type {
 import { modelLabel, USAGE_KINDS } from "../../../../packages/domain/src/model-names.ts";
 import { type ActionService, usesGoogle } from "../actions.ts";
 import type { AgentInboxItem } from "../agent-email-tools.ts";
+import type { Alarms } from "../alarms.ts";
 import type { AppEvents } from "../app-events.ts";
 import type { ApprovalRules } from "../approval-rules.ts";
 import type { AppConnector } from "../apps.ts";
@@ -277,6 +278,9 @@ export class AgentService {
       await this.reminders
         ?.deliverDue((owner) => this.removed(owner))
         .catch((error) => backgroundFailure("reminders", error));
+      await this.alarms
+        ?.deliverDue((owner) => this.removed(owner))
+        .catch((error) => backgroundFailure("alarms", error));
       // Reminders for calendar events follow them when they move (every 15 minutes: calendar
       // reads go to the connected apps).
       const calendarRange = this.calendarRange;
@@ -1624,6 +1628,8 @@ export class AgentService {
   feed?: { refreshDue(): Promise<void> };
   /** One-off reminders; delivered from the maintenance loop. */
   reminders?: ReminderService;
+  /** Alarms: rung by the watch itself, or sent to the phone as a notification; moved on from the maintenance loop. */
+  alarms?: Alarms;
   /** Meetings recorded in the app: their words and notes. */
   meetings?: Meetings;
   /** The latest rehearsed conversation, with its scorecard. */

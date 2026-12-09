@@ -1025,3 +1025,10 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   after 20 minutes dark) restarts the program on wake: release held pins (`gpio_hold_dis`), `rtc_gpio_deinit` the wake pins, skip
   anything a held button means at power-on, and keep what must survive in RTC memory or prefs. The 2.06 now builds here with
   Waveshare's board_config library in the scratchpad's Arduino libraries (pin_config.h).
+
+- **Alarms (owner, 2026-12-09): a thing that must ring has to live on the device that rings it.** The watch keeps its own list
+  (prefs) and rings from its own clock with Wi-Fi off, wakes from deep rest on a timer, and says back which alarms it saved
+  (`alarms.ok`), so the app and the agent can say "On your watch" or "Waiting for your watch" instead of promising. A server that
+  "retires" a one-off at its time must keep it on the device's list for a grace period, or a device a second behind never rings it.
+  Alarms follow a time-zone change. A web app can't ring a phone: phone alarms are notifications and are always called that.
+  Anything a person can delete with one tap (×) gets an Undo. The 2.06 has a PCF85063 clock chip (0x51); the round 1.75C doesn't.

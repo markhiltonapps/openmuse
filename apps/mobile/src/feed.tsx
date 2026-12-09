@@ -545,11 +545,10 @@ export function FeedScreen() {
           <SmallLink strong onPress={() => ask("I’d like to set a reminder.")}>
             + Add a reminder
           </SmallLink>
-          {reminders.length + sentReminders > 0 && (
-            <SmallLink strong onPress={() => open({ type: "reminders" })}>
-              See all reminders
-            </SmallLink>
-          )}
+          {/* Always there: alarms live on that screen too, and the Feed doesn't count them. */}
+          <SmallLink strong onPress={() => open({ type: "reminders" })}>
+            Reminders and alarms
+          </SmallLink>
         </View>
       </View>
 

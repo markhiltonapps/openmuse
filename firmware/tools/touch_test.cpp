@@ -1000,6 +1000,59 @@ int main() {
     CHECK(uiBatteryMomentDue(8, false) == 0, "which counts for 20% too");
   }
 
+  // Alarms (2026-12-09): a quick tap snoozes, a hold of 1.5 s stops, a hold let go early does nothing, the big button snoozes,
+  // the small button held stops (and isn't talk, even after it stopped the alarm), and after 5 minutes it stops by itself.
+  {
+    pause(200);
+    uiScreenOff = true; uiDimmed = true;                         // asleep in the dark
+    uiAlarmRing(now, 6, 30, "Gym");
+    CHECK(uiAlarm.on && !uiScreenOff && !uiDimmed, "an alarm lights the screen");
+    frame(); now += 16;
+    CHECK(uiAlarm.drawn, "it's drawn");
+    finger(UI_CX, UI_CY, 120);
+    CHECK(!uiAlarm.on && uiAlarmTake() == UI_ALARM_SNOOZED, "a quick tap snoozes");
+    CHECK(uiAlarmTake() == UI_ALARM_NONE, "the result is read once");
+    uiAlarmRing(now, 6, 39, "Gym");
+    finger(UI_CX, UI_CY, 900);
+    CHECK(uiAlarm.on, "a hold let go early (0.9 s) does nothing: it still rings");
+    CHECK(uiAlarmTake() == UI_ALARM_NONE, "and says nothing");
+    uiTouch(now, true, UI_CX, UI_CY); uint32_t t1 = now;
+    while (now - t1 < 1550) { now += 16; uiTouch(now, true, UI_CX, UI_CY); frame(); }
+    CHECK(!uiAlarm.on && uiAlarmTake() == UI_ALARM_STOPPED, "holding a finger 1.5 s stops it");
+    uiTouch(now, false, 0, 0); frame(); now += 16;
+    CHECK(!uiTouchTalk, "and the hold wasn't talk");
+    pause(300);
+    uiAlarmRing(now, 7, 0, "");
+    uiPwrPress(now); frame(); now += 16;
+    CHECK(!uiAlarm.on && uiAlarmTake() == UI_ALARM_SNOOZED, "the big button snoozes");
+    CHECK(!uiMenuOn(), "and doesn't open the menu");
+    pause(800);
+    uiAlarmRing(now, 7, 9, "");
+    bool talk = false;
+    for (uint32_t t = 0; t < 1600; t += 16) { talk |= uiBoot(now, true); frame(); now += 16; }
+    CHECK(!uiAlarm.on && uiAlarmTake() == UI_ALARM_STOPPED, "holding the small button stops it");
+    for (uint32_t t = 0; t < 600; t += 16) { talk |= uiBoot(now, true); frame(); now += 16; }   // still held after it stopped
+    talk |= uiBoot(now, false); frame(); now += 16;
+    CHECK(!talk, "the small button never talks while it rings, nor for the rest of that press");
+    uiAlarmRing(now, 7, 18, "");
+    uiBoot(now, true); frame(); now += 100; uiBoot(now, false); frame(); now += 16;
+    CHECK(!uiAlarm.on && uiAlarmTake() == UI_ALARM_SNOOZED, "a quick press of the small button snoozes");
+    pause(800);
+    CHECK(!uiMenuOn(), "(and isn't half a double-click for the menu)");
+    uiAlarmRing(now, 7, 27, "");
+    for (uint32_t t = 0; t <= UI_ALARM_RING_MS + 100; t += 1000) { frame(); now += 1000; }
+    CHECK(!uiAlarm.on && uiAlarmTake() == UI_ALARM_TIMED_OUT, "after 5 minutes it stops by itself");
+    uiAlarmRing(now, 7, 36, "");
+    uiTorchOn(now);
+    CHECK(!uiTorch.on || !uiAlarm.on, "(the flashlight and an alarm never share the screen)");
+    uiTorchOff(now); uiAlarmEnd(now, UI_ALARM_STOPPED); uiAlarmTake();
+    uiTorchOn(now);
+    uiAlarmRing(now, 7, 45, "");
+    CHECK(uiAlarm.on && !uiTorch.on, "an alarm turns the flashlight off");
+    uiAlarmEnd(now, UI_ALARM_STOPPED); uiAlarmTake();
+    pause(300);
+  }
+
   printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;
 }

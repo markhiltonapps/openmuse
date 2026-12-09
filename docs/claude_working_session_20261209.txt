@@ -1,0 +1,50 @@
+Claude working session, 2026-12-09
+
+Battery work pushed (from 2026-12-08's notes)
+- Owner: "push it and give me the new zip file". Checked Railway's api logs for a live call first (none), pushed d0d6d9f,
+  sent docs/neddy_device.zip (without settings.h). Railway built the api deployment.
+- Owner asked how to put the watch in its lowest-power setup and why Phone only wouldn't switch on: it refuses with no linked
+  phone ("Link a phone in the app"), as designed; Phone only keeps Bluetooth on and isn't a battery saver. Gave the step list.
+
+Simplifying the app (owner, planning only, nothing built)
+- Owner: Neddy is for anyone ("think Disney"), parked features should be hidden for the cleanest look, and they'd rather trim from a
+  full list than measure first. Gave a numbered list of 69 features (A-M) with keep / fold / park suggestions; waiting for the
+  owner's picks before drawing the cleaned-up app for the design reviewers.
+
+Alarms (owner, 2026-12-09)
+- Owner: alarms for people with and without a watch; with a watch, let them choose where it rings; calls later (wake-up calls through
+  a phone service once one is chosen). So: the watch really rings; a phone gets a notification (said plainly: it doesn't ring
+  through silent mode).
+- Server: apps/server/src/alarms.ts (Alarms + manage_alarms tool: set, list, change, cancel, restore, usual). Someone with a watch
+  is asked once where alarms ring; the answer becomes the usual place; "ring my phone" per alarm. One-offs keep their local day;
+  repeats by weekday. The maintenance loop sends phone alarms as notifications once (compare-and-swap) and moves watch alarms on.
+  Alarms follow a new time zone (6:30 stays 6:30 where they are). Cancel keeps an alarm a day for Undo ("undo that" / the app's
+  Undo). A one-off stays on the watch's list for an hour after it comes due (a watch a little behind still rings it).
+  The watch gets its list in flat keys (n, i0 h0 m0 d0 a0 l0 …) when it connects and whenever it changes, and answers alarms.ok
+  with the ids it saved; the app and the agent then say "On your watch" or "Waiting for your watch: press one of its buttons".
+  Routes: GET /api/alarms, POST /api/alarms/:id/cancel, /restore, /on. Status lines now log the watch's clock skew and alarm count.
+- Watch: neddy_alarm.h (the schedule: one-off moments, repeats from h:m + day bits + the person's offset; saved in prefs "alarms"),
+  the ringing screen in neddy_ui.h (uiAlarm: big time, AM/PM in the accent colour, the label, "Tap to snooze 9 min", HOLD TO STOP
+  with a filling bar). A quick tap or the big button snoozes 9 minutes; holding a finger or the small button 1.5 s stops it; a hold
+  let go early does nothing; the press that ended it never becomes talk; 5 minutes of ringing stop by themselves. Sound: a rising
+  four-note phrase every 2.4 s, at least 70% volume even when muted, amplifier held awake. It waits up to 2 minutes for a
+  conversation; can't ring during a recording (rings after it, within the hour); the flashlight gives way; voice actions wait.
+  Deep rest sets its timer to wake 30 s before the next alarm and won't start with one under 2 minutes away.
+  The 2.06's PCF85063 clock chip (0x51) is now set from Neddy's time (hourly at most) and read at start and every 10 minutes, so its
+  clock survives deep rest exactly; the round 1.75C has none and reports how far its clock wandered ("skew") to measure it.
+- App: the Reminders screen (Feed › "Reminders and alarms", now always shown) lists alarms first with where each rings, Done /
+  Paused, cancel with Undo, and "Add an alarm".
+- Call voice (apps/voice pipeline.py): alarms are handed off, never "can't".
+- Help: new topic "alarms" with the watch picture (watch-alarms-*.webp from ui_sim + watch_help_shot.py "alarms"); the reminders
+  topic and the agent's app guide point to "Reminders and alarms". Website: the watch section's line and How it works mention alarms
+  that ring on the watch (with the small-speaker limit).
+- Reviews: visual, usability and copy reviewers, round 1 all CHANGES NEEDED; fixed: the agent said "hold a button" (the big one
+  snoozes, and a long hold switches the watch off), a rung one-off looked "Paused", AM/PM read as part of the label, 12:05 sat right
+  of centre, no way to know the watch had the alarm, a one-off could leave the watch's list before it rang, no travel handling, the
+  app's × had no Undo, a snooze outlived a cancel, the recorder's screen wasn't redrawn after a ring, the call voice didn't know
+  alarms, plus wording nits.
+- Review round 2: visual and usability SIGN OFF; copy asked for one fix (an 11th watch alarm said to press a button: it now says the watch holds the 10 soonest), done with its nits (paused/done rows say "Watch alarm", a restored past one-off says it's paused, Help's phone condition). The watch's confirmation is now kept on the server (alarm-prefs "on-watch") so a deploy doesn't show every alarm as waiting.
+- Tests: tests/alarms.test.ts (11), firmware/tools/alarm_test.cpp (14), touch_test alarm checks (333/336), ui_sim 0 odd windows and
+  0 content under a mark, arduino_names_check ok, full suite 988/988; real arduino-cli builds for both watches (1.75C 6,197,571 bytes, 2.06 6,191,147). docs/neddy_device.zip rebuilt without settings.h.
+- Not done / limits: no "next alarm" mark on the idle face yet; no second ring after the 5-minute stop; a missed alarm (watch off,
+  recording over an hour) is only logged; phone alarms are notifications until wake-up calls exist; none of it tried on a real watch.

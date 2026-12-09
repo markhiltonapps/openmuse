@@ -159,6 +159,40 @@ export class DeviceBridge {
     this.linkKeyFor = hook;
     this.linkSent = sent;
   }
+  /** The alarms a watch keeps and rings itself (alarms.ts): sent when it connects and whenever they change. */
+  private alarmsFor?: (owner: string) => Promise<unknown[]>;
+  private alarmsSaved?: (owner: string, ids: string[]) => void;
+  onAlarms(
+    hook: (owner: string) => Promise<unknown[]>,
+    saved?: (owner: string, ids: string[]) => void,
+  ) {
+    this.alarmsFor = hook;
+    this.alarmsSaved = saved;
+  }
+  /** Whether any watch of theirs is connected now. */
+  ownerOnline(owner: string) {
+    for (const connection of this.connections.values()) if (connection.owner === owner) return true;
+    return false;
+  }
+  /** Someone's alarms changed: every watch of theirs that is online gets the new list now (an asleep one on connecting). */
+  refreshAlarms(owner: string) {
+    for (const connection of this.connections.values())
+      if (connection.owner === owner) this.sendAlarms(connection);
+  }
+  private sendAlarms(connection: Connection) {
+    void this.alarmsFor?.(connection.owner)
+      .then((list) => {
+        if (this.connections.get(connection.device.id) !== connection) return;
+        // Flat keys (i0 h0 m0 d0 a0 l0 …): the watch's JSON reader finds values by key and has no arrays.
+        const flat: Record<string, unknown> = { type: "alarms", n: list.length };
+        list.forEach((alarm, k) => {
+          for (const [key, value] of Object.entries(alarm as Record<string, unknown>))
+            flat[`${key === "at" ? "a" : key}${k}`] = value;
+        });
+        this.sendText(connection, flat);
+      })
+      .catch(() => undefined);
+  }
   /** A phone was linked or removed in the app: every watch of that person that is online hears it now. */
   refreshLink(owner: string) {
     for (const connection of this.connections.values())
@@ -304,6 +338,7 @@ export class DeviceBridge {
     // The key for its link to the phone (no Bluetooth pairing: the phone app gets the same key from the person's account).
     // Only ever sent here, on the watch's own signed-in connection.
     this.sendLink(connection);
+    this.sendAlarms(connection);
     void this.pushIdle(connection);
     // What Neddy said while the watch slept (Wi-Fi off) shows now that it's awake, and anything it still
     // shows from before that was answered elsewhere or ran out meanwhile goes (notice.sync names the current one).
@@ -492,6 +527,8 @@ export class DeviceBridge {
       rej?: unknown;
       rest?: unknown;
       restMin?: unknown;
+      skew?: unknown;
+      alarms?: unknown;
       via?: unknown;
       phone?: unknown;
       id?: unknown;
@@ -530,6 +567,21 @@ export class DeviceBridge {
           .catch(() => undefined);
       return;
     }
+    if (type === "alarms.ok") {
+      // The watch saved its alarms: which ones it now keeps (so the app and the agent can say it has them).
+      const ids =
+        typeof (event as { ids?: unknown }).ids === "string"
+          ? String((event as { ids: string }).ids)
+          : "";
+      this.alarmsSaved?.(
+        connection.owner,
+        ids
+          .split(",")
+          .filter((id) => /^[a-zA-Z0-9]{1,12}$/.test(id))
+          .slice(0, 20),
+      );
+      return;
+    }
     if (type === "device.status") {
       // The watch's own report (every few minutes): kept in memory and written to the log, so its battery can be followed from here.
       const num = (value: unknown, low: number, high: number) =>
@@ -548,13 +600,15 @@ export class DeviceBridge {
         napPct: num(event.nap, 0, 100),
         napRefused: num(event.rej, 0, 10_000_000),
         deepRests: num(event.rest, 0, 10_000_000),
+        clockSkew: num(event.skew, -1_000_000, 1_000_000),
+        alarmsOnWatch: num(event.alarms, 0, 100),
         deepRestMinutes: num(event.restMin, 0, 100_000_000),
         viaPhone: event.via === "phone",
         phoneLinked: event.phone === 1 || event.via === "phone",
       };
       this.devices.setStatus(connection.device.id, status);
       this.log(
-        `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, ${status.viaPhone ? "through the phone" : `Wi-Fi ${status.wifiDbm ?? "?"} dBm`}, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}${status.deepRests ? `, ${status.deepRests} deep rests (${status.deepRestMinutes ?? 0} min)` : ""}`,
+        `Device ${connection.device.name} status: battery ${status.battery ?? "none"}%${status.millivolts ? ` ${status.millivolts} mV` : ""} ${status.charging ? "charging" : status.usb ? "plugged in" : "on battery"}, ${status.viaPhone ? "through the phone" : `Wi-Fi ${status.wifiDbm ?? "?"} dBm`}, up ${Math.round(status.upSeconds / 60)} min, connects ${status.connects}, saver ${status.saver ? "on" : "off"}${status.napPct === null ? "" : `, slept ${status.napPct}% of its last Wi-Fi-off stretch (${status.napRefused ?? 0} refused)`}${status.deepRests ? `, ${status.deepRests} deep rests (${status.deepRestMinutes ?? 0} min)` : ""}${status.clockSkew ? `, clock off by up to ${status.clockSkew} s` : ""}${status.alarmsOnWatch ? `, ${status.alarmsOnWatch} alarms kept` : ""}`,
       );
       return;
     }

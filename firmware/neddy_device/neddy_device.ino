@@ -57,6 +57,7 @@
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "esp_sleep.h"
+#include "neddy_alarm.h"
 #include "driver/rtc_io.h"
 #include "driver/gpio.h"
 #include "esp_timer.h"
@@ -251,6 +252,13 @@ static bool deepRestOn = true;            // "dr" in the idle facts; kept in pre
 static RTC_DATA_ATTR uint32_t restCount = 0, restSecs = 0, restAt = 0;   // deep rests since the battery went in, their total length, and when the last began (UTC seconds)
 static bool wokeFromRest = false;         // this start is a wake from deep rest
 static bool restButtonHeld = false;       // the small button that woke it is still down: not a press to talk until it is let go
+static bool wokeForAlarm = false;         // this start is deep rest's own timer, for an alarm about to ring
+// The watch's clock against Neddy's: the worst gap seen when Neddy's time arrived (after a nap or deep rest it shows how far the chip's
+// own clock wandered while asleep), reported with the status so it can be measured on the real watch.
+static int clockSkewWorst = 0;
+static AlList alarmList = {};             // the alarms this watch rings (neddy_alarm.h; kept in prefs "alarms")
+static void alarmsFromServer(const String &text);
+static void clockChipSet(uint32_t utc);
 // Sleep details found in other people's work on this same board: (1) the USB serial peripheral keeps light sleep from ever starting unless its pad is switched off
 // first (only done when no USB cable is attached); (2) an I2S port that is switched on blocks light sleep too, so it is stopped while asleep and started again on waking;
 // (3) the display chip is put into its own sleep (NEDDY_PANEL_SLEEP 1; set it to 0 if the screen ever stays black after waking).
@@ -683,6 +691,8 @@ static void statusLoop() {
   m += String(",\"up\":") + (now / 1000) + ",\"connects\":" + wsConnects + ",\"saver\":" + (batterySaver ? 1 : 0);
   if (lastNapPct >= 0) m += String(",\"nap\":") + lastNapPct + ",\"rej\":" + lastNapRefused;   // how much of the last Wi-Fi-off stretch the processor really slept
   if (restCount) m += String(",\"rest\":") + restCount + ",\"restMin\":" + (restSecs / 60);         // deep rests since the battery went in, and their minutes
+  if (clockSkewWorst) m += String(",\"skew\":") + clockSkewWorst;                                    // the watch's clock against Neddy's, worst since it started
+  if (alarmList.n) m += String(",\"alarms\":") + alarmList.n;
   m += "}";
   netText(m.c_str());
 }
@@ -1984,6 +1994,14 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         }
       } else if (kind == "idle") {
         // The idle face's facts: the time in the person's zone, the weather in brief, the next meeting, and the settings.
+        {
+          const uint32_t t = (uint32_t)jsonInt(text, "t", 0);
+          if (uiIdle.have && t > 1700000000u) {           // how far the watch's own clock had wandered
+            const int skew = (int)(uiUtcNow(millis()) - (int64_t)t);
+            if (abs(skew) > abs(clockSkewWorst)) clockSkewWorst = skew;
+          }
+          if (t > 1700000000u) clockChipSet(t);
+        }
         uiIdle.have = true;
         uiIdle.baseUtc = (uint32_t)jsonInt(text, "t", 0);
         uiIdle.baseMs = millis();
@@ -2061,6 +2079,8 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
         String cid = jsonString(text, "id");
         if (demoKeep.kept && cid == demoKeep.notice.id) demoKeep.kept = false;   // the one the demo put aside was answered meanwhile
         uiNoticeClear(cid.c_str());                             // answered on another watch, or past its time
+      } else if (kind == "alarms") {                            // the alarms this watch rings (on connecting, and whenever they change)
+        alarmsFromServer(text);
       } else if (kind == "notice.sync") {
         String cid = jsonString(text, "id");
         if (demoKeep.kept && cid != demoKeep.notice.id) demoKeep.kept = false;   // the one the demo put aside isn't current any more
@@ -2128,7 +2148,7 @@ static void onSocket(WStype_t type, uint8_t *payload, size_t length) {
 static void doLoop() {
   if (pendingDo == DO_NONE) return;
   unsigned long waited = millis() - pendingDoAt;
-  if (held || uiTouchTalk) { pendingDoAt = millis(); return; }
+  if (held || uiTouchTalk || uiAlarm.on) { pendingDoAt = millis(); return; }   // (an alarm ringing: after it)
   bool quiet = mode != M_SPEAK && mode != M_THINK && mode != M_LISTEN && (!playBuffer || xStreamBufferIsEmpty(playBuffer)) &&
                (voiceAt == 0 || millis() - voiceAt >= 1500);
   const bool talkedJustBefore = releasedAt != 0 && pendingDoAt - releasedAt < 60000UL;   // asked on the watch (not from the app)
@@ -2974,7 +2994,7 @@ static void tourLoop() {
   static uint32_t readyAt = 0;
   if (uiTour.step == UI_TOUR_OFF) {
     if (!tourWanted) return;
-    if (mode != M_READY || !uiActive || demoStep || held || uiTorch.on || uiCard.on || uiMenuOn() || uiRec.state != UI_RECS_OFF || recState != RS_IDLE ||
+    if (mode != M_READY || !uiActive || demoStep || held || uiTorch.on || uiAlarm.on || uiCard.on || uiMenuOn() || uiRec.state != UI_RECS_OFF || recState != RS_IDLE ||
         uiNoticeIntro || uiNoticeWant || pendingDo != DO_NONE) { readyAt = 0; return; }
     if (!readyAt) readyAt = millis();
     if (millis() - readyAt < 2500) return;
@@ -2995,7 +3015,7 @@ static void tourLoop() {
     return;
   }
   const bool talking = held || uiMode == UI_LISTEN || uiMode == UI_THINK || uiMode == UI_SPEAK;
-  const bool busy = talking || uiMenuOn() || uiCard.on || recState != RS_IDLE || pendingDo != DO_NONE || uiNoticeIntro || demoStep || uiTorch.on;
+  const bool busy = talking || uiMenuOn() || uiCard.on || recState != RS_IDLE || pendingDo != DO_NONE || uiNoticeIntro || demoStep || uiTorch.on || uiAlarm.on;
   uiTourTick(millis(), uiMode == UI_READY && mode == M_READY, busy, talking);
   if (uiTour.step == UI_TOUR_OFF) { tourFinish(true); return; }   // skipped on the hello screen
   if (uiTour.step == UI_TOUR_BYE) {                // "We did it!": his cheer, the notes, then the clock
@@ -3243,8 +3263,10 @@ void setup() {
     time_t t = time(nullptr);
     if (restAt && t > (time_t)restAt) restSecs += (uint32_t)(t - restAt);
     restAt = 0;
-    LOGF("[rest] woken by the %s button (deep rest %u times, %u minutes in all)\n",
-         esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 ? "small" : "big", (unsigned)restCount, (unsigned)(restSecs / 60));
+    const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    wokeForAlarm = cause == ESP_SLEEP_WAKEUP_TIMER;
+    LOGF("[rest] woken by %s (deep rest %u times, %u minutes in all)\n",
+         wokeForAlarm ? "its timer, for an alarm" : cause == ESP_SLEEP_WAKEUP_EXT0 ? "the small button" : "the big button", (unsigned)restCount, (unsigned)(restSecs / 60));
   }
   step("screen");
   pinMode(BUTTON, INPUT_PULLUP);
@@ -3340,6 +3362,7 @@ void setup() {
   step("settings");
   prefs.begin("neddy", false);
   deepRestOn = prefs.getBool("drest", true);
+  alLoad(alarmList, prefs.getString("alarms", "").c_str());
   // Hold BOOT while plugging in to forget the pairing and start over. (Not on a wake from deep rest: that press only woke it.)
   if (!wokeFromRest && digitalRead(BUTTON) == LOW) {
     delay(1500);
@@ -3396,6 +3419,7 @@ void setup() {
     screenProblem("Audio didn't start", "The microphone or speaker chip didn't answer. Unplug and replug the board. If it keeps happening, tell Mark and send the text from the Serial Monitor.");
     for (;;) delay(1000);
   }
+  clockFromChip("start");                       // (the 2.06: its clock chip kept the time through deep rest or a flat battery)
   step("play task");
   xTaskCreatePinnedToCore(playTask, "play", 6144, NULL, 3, NULL, 1);
   step("touch");
@@ -3527,6 +3551,192 @@ static bool napSleep() {
   return true;
 }
 
+// ---- alarms (owner, 2026-12-09; neddy_alarm.h, the ringing screen in neddy_ui.h). The watch rings its own alarms from its own clock:
+// with Wi-Fi off, in a nap, after a restart, and from deep rest (its timer wakes the watch half a minute before). The sound is a
+// rising phrase of soft notes that gets louder for half a minute, at least at 70% volume even on a muted watch (it's an alarm), and the
+// amplifier stays awake while it rings. A quick tap or the big button snoozes it for 9 minutes; a hold stops it; 5 minutes of
+// ringing stop it by themselves. It waits while the person is talking with Neddy (up to two minutes), and can't ring in the middle of
+// a recording (the recorder has the watch to itself): it rings when the recording stops, if that's within the hour.
+static uint32_t alarmFrom = 0;            // alarms are looked for after this moment (UTC seconds): the start, then the last one rung
+static uint32_t alarmNextAt = 0;          // the next one (0 = none)
+static int alarmNextIdx = -1;
+static uint32_t alarmSnoozeAt = 0;        // a snoozed one rings again then
+static AlItem alarmSnoozed = {};
+static AlItem alarmNow = {};              // the one ringing (for its snooze)
+static uint32_t alarmDueSince = 0;        // waiting for a conversation to end (millis)
+static uint32_t alarmSoundAt = 0;
+static int alarmPhrase = 0;
+static bool alarmLoud = false;            // the speaker chip's volume is raised for it
+static uint32_t alarmChipCheckAt = 0;
+static void alarmRecalc() {
+  if (!uiIdle.have) { alarmNextAt = 0; alarmNextIdx = -1; return; }
+  if (!alarmFrom) alarmFrom = (uint32_t)uiUtcNow(millis());
+  alarmNextIdx = alNext(alarmList, alarmFrom, uiIdle.off, &alarmNextAt);
+}
+static void alarmSave() {
+  char buf[AL_MAX * 64];
+  alSave(alarmList, buf, sizeof(buf));
+  prefs.putString("alarms", buf);
+}
+static void alarmsFromServer(const String &text) {
+  AlList l = {};
+  int n = jsonInt(text, "n", 0);
+  for (int k = 0; k < n && k < AL_MAX; k++) {
+    char key[6];
+    AlItem a = {};
+    snprintf(key, sizeof(key), "i%d", k); snprintf(a.id, sizeof(a.id), "%s", jsonString(text, key).c_str());
+    snprintf(key, sizeof(key), "h%d", k); int h = jsonInt(text, key, -1);
+    snprintf(key, sizeof(key), "m%d", k); int m = jsonInt(text, key, -1);
+    snprintf(key, sizeof(key), "d%d", k); int d = jsonInt(text, key, 0);
+    snprintf(key, sizeof(key), "a%d", k); a.at = (uint32_t)jsonInt(text, key, 0);
+    snprintf(key, sizeof(key), "l%d", k); alCleanLabel(a.label, sizeof(a.label), plain(jsonString(text, key)).c_str());
+    if (h < 0 || h > 23 || m < 0 || m > 59 || d < 0 || d > 127 || (!d && !a.at)) continue;
+    a.h = (uint8_t)h; a.m = (uint8_t)m; a.days = (uint8_t)d;
+    l.a[l.n++] = a;
+  }
+  if (alarmSnoozeAt) {                           // a snoozed one that was cancelled or paused meanwhile doesn't come back
+    bool still = false;
+    for (int i = 0; i < l.n; i++) if (strcmp(l.a[i].id, alarmSnoozed.id) == 0) still = true;
+    if (!still) alarmSnoozeAt = 0;
+  }
+  alarmList = l;
+  alarmSave();
+  alarmRecalc();
+  String ok = "{\"type\":\"alarms.ok\",\"ids\":\"";       // tell Neddy which it keeps now ("on your watch" in the app)
+  for (int i = 0; i < alarmList.n; i++) { if (i) ok += ","; ok += alarmList.a[i].id; }
+  ok += "\"}";
+  if (wsUp) netText(ok.c_str());
+  LOGF("[alarm] %d alarm%s from Neddy\n", alarmList.n, alarmList.n == 1 ? "" : "s");
+}
+static void alarmVolume(bool loud) {
+  if (loud == alarmLoud || !codecHandle) return;
+  alarmLoud = loud;
+  es8311_voice_volume_reg_set(codecHandle, (uint8_t)audioVolumeReg(loud ? (speakerVolume > 70 ? speakerVolume : 70) : speakerVolume));
+}
+static void alarmStart(const AlItem &a) {
+  alarmNow = a;
+  napHwUp();                                    // (the audio port and the speaker chip, if the watch was napping)
+  uiAlarmRing(millis(), a.h, a.m, a.label);
+  alarmSoundAt = 0; alarmPhrase = 0;
+  flushPlayback = true;
+  alarmVolume(true);
+  LOGF("[alarm] ringing %02d:%02d %s\n", a.h, a.m, a.label);
+}
+// One phrase of the alarm every 2.4 s: four soft notes going up, louder each time for the first half minute.
+static void alarmSound(uint32_t ms) {
+#if PLAY_ANSWERS
+  if (!playBuffer || (alarmSoundAt && ms - alarmSoundAt < 2400)) return;
+  alarmSoundAt = ms;
+  paOnUntil = ms + 6000UL;
+  if (!paState) { digitalWrite(PIN_SPEAKER_AMP, HIGH); paState = true; }
+  static const float notes[4] = { 1047.0f, 1319.0f, 1568.0f, 2093.0f };
+  const int n = SAMPLE_RATE * 11 / 10;
+  int16_t *w = (int16_t *)heap_caps_malloc(n * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!w) return;
+  const float peak = 2600.0f + 600.0f * (alarmPhrase < 12 ? alarmPhrase : 12);
+  sfxNotes(w, n, (float)SAMPLE_RATE, peak, notes, 4, 0.16f);
+  xStreamBufferSend(playBuffer, w, n * 2, 0);
+  free(w);
+  alarmPhrase++;
+#else
+  (void)ms;
+#endif
+}
+// The 2.06's clock chip (a PCF85063 at 0x51 with its own crystal, kept running in deep rest): set from Neddy's time, read at the start
+// and now and then, so the time and the alarms stay right however long the watch slept. The round 1.75C has none (its chip's own clock
+// keeps the time asleep, less exactly; clockSkewWorst shows by how much).
+#if NEDDY_BOARD != 175
+static uint8_t toBcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
+static int fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
+static int64_t civilDays(int y, int m, int d) {                    // days since 1970-01-01 (Howard Hinnant's days_from_civil)
+  y -= m <= 2;
+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const int64_t yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+static void clockChipSet(uint32_t utc) {
+  static uint32_t lastSet = 0;
+  if (lastSet && utc - lastSet < 3600 && utc >= lastSet) return;   // once an hour is plenty
+  lastSet = utc;
+  time_t tt = (time_t)utc;
+  struct tm t;
+  gmtime_r(&tt, &t);
+  Wire.beginTransmission(0x51);
+  Wire.write(0x04);
+  Wire.write(toBcd(t.tm_sec)); Wire.write(toBcd(t.tm_min)); Wire.write(toBcd(t.tm_hour)); Wire.write(toBcd(t.tm_mday));
+  Wire.write((uint8_t)t.tm_wday); Wire.write(toBcd(t.tm_mon + 1)); Wire.write(toBcd(t.tm_year % 100));
+  if (Wire.endTransmission() != 0) lastSet = 0;
+}
+static uint32_t clockChipRead() {
+  Wire.beginTransmission(0x51);
+  Wire.write(0x04);
+  if (Wire.endTransmission(false) != 0) return 0;
+  if (Wire.requestFrom(0x51, 7) != 7) return 0;
+  uint8_t b[7];
+  for (int i = 0; i < 7; i++) b[i] = Wire.read();
+  if (b[0] & 0x80) return 0;                                       // its oscillator stopped once: the time isn't to be trusted
+  const int sec = fromBcd(b[0] & 0x7F), mi = fromBcd(b[1] & 0x7F), h = fromBcd(b[2] & 0x3F), d = fromBcd(b[3] & 0x3F), mo = fromBcd(b[5] & 0x1F), y = 2000 + fromBcd(b[6]);
+  if (sec > 59 || mi > 59 || h > 23 || d < 1 || d > 31 || mo < 1 || mo > 12 || y < 2025) return 0;
+  return (uint32_t)(civilDays(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec);
+}
+// Takes the chip's time when it differs from the watch's own by a second or more.
+static void clockFromChip(const char *why) {
+  const uint32_t c = clockChipRead();
+  if (!c) return;
+  const int64_t mine = uiIdle.have ? uiUtcNow(millis()) : 0;
+  if (uiIdle.have && llabs(mine - (int64_t)c) < 1) return;
+  if (uiIdle.have && llabs(mine - (int64_t)c) > abs(clockSkewWorst)) clockSkewWorst = (int)(mine - (int64_t)c);
+  struct timeval tv = { (time_t)c, 0 };
+  settimeofday(&tv, nullptr);
+  if (!uiIdle.have && prefs.isKey("tzoff")) { uiIdle.have = true; uiIdle.off = prefs.getInt("tzoff", 0); }
+  if (!uiIdle.have) return;
+  uiIdle.baseUtc = c; uiIdle.baseMs = millis();
+  LOGF("[clock] the clock chip's time taken (%s)\n", why);
+}
+#else
+static void clockChipSet(uint32_t) {}
+static void clockFromChip(const char *) {}
+#endif
+// Every turn (also while napping): rings what's due, plays the sound while it rings, and handles how it ended.
+static void alarmLoop() {
+  const uint32_t ms = millis();
+  if (uiAlarm.on) { alarmSound(ms); return; }
+  const int ended = uiAlarmTake();
+  if (ended != UI_ALARM_NONE) {
+    alarmVolume(false);
+    flushPlayback = true;
+    if (ended == UI_ALARM_SNOOZED && uiIdle.have) { alarmSnoozed = alarmNow; alarmSnoozeAt = (uint32_t)uiUtcNow(millis()) + AL_SNOOZE_S; }
+    LOGF("[alarm] %s\n", ended == UI_ALARM_SNOOZED ? "snoozed" : ended == UI_ALARM_STOPPED ? "stopped" : "stopped by itself after 5 minutes");
+  }
+  if (ms - alarmChipCheckAt > 600000UL || !alarmChipCheckAt) { alarmChipCheckAt = ms | 1; clockFromChip("a look every 10 minutes"); }
+  if (!uiIdle.have) return;
+  if (!alarmNextAt && alarmList.n) alarmRecalc();
+  const uint32_t now = (uint32_t)uiUtcNow(ms);
+  const bool snoozeDue = alarmSnoozeAt && now >= alarmSnoozeAt;
+  const bool due = alarmNextAt && now >= alarmNextAt && alarmNextIdx >= 0 && alarmNextIdx < alarmList.n;
+  if (!snoozeDue && !due) { alarmDueSince = 0; return; }
+  const bool busy = held || uiTouchTalk || mode == M_LISTEN || mode == M_THINK || mode == M_SPEAK;
+  if (busy && (!alarmDueSince || ms - alarmDueSince < 120000UL)) { if (!alarmDueSince) alarmDueSince = ms | 1; return; }   // after the conversation
+  alarmDueSince = 0;
+  if (snoozeDue) { alarmSnoozeAt = 0; alarmStart(alarmSnoozed); return; }
+  const AlItem a = alarmList.a[alarmNextIdx];
+  const bool fresh = now - alarmNextAt < 3600;                     // (a watch that was off at the time doesn't ring it an hour late)
+  alarmFrom = alarmNextAt;
+  if (!a.days) { alRemove(alarmList, alarmNextIdx); alarmSave(); }
+  alarmRecalc();
+  if (fresh) alarmStart(a);
+  else LOGF("[alarm] %02d:%02d was missed (the watch couldn't ring it then)\n", a.h, a.m);
+}
+// Seconds until the next ring (alarm or snooze), or -1 for none: deep rest sets its timer from this.
+static int64_t alarmSecondsLeft() {
+  if (!uiIdle.have) return -1;
+  const int64_t now = uiUtcNow(millis());
+  int64_t best = -1;
+  if (alarmNextAt) best = (int64_t)alarmNextAt - now;
+  if (alarmSnoozeAt && (best < 0 || (int64_t)alarmSnoozeAt - now < best)) best = (int64_t)alarmSnoozeAt - now;
+  return best;
+}
+
 // ---- deep rest (see deepRestOn above)
 static void imuPowerDown() {                     // the motion chip's power-down (CTRL7 all off, CTRL1 bit 0: its own clock off), found even if never started
   static const uint8_t addrs[2] = { 0x6B, 0x6A };
@@ -3563,6 +3773,8 @@ static void deepRestNow() {
   rtc_gpio_pullup_en((gpio_num_t)BUTTON);
   rtc_gpio_pulldown_dis((gpio_num_t)BUTTON);
   esp_sleep_enable_ext1_wakeup(1ULL << PIN_PWR_KEY, ESP_EXT1_WAKEUP_ANY_HIGH);   // the big button's pin (high while pressed)
+  const int64_t ring = alarmSecondsLeft();                                     // its own timer, half a minute before an alarm
+  if (ring > 0) esp_sleep_enable_timer_wakeup((uint64_t)(ring - 30) * 1000000ULL);
   Serial.flush();
   delay(20);
   esp_deep_sleep_start();
@@ -3578,6 +3790,8 @@ static void deepRestCheck() {
   if (!(napWifiOff || awayResting())) return;
   if (held || recState != RS_IDLE || uiRec.state != UI_RECS_OFF || uiTouchTalk || settingsPending() || noticePending.length() || pendingDo != DO_NONE) return;
   if (digitalRead(BUTTON) == LOW || digitalRead(PIN_PWR_KEY) == HIGH) return;   // a button already down would wake it straight away
+  const int64_t ring = alarmSecondsLeft();
+  if (ring >= 0 && ring < 120) return;                                         // an alarm in the next two minutes: stay up for it
   deepRestNow();
 }
 
@@ -4225,6 +4439,7 @@ void loop() {
   step("sleep check");
   napCheck();
   phoneSleepCheck();
+  alarmLoop();
   // A phone was linked after the Wi-Fi setup took Bluetooth's memory: restart when nobody is using the watch (screen dark), or
   // straight away once Neddy can't be reached over Wi-Fi for half a minute (that's when the phone is needed).
   if (bleMemoryReleased && phoneSec.haveKey && linkPhones > 0 && !held && !uiTouchTalk && recState == RS_IDLE && uiRec.state == UI_RECS_OFF && pendingDo == DO_NONE &&
@@ -4235,7 +4450,7 @@ void loop() {
     delay(100);
     ESP.restart();
   }
-  if (!napWifiOff && !linkTurn()) return;
+  if (!napWifiOff && !uiAlarm.on && !linkTurn()) return;   // (an alarm ringing: Wi-Fi's own work waits)
 
   // 4. The touch screen and the button: holding Neddy (or a double tap) counts as holding the button
   step("touch read");

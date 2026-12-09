@@ -16,6 +16,7 @@ import type { ShowInApp } from "../../../../packages/domain/src/app-places.ts";
 import { EFFORT_LABELS, modelLabel } from "../../../../packages/domain/src/model-names.ts";
 import type { Found } from "../../../../packages/domain/src/redact.ts";
 import { agentEmailInstructions, agentEmailToolSpecs } from "../agent-email-tools.ts";
+import { alarmToolSpecs } from "../alarms.ts";
 import { appEventInstructions, appEventToolSpecs } from "../app-events.ts";
 import { appGuideInstructions, showInAppInstructions, showInAppToolSpec } from "../app-guide.ts";
 import { approvalToolSpec } from "../approval-tools.ts";
@@ -952,9 +953,13 @@ export class ConversationAgent extends AbstractAgent {
       ),
     );
     const reminders = this.service.reminders;
+    const alarms = this.service.alarms;
     if (reminders)
       tools.push(
-        ...reminderToolSpecs(reminders, this.owner, key).map((spec) =>
+        ...[
+          ...reminderToolSpecs(reminders, this.owner, key),
+          ...(alarms ? alarmToolSpecs(alarms, this.owner, key) : []),
+        ].map((spec) =>
           defineTool({
             ...spec,
             parameters: spec.parameters as z.ZodObject,

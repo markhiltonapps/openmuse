@@ -473,6 +473,7 @@ static void uiPwrDouble(uint32_t ms) {
   else if (uiDoublePress == 1) { uiClearCard(); uiTchLatched = true; uiTouchTalk = true; }
 }
 static void uiPwrPress(uint32_t ms) {
+  if (uiAlarm.on) { uiPwrFirst = 0; uiAlarmEnd(ms, UI_ALARM_SNOOZED); return; }   // an alarm ringing: the big button snoozes it
   if (uiTorch.on) { uiPwrFirst = 0; uiTorchOff(ms); return; }   // the flashlight: the big button turns it off, and nothing else
   if (uiDoublePress == 2 || (uiMenuOn() && uiShl != UI_SHL_HOME)) { uiPwrFirst = 0; uiPwrSingle(ms); return; }
   if (uiPwrFirst && ms - uiPwrFirst < UI_PWR_DOUBLE_MS) { uiPwrFirst = 0; uiPwrDouble(ms); return; }
@@ -502,6 +503,7 @@ static bool uiBootDown = false, uiBootTalking = false;
 static uint32_t uiBootDownAt = 0, uiBootTapAt = 0;
 // Called every turn with the button's state; returns whether BOOT wants the microphone now.
 static bool uiBoot(uint32_t ms, bool down) {
+  if (uiAlarmBoot(ms, down)) { uiBootDown = down; uiBootTalking = false; uiBootTapAt = 0; return false; }   // an alarm ringing: never talk
   if (uiTorch.on && down && !uiBootDown) { uiTorchOff(ms); uiTorch.bootHeld = true; }   // the flashlight: the small button turns it off
   if (uiTorch.bootHeld) { if (!down) uiTorch.bootHeld = false; uiBootDown = down; return false; }   // (and that press doesn't talk)
   if (down && !uiBootDown) { uiBootDownAt = ms; if (uiIdleOn || uiScreenOff || uiDimmed) uiWokeByPerson(ms); uiActivity(ms); }

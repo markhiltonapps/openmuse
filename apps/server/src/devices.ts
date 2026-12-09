@@ -185,6 +185,10 @@ export interface DeviceStatus {
   /** Deep rests since the watch's battery went in, and their minutes in all. */
   deepRests?: number | null;
   deepRestMinutes?: number | null;
+  /** The watch's clock against Neddy's when Neddy's time arrived: the worst gap since it started, in seconds (+ = watch ahead). */
+  clockSkew?: number | null;
+  /** How many alarms the watch says it keeps. */
+  alarmsOnWatch?: number | null;
   /** Talking through the phone's Bluetooth link (the Neddy watch link app) rather than Wi-Fi. */
   viaPhone?: boolean;
   /** A phone is linked to the watch (it talks through it when there's no Wi-Fi). */

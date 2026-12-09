@@ -1838,7 +1838,9 @@ static void uiTouchTalkEnded() { uiTouchTalk = false; uiTchLatched = false; }
 // turns itself off after 5 minutes (a white screen at full brightness uses the battery fast and warms the watch).
 #define UI_TORCH_MS (5UL * 60UL * 1000UL)
 static struct { bool on, drawn, touched, bootHeld; uint32_t since; } uiTorch = { false, false, false, false, 0 };
+static bool uiAlarmRinging();
 static void uiTorchOn(uint32_t ms) {
+  if (uiAlarmRinging()) return;                    // an alarm ringing keeps the screen
   uiClearCard();                                   // (the menu it was turned on from)
   uiTorch.on = true; uiTorch.drawn = false; uiTorch.touched = false; uiTorch.since = ms;
   uiIdleOn = false; uiDimmed = false; uiScreenOff = false; uiScreenOffAuto = false;
@@ -1874,6 +1876,61 @@ static bool uiTorchTouch(uint32_t ms, bool down) {
   else if (uiTorch.touched) uiTorchOff(ms);
   return true;
 }
+// ---- alarms (owner, 2026-12-09): "wake me up at 6:30" by voice or chat. The watch keeps its own list and rings from its own clock, even
+// with its Wi-Fi off or in deep rest (the sketch, neddy_alarm.h). Ringing owns the whole screen: the time in big digits, the label, and a
+// HOLD TO STOP button. A quick tap anywhere, or the big button, snoozes it for 9 minutes; holding a finger anywhere (or the small button)
+// for 1.5 seconds stops it, the button's bar filling as it's held (a hold let go early does nothing, so trying to stop never snoozes).
+// After 5 minutes of ringing it stops by itself. The sketch plays the sound and reads the result (uiAlarmTake).
+#define UI_ALARM_HOLD_MS 1500
+#define UI_ALARM_TAP_MS 500
+#define UI_ALARM_RING_MS (5UL * 60UL * 1000UL)
+#define UI_ALARM_BTN_Y (UI_CY + (NEDDY_ROUND ? 128 : 150))
+enum { UI_ALARM_NONE, UI_ALARM_SNOOZED, UI_ALARM_STOPPED, UI_ALARM_TIMED_OUT };
+static struct {
+  bool on, drawn, down, bootDown, bootHeld, fingerHeld;
+  int h, m, result;
+  char label[25];
+  uint32_t since, downAt, bootAt;
+  float shown;                                      // how far the hold bar is drawn
+} uiAlarm = {};
+static void uiTorchOff(uint32_t ms);
+static void uiDrawHoldButton(int cy, const char *label, float f, bool red);   // (neddy_shell.h)
+static void uiAlarmEnd(uint32_t ms, int result) {
+  if (!uiAlarm.on) return;
+  uiAlarm.on = false;
+  uiAlarm.result = result;
+  uiAlarm.bootHeld = uiAlarm.bootDown;             // a press or a finger still down when it ended is swallowed until it's let go
+  uiAlarm.fingerHeld = uiAlarm.down;
+  uiAlarm.bootDown = uiAlarm.down = false;
+  uiMarksOff();
+  uiNoticeWant = uiNotice.on;                      // a heads-up it covered comes back
+  uiActivity(ms);
+  uiAll = true;
+  if (uiRec.state != UI_RECS_OFF) uiRec.full = true;   // (the recorder's screen it rang over is drawn again)
+}
+static bool uiAlarmRinging() { return uiAlarm.on; }
+// The sketch reads how it ended (once): snoozed, stopped or timed out.
+static int uiAlarmTake() { int r = uiAlarm.result; uiAlarm.result = UI_ALARM_NONE; return r; }
+static void uiAlarmHoldEnded(uint32_t ms, uint32_t since) {
+  if (ms - since < UI_ALARM_TAP_MS) uiAlarmEnd(ms, UI_ALARM_SNOOZED);   // a quick tap snoozes; a hold let go early does nothing
+}
+// A finger while it rings: goes nowhere else. Down starts the hold; a quick lift snoozes.
+static bool uiAlarmTouch(uint32_t ms, bool down) {
+  if (uiAlarm.fingerHeld) { if (!down) uiAlarm.fingerHeld = false; return true; }
+  if (!uiAlarm.on) return false;
+  if (down && !uiAlarm.down) { uiAlarm.down = true; uiAlarm.downAt = ms; }
+  else if (!down && uiAlarm.down) { uiAlarm.down = false; uiAlarmHoldEnded(ms, uiAlarm.downAt); }
+  return true;
+}
+// The small button while it rings (and until that press is let go after it ended): never talk. A quick press snoozes, a hold stops.
+static bool uiAlarmBoot(uint32_t ms, bool down) {
+  if (uiAlarm.bootHeld) { if (!down) uiAlarm.bootHeld = false; return true; }
+  if (!uiAlarm.on) return false;
+  if (down && !uiAlarm.bootDown) { uiAlarm.bootDown = true; uiAlarm.bootAt = ms; }
+  else if (!down && uiAlarm.bootDown) { uiAlarm.bootDown = false; uiAlarmHoldEnded(ms, uiAlarm.bootAt); }
+  return true;
+}
+
 #include "neddy_shell.h"
 
 // ---- heads-ups on the wrist (UiNotice above). Not kept in the swipe history: it has its own life.
@@ -1905,7 +1962,7 @@ static void uiNoticeAgainTick(uint32_t ms) {
   uiNoticeIntro = true; uiNoticeAgain = true;
 }
 // Can the notice card take the screen now? Not over a conversation, the menu, a recording or another card.
-static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff && !uiTorch.on; }   // (the flashlight: it waits)
+static bool uiNoticeRoom() { return uiMode == UI_READY && !uiCard.on && uiRec.state == UI_RECS_OFF && !uiIdleOn && !uiScreenOff && !uiTorch.on && !uiAlarm.on; }   // (the flashlight: it waits)
 // `ttl` = seconds it still matters (0 = not said); `from` = who sent it; `later` = Later is offered.
 static void uiShowNotice(uint32_t ms, const char *id, const char *title, const char *body, bool urgent,
                          const char *from = "", bool later = true, uint32_t ttl = 0) {
@@ -1994,6 +2051,7 @@ static bool uiDarkWaiting(uint32_t ms) {
   return uiScreenOff && uiWakeDouble && ((uiDark.down && ms - uiDark.downAt < UI_DARK_TAP_MS) || (uiDark.tapAt && ms - uiDark.tapAt < UI_DARK_GAP_MS));
 }
 static void uiTouch(uint32_t ms, bool down, int x, int y) {
+  if (uiAlarmTouch(ms, down)) return;              // an alarm ringing: a tap snoozes, a hold stops, and nothing else
   if (uiTorchTouch(ms, down)) return;              // the flashlight: a tap turns it off, and nothing else
   if (uiOffNoticeAt && down) { uiOffNoticeAt = 0; uiActivity(ms); uiAll = true; }   // touched during "Screen off": stays on
   if (uiDarkTouch(ms, down, x, y)) return;
@@ -2722,12 +2780,67 @@ static void uiMarksOff() {}
 static void uiMarksBackOnly() {}
 #endif
 
+static void uiAlarmRing(uint32_t ms, int h, int m, const char *label) {
+  uiTorchOff(ms);
+  uiClearCard();
+  uiAlarm.on = true; uiAlarm.drawn = false; uiAlarm.down = false; uiAlarm.bootDown = false;
+  uiAlarm.h = h; uiAlarm.m = m; uiAlarm.result = UI_ALARM_NONE; uiAlarm.since = ms; uiAlarm.shown = -1;
+  snprintf(uiAlarm.label, sizeof(uiAlarm.label), "%s", label ? label : "");
+  uiOffNoticeAt = 0;
+  uiIdleOn = false; uiDimmed = false; uiScreenOff = false; uiScreenOffAuto = false;
+  uiLastActive = ms;
+  if (uiOut.brightness) uiOut.brightness(uiFullLevel());
+}
+static void uiAlarmDrawButton(float f) {
+  uiDrawHoldButton(UI_ALARM_BTN_Y, "HOLD TO STOP", f, false);
+  uiAlarm.shown = f;
+}
+static void uiAlarmDraw() {
+  uiMarksOff();
+  uiOut.fill(0, 0, UI_W, UI_H, UI_BLACK);
+  uiBg = UI_BLACK;
+  const uint16_t on = uiAcc(), off = uiBlend(UI_BLACK, uiAcc(), 0.09f);
+  const int lift = NEDDY_ROUND ? 8 : -12;            // (the rectangle sat high; the round one has less room below)
+  uiTrackedCentered(NFONT_MID, UI_CX, UI_CY - 196 - lift + (NEDDY_ROUND ? 4 : 0), "ALARM", on, 6);
+  int h12 = uiAlarm.h % 12 == 0 ? 12 : uiAlarm.h % 12;
+  // A leading "1" lights only the right of its cell, so the block moves left to look centred; that cell's unlit segments aren't
+  // drawn (on the round watch they'd come close to the edge).
+  int x0 = ((UI_W - 318) / 2 + (h12 < 10 ? -38 : -26)) & ~1, y0 = (UI_CY - 160 - lift) & ~1;
+  uiNeonDigit(x0, y0, h12 >= 10 ? h12 / 10 : -1, on, UI_BLACK);
+  uiNeonDigit(x0 + 76, y0, h12 % 10, on, off);
+  uiOut.fill(x0 + 76 + 64 + 6, y0 + 36, 14, 14, on); uiOut.fill(x0 + 76 + 64 + 6, y0 + 78, 14, 14, on);
+  uiNeonDigit(x0 + 178, y0, uiAlarm.m / 10, on, off);
+  uiNeonDigit(x0 + 254, y0, uiAlarm.m % 10, on, off);
+  int y = y0 + 128 + 10;
+  uiTrackedCentered(NFONT_MID, UI_CX, y, uiAlarm.h >= 12 ? "PM" : "AM", on, 4);   // part of the time, in its colour
+  y += NFONT_MID.h + 4;
+  if (uiAlarm.label[0]) {
+    char fit[40]; uiFit(fit, sizeof(fit), NFONT_BODY, uiAlarm.label, 2 * uiHalfAt(y + NFONT_BODY.h, 24));
+    uiTextCentered(NFONT_BODY, y, fit, UI_WHITE);
+    y += NFONT_BODY.h + 2;
+  } else y += 10;
+  uiTextCentered(NFONT_MID, y, "Tap to snooze 9 min", uiBlend(UI_BLACK, UI_WHITE, 0.75f));
+  uiAlarmDrawButton(0);
+}
+// Every turn while it rings: drawn once, the hold bar as it fills, a stop at 1.5 s held, and its own end after 5 minutes. True while it owns the screen.
+static bool uiAlarmTick(uint32_t ms) {
+  if (!uiAlarm.on) return false;
+  if (ms - uiAlarm.since >= UI_ALARM_RING_MS) { uiAlarmEnd(ms, UI_ALARM_TIMED_OUT); return false; }
+  uiLastActive = ms;                               // (no clock face, dimming or screen-off timer meanwhile)
+  if (!uiAlarm.drawn || uiAll) { uiAll = false; uiAlarmDraw(); uiAlarm.drawn = true; }
+  uint32_t heldSince = uiAlarm.down ? uiAlarm.downAt : uiAlarm.bootDown ? uiAlarm.bootAt : 0;
+  float f = heldSince ? (float)(ms - heldSince) / UI_ALARM_HOLD_MS : 0.0f;
+  if (f >= 1.0f) { uiAlarmEnd(ms, UI_ALARM_STOPPED); return false; }
+  if (f - uiAlarm.shown > 0.04f || (f == 0 && uiAlarm.shown > 0)) uiAlarmDrawButton(f);
+  return true;
+}
 static void uiTick(uint32_t ms) {
   uiNowMs = ms; uiLookupNow = ms;
   uiPwrTick(ms);
   uiBootTick(ms);
   if (uiOffNoticeAt) { uiOffNoticeTick(ms); return; }   // "Screen off" for a second, then dark
   if (uiScreenOff) return;
+  if (uiAlarmTick(ms)) return;                      // an alarm ringing owns the screen
   if (uiTorchTick(ms)) return;                      // the flashlight owns the screen (white, full brightness, no marks)
   if (uiMarksUpdate()) { uiAll = true; if (uiRec.state != UI_RECS_OFF) uiRec.full = true; }   // the marks changed: draw it all again with them
   if (uiTourOwns()) { uiLastActive = ms; return; }   // the first-run tour draws its own screen (and the clock face waits)

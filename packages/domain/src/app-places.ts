@@ -30,7 +30,7 @@ export const APP_PLACES = {
   reminders: {
     name: "Reminders",
     where: "Feed",
-    about: "upcoming reminders, and those sent in the last 7 days",
+    about: "alarms (where each rings), upcoming reminders, and those sent in the last 7 days",
   },
   calendar: { name: "Calendar", where: "☰ Menu (top left)", about: "their calendar" },
   mail: {

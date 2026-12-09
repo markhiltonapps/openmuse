@@ -27,6 +27,7 @@ import { AccessRequests } from "./access-requests.ts";
 import { AccountService, type Mailer, ResendMailer } from "./accounts.ts";
 import { ActionService } from "./actions.ts";
 import { agentConfigured, makeRuntime } from "./agent.ts";
+import { Alarms } from "./alarms.ts";
 import { AppEvents } from "./app-events.ts";
 import { ApprovalRules } from "./approval-rules.ts";
 import { type AppConnector, ComposioConnector, runAppAction } from "./apps.ts";
@@ -1083,6 +1084,22 @@ export async function createApp(
     },
   );
   agent.reminders = reminders;
+  // Alarms: the watch rings its own (it gets the list when it connects and when it changes); a phone gets a notification.
+  const alarms = new Alarms(
+    db,
+    (owner) => agent.timeZone(owner),
+    async (owner) => (await devices.list(owner)).length,
+    async (owner, alarm) => {
+      await agent.notify(owner, alarm.title, alarm.body, undefined, alarm.key);
+    },
+  );
+  alarms.onChange((owner) => deviceBridge.refreshAlarms(owner));
+  deviceBridge.onAlarms(
+    (owner) => alarms.forWatch(owner),
+    (owner, ids) => alarms.watchHas(owner, ids),
+  );
+  alarms.onlineCheck((owner) => deviceBridge.ownerOnline(owner));
+  agent.alarms = alarms;
   // The Receipt box reads photos with the vision model (RECEIPT_MODEL, else VISION_MODEL / the server's Claude).
   const receiptBox = new ReceiptBox(
     db,
@@ -2254,6 +2271,18 @@ export async function createApp(
     c.json(await approvals.remove(c.get("owner"), c.req.param("id"))),
   );
   app.get("/api/reminders", async (c) => c.json(await reminders.list(c.get("owner"))));
+  // Alarms, listed on the Reminders screen (set and changed by talking to Neddy); turned off or cancelled there with a tap.
+  app.get("/api/alarms", async (c) => c.json(await alarms.list(c.get("owner"))));
+  app.post("/api/alarms/:id/cancel", async (c) =>
+    c.json(await alarms.cancel(c.get("owner"), c.req.param("id"))),
+  );
+  app.post("/api/alarms/:id/restore", async (c) =>
+    c.json(await alarms.restore(c.get("owner"), c.req.param("id"))),
+  );
+  app.post("/api/alarms/:id/on", async (c) => {
+    const { on } = z.object({ on: z.boolean() }).parse(await c.req.json());
+    return c.json(await alarms.change(c.get("owner"), { do: "change", id: c.req.param("id"), on }));
+  });
   // When Neddy speaks first: what's on and paused, changed from the Plans & bookings screen.
   app.get("/api/proactive", async (c) => c.json(await proactive.screen(c.get("owner"))));
   app.post("/api/proactive", async (c) => {

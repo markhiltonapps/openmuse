@@ -1029,7 +1029,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     place: "reminders",
     steps: [
       "Say or type “Remind me to … at …”.",
-      "See them all on the **Feed** and tap **See all reminders**: upcoming, and ones sent in the last 7 days.",
+      "See them all on the **Feed** and tap **Reminders and alarms**: upcoming, and ones sent in the last 7 days (your alarms are listed there too).",
       "To move or cancel one, just ask.",
     ],
     body: [
@@ -1042,7 +1042,6 @@ export const HELP_TOPICS: HelpTopic[] = [
     ],
     keywords: [
       "remind",
-      "alarm",
       "notification",
       "alert",
       "later",
@@ -1052,7 +1051,38 @@ export const HELP_TOPICS: HelpTopic[] = [
       "rescheduled",
       "moved reminder",
     ],
-    related: ["routines", "notifications"],
+    related: ["alarms", "routines", "notifications"],
+  },
+  {
+    id: "alarms",
+    group: "day",
+    title: "Alarms",
+    summary:
+      "Ask {agent} to wake you up or ring at a time, once or on certain days. On a Neddy watch it really rings; on a phone it can only be a notification.",
+    shot: "watch-alarms",
+    place: "reminders",
+    steps: [
+      "Say or type “Wake me up at 6:30” or “Set an alarm for 7 every weekday”. You can add a few words to show with it: “…called Gym bag”.",
+      "If you have a Neddy watch, {agent} asks once whether alarms should ring on the watch or on your phone. Your answer becomes the usual place; for one alarm, say “ring my phone” or “ring my watch”.",
+      "When it rings on the watch, the screen shows the time and its words (the **1**). Tap anywhere, or press the **big button** (**PWR** on the 2.06), to snooze it for 9 minutes.",
+      "To stop it, hold a finger on the screen or hold the **small button** (**BOOT** on the 2.06) until the bar in **HOLD TO STOP** fills, about a second and a half (the **2**). Letting go early does nothing, so trying to stop it never snoozes it by mistake.",
+      "See your alarms on the **Feed** (tap **Reminders and alarms**), or say “show my alarms”, and cancel one there with its **×**. To change or pause one, ask {agent}.",
+    ],
+    body: [
+      "The watch keeps its own list and rings from its own clock, so an alarm works with its Wi-Fi off, while it’s asleep (it wakes itself half a minute before) and after a restart. The sound is a rising run of soft notes that gets louder for half a minute, at least at 70% volume even on a muted watch. After 5 minutes of ringing it stops by itself.",
+      "An alarm set while the watch is asleep reaches it the next time it’s awake and connected, so wake it once (press a button) after setting one. It waits while you’re talking with {agent}, up to two minutes. In the middle of a recording it can’t ring; it rings when the recording stops, if that’s within the hour.",
+      "On a phone, an alarm is a notification, like a reminder (and only if notifications are on for {agent}): it won’t ring through silent mode or Do Not Disturb, so don’t rely on it to wake you. Ringing wake-up calls to your phone are planned.",
+      "Honest limits: the watch has no vibration motor and a small speaker, so it may not wake a heavy sleeper. It can’t ring if it’s switched off or its battery is flat, and an alarm due while it was off is missed. The watch keeps your 10 soonest alarms; any more reach it as earlier ones pass. The round watch keeps time while asleep with its chip’s own clock, which can drift a little until it reconnects; the 2.06 has a separate clock chip. Alarms on the watch are new and haven’t been tried on a real watch yet.",
+    ],
+    say: [
+      "Wake me up at 6:30.",
+      "Set an alarm for 7 every weekday.",
+      { text: "What alarms do I have?", send: true },
+      "Pause my weekday alarm.",
+      "Ring my phone for that alarm instead.",
+    ],
+    keywords: ["alarm", "alarms", "wake me", "wake up", "alarm clock", "snooze", "ring", "morning"],
+    related: ["reminders", "devices", "watch-screens"],
   },
   {
     id: "plans",

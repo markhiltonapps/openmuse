@@ -577,6 +577,17 @@ int main(int argc, char **argv) {
     uiNoticeAct(UI_NOTICE_DISMISS); uiOut.peek = nullptr;
   }
 #endif
+  // An alarm ringing (2026-12-09): the time, its label, and the hold-to-stop button, empty and half held.
+  {
+    uiAlarmRing(1500000, 6, 30, "Gym bag by the door");
+    uiAll = true; uiTick(1500000); save(dir, "al1_ringing");
+    uiAlarmTouch(1500100, true); uiTick(1500100 + UI_ALARM_HOLD_MS / 2); save(dir, "al2_holding");
+    uiAlarmTouch(1500100 + UI_ALARM_HOLD_MS / 2 + 10, false); uiAlarmTake();
+    uiAlarmEnd(1500100 + UI_ALARM_HOLD_MS, UI_ALARM_STOPPED); uiAlarmTake();
+    uiAlarmRing(1600000, 12, 5, "");
+    uiAll = true; uiTick(1600000); save(dir, "al3_noon_nolabel");
+    uiAlarmEnd(1600001, UI_ALARM_STOPPED); uiAlarmTake();
+  }
   printf("odd-aligned windows: %ld\n", oddWindows);
   return 0;
 }

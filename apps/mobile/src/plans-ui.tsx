@@ -25,6 +25,15 @@ import { useWorkspace } from "./workspace";
  */
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** "Every weekday, next Thu, Dec 10", "Once, Sat, Dec 12", "Rang Thu, Dec 10" or "Paused" (the time has its own column). */
+const alarmWhen = (alarm: { on: boolean; repeats: string; next?: string; rang?: string }) => {
+  if (!alarm.on) return alarm.rang ? `Done, ${alarm.rang}` : "Paused";
+  const day = (alarm.next ?? "")
+    .replace(/, \d{1,2}:\d{2}\s?[AP]M$/, "")
+    .replace(/ (\d{1,2})$/, "\u00a0$1");
+  return alarm.repeats === "once" ? `Once, ${day}` : `${cap(alarm.repeats)}, next ${day}`;
+};
 const numbers = { fontVariant: ["tabular-nums" as const] };
 const cellText = [s.text, { fontSize: 14, lineHeight: 20 }];
 /** The muted line under a cell, as DataTable draws a folded column. */
@@ -548,12 +557,31 @@ export function CommitmentsSheet({ tab: first = "upcoming" }: { tab?: "upcoming"
   );
 }
 
-/** Every reminder: the ones coming up, and the ones that went off in the last 7 days. */
+/** An alarm as the server lists it (alarms.ts): set and changed by talking to the agent. */
+interface Alarm {
+  id: string;
+  time: string;
+  repeats: string;
+  label?: string;
+  ring: "watch" | "phone";
+  on: boolean;
+  next?: string;
+  /** A one-off whose time has come: the day. */
+  rang?: string;
+  /** A watch alarm: the watch has said it keeps it. */
+  onWatch?: boolean;
+  /** A watch alarm after the 10 soonest: the watch gets it once earlier ones pass. */
+  heldBack?: boolean;
+}
+
+/** Every reminder: the ones coming up, and the ones that went off in the last 7 days. Alarms first. */
 export function RemindersSheet() {
   const { api, close, ask } = useWorkspace();
   const { data } = useAgentWorkspace();
   const agent = data?.identity.name || "your agent";
   const [lists, setLists] = useState<{ upcoming: Reminder[]; sent: Reminder[] }>();
+  const [alarms, setAlarms] = useState<Alarm[]>();
+  const [undoAlarm, setUndoAlarm] = useState<Alarm>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [done, setDone] = useState("");
@@ -567,12 +595,110 @@ export function RemindersSheet() {
   }, [focusStatus]);
   const load = useCallback(
     () =>
-      api.request<{ upcoming: Reminder[]; sent: Reminder[] }>("/api/reminders").then(
-        (value) => setLists(value),
-        (e) => setError(message(e)),
-      ),
+      Promise.all([
+        api.request<{ upcoming: Reminder[]; sent: Reminder[] }>("/api/reminders").then(
+          (value) => setLists(value),
+          (e) => setError(message(e)),
+        ),
+        api.request<{ alarms: Alarm[] }>("/api/alarms").then(
+          (value) => setAlarms(value.alarms),
+          () => setAlarms([]),
+        ),
+      ]),
     [api],
   );
+  async function cancelAlarm(alarm: Alarm) {
+    setBusy(alarm.id);
+    setError("");
+    try {
+      await api.request(`/api/alarms/${alarm.id}/cancel`, {});
+      setDone(`Cancelled the ${alarm.time} alarm.`);
+      setUndoAlarm(alarm);
+      await load();
+      setFocusStatus(true);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  async function undoCancel() {
+    const alarm = undoAlarm;
+    if (!alarm) return;
+    setUndoAlarm(undefined);
+    try {
+      await api.request(`/api/alarms/${alarm.id}/restore`, {});
+      setDone(`The ${alarm.time} alarm is back.`);
+      await load();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  const alarmColumns: Column<Alarm>[] = [
+    {
+      title: "Time",
+      flex: 0,
+      minWidth: 96,
+      render: (alarm) => (
+        <Text
+          style={[
+            cellText,
+            numbers,
+            { fontWeight: "600" },
+            !alarm.on && { color: colors.mutedStrong, fontWeight: "400" },
+          ]}
+        >
+          {alarm.time}
+        </Text>
+      ),
+    },
+    {
+      title: "Alarm",
+      flex: 1,
+      render: (alarm) => (
+        <View>
+          <Text style={[cellText, !alarm.on && { color: colors.mutedStrong }]}>
+            {alarm.label || "Alarm"}
+          </Text>
+          <Text style={underText}>{alarmWhen(alarm)}</Text>
+          <Text
+            style={[
+              underText,
+              alarm.ring === "watch" &&
+                alarm.on &&
+                !alarm.onWatch &&
+                !alarm.heldBack && { color: colors.text, fontWeight: "600" },
+            ]}
+          >
+            {alarm.ring === "phone"
+              ? "Phone notification (doesn’t ring)"
+              : !alarm.on
+                ? "Watch alarm"
+                : alarm.heldBack
+                  ? "Waiting: the watch holds your 10 soonest alarms"
+                  : alarm.onWatch
+                    ? "On your watch"
+                    : "Waiting for your watch: press one of its buttons"}
+          </Text>
+        </View>
+      ),
+    },
+    {
+      title: "",
+      align: "right",
+      flex: 0,
+      minWidth: 44,
+      render: (alarm) => (
+        <RowAction
+          icon={X}
+          label={`Cancel the ${alarm.time} alarm`}
+          tip="Cancel alarm"
+          busy={busy === alarm.id}
+          onPress={() => void cancelAlarm(alarm)}
+        />
+      ),
+    },
+  ];
   useEffect(() => {
     void load();
   }, [load]);
@@ -582,6 +708,7 @@ export function RemindersSheet() {
     try {
       await api.request(`/api/reminders/${reminder.id}/cancel`, {});
       setDone(`Cancelled the reminder “${reminder.text}”.`);
+      setUndoAlarm(undefined);
       await load();
       plansChanged();
       setFocusStatus(true);
@@ -626,17 +753,54 @@ export function RemindersSheet() {
   return (
     <Sheet
       title="Reminders"
-      subtitle="What you’ve asked to be reminded about, and the ones sent in the last 7 days."
+      subtitle="Your alarms, what you’ve asked to be reminded about, and reminders sent in the last 7 days."
       onClose={close}
     >
       <View style={{ gap: 16 }}>
-        <StatusLine text={done} textRef={statusRef} />
+        <StatusLine text={done} textRef={statusRef}>
+          {!!undoAlarm && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Undo: bring back the ${undoAlarm.time} alarm`}
+              onPress={() => void undoCancel()}
+              style={({ pressed }) => [s.button, s.secondary, pressed && { opacity: 0.6 }]}
+            >
+              <Text style={[s.buttonText, { color: colors.text }]}>Undo</Text>
+            </Pressable>
+          )}
+        </StatusLine>
         <ErrorNotice error={error} />
         {!lists ? (
           !error && <ActivityIndicator color={colors.blueDark} style={{ padding: 24 }} />
         ) : (
           <>
-            <SubHeading>Upcoming ({lists.upcoming.length})</SubHeading>
+            <View style={[s.row, { gap: 6 }]}>
+              <SubHeading>Alarms ({alarms?.length ?? 0})</SubHeading>
+              <InfoTip
+                term="Alarms"
+                text={`An alarm on your Neddy watch really rings: tap to snooze 9 minutes, hold to stop. On a phone it’s only a notification, which won’t ring through silent mode. Ask ${agent} to set, change or pause one.`}
+              />
+            </View>
+            <DataTable
+              label="Alarms"
+              columns={alarmColumns}
+              rows={alarms ?? []}
+              rowKey={(alarm) => alarm.id}
+              empty={`No alarms. Ask ${agent}, like “Wake me up at 6:30 on weekdays.”`}
+            />
+            <Button
+              icon={Plus}
+              style={{ alignSelf: "flex-start" }}
+              onPress={() => {
+                close();
+                ask("I’d like to set an alarm.");
+              }}
+            >
+              Add an alarm
+            </Button>
+            <View style={{ marginTop: 8 }}>
+              <SubHeading>Upcoming reminders ({lists.upcoming.length})</SubHeading>
+            </View>
             <DataTable
               label="Upcoming reminders"
               columns={upcomingColumns}
@@ -654,7 +818,7 @@ export function RemindersSheet() {
             >
               Add a reminder
             </Button>
-            <View style={[s.row, { gap: 6, marginTop: 8 }]}>
+            <View style={[s.row, { gap: 6, marginTop: 16 }]}>
               <SubHeading>Sent in the last 7 days ({lists.sent.length})</SubHeading>
               <InfoTip
                 term="Sent reminders"
