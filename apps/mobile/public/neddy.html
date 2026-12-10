@@ -940,45 +940,5 @@
     f.parentNode.insertBefore(j,f);
   })(window,document,'script','NocotelWidget','widget-1796765628127-12dncuir4');
 </script>
-<!-- Typing: the globe is voice only, so a small keyboard button beside it turns the same widget into the typed chat (the same
-     agent; its mic still dictates). Closing the chat brings the globe back. Hidden while either is open. -->
-<button type="button" class="ask-type glass" id="asktype" aria-label="Type to Neddy" title="Type to Neddy" hidden><svg class="ic lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></svg></button>
-<script>
-(() => {
-  var btn = document.getElementById('asktype');
-  var W = function () { return window.NocotelWidget; };
-  var globe = null, typing = false;
-  function chatOf(g) {
-    var c = Object.assign({}, g, { id: 'widget-1796763063550-3qnts3d8g', name: 'Ask Neddy (type)', widgetMode: 'chat-voice', autoOpen: true });
-    delete c.orbConfig; delete c.showOrbPanel;
-    return c;
-  }
-  function sync() {
-    var open = false;
-    try { open = !!W().isOpen(); } catch (e) {}
-    btn.hidden = !globe || typing || open;
-    window.dispatchEvent(new Event('resize')); // the corner guide checks again
-  }
-  function closed() {
-    if (typing) {
-      typing = false;
-      try { W().destroy(); W().init(globe); listen(); } catch (e) {}
-    }
-    sync();
-  }
-  function listen() { try { W().on('open', sync); W().on('close', closed); } catch (e) {} }
-  btn.addEventListener('click', function () {
-    if (!globe) return;
-    typing = true;
-    btn.hidden = true;
-    try { W().destroy(); W().init(chatOf(globe)); listen(); } catch (e) { typing = false; sync(); }
-  });
-  var tries = 0, t = setInterval(function () {
-    var w = W();
-    if (w && w.init && w.on && w.config) { clearInterval(t); globe = Object.assign({}, w.config); listen(); sync(); }
-    else if (++tries > 40) clearInterval(t);
-  }, 500);
-})();
-</script>
 </body>
 </html>
