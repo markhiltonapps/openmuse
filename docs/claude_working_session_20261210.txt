@@ -12,3 +12,7 @@ Website: typing inside the Ask Neddy globe (owner)
   (.nocotel-orb-composer) on only when allowTyping === true (checked in nocotel-widget.iife.js).
 - Leftover workaround: the Type button that swapped the widget to chat-voice and back was already removed (adf251d). The corner
   guide's askOpen check stays: it only uses NocotelWidget.isOpen() and on('open'/'close'). No code touches the widget's shadow DOM.
+- Deployed (4711f26). Live check (Chromium, 1440x900 and 390x844): NocotelWidget.config.allowTyping is true; after
+  NocotelWidget.open() the panel's controls have a keyboard button ("Type a message"), and tapping it shows the message box
+  (.nocotel-orb-composer, a text input with a send button) above the controls. Its placeholder reads "Connecting..." until the
+  voice call connects (the widget only sends once connected); the test browser's fake microphone never finished connecting.
