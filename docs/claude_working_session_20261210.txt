@@ -5,3 +5,10 @@ Website: removed the Type (keyboard) button beside the Ask Neddy globe (owner: "
 - apps/mobile/public/neddy.css: the .ask-type styles are gone.
 - Checked locally at 1440x900 and 390x844: no keyboard button, the Ask Neddy globe at the bottom right as before.
 - Help: nothing to change (Help never described the website's Type button; the app's own keyboard button is a different thing).
+
+Website: typing inside the Ask Neddy globe (owner)
+- neddy.html (the only page with the widget): "allowTyping": true added right after "widgetMode": "orb-transcript" in the
+  NocotelWidget config; nothing else in the config or the loader changed. The widget bundle turns its message box
+  (.nocotel-orb-composer) on only when allowTyping === true (checked in nocotel-widget.iife.js).
+- Leftover workaround: the Type button that swapped the widget to chat-voice and back was already removed (adf251d). The corner
+  guide's askOpen check stays: it only uses NocotelWidget.isOpen() and on('open'/'close'). No code touches the widget's shadow DOM.
