@@ -606,7 +606,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     group: "talk",
     title: "Gadgets on your watch",
     summary:
-      "**Paused for now:** gadgets are switched off while we make them more reliable, on the phone and the watch. Below is how they work when they’re back. If you have a Neddy watch, each gadget you make also gets its own small watch version when one can be made, kept on the watch so it plays even without Wi-Fi.",
+      "If you have a Neddy watch, each gadget you make also gets its own small watch version when one can be made, kept on the watch so it plays even without Wi-Fi.",
     shot: "watch-gadgets",
     steps: [
       "Make a gadget as usual (say “Make me a whoopee cushion”). A minute or two after it’s ready on your phone, its watch version is made, and the watch gets it the next time it’s connected.",
@@ -2828,7 +2828,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     group: "start",
     title: "Gadgets: toys and tools {agent} makes",
     summary:
-      "**Paused for now:** gadgets are switched off while we make them more reliable (some didn’t play properly on Android phones), so you can’t make, change or open one today. Below is how they work when they’re back. Say what you want and {agent} makes it in a minute or two: a Magic 8-Ball, a whoopee cushion, a math quiz for your child. Play it, change it by asking, and share it.",
+      "Say what you want and {agent} makes it in a minute or two: a Magic 8-Ball, a whoopee cushion, a math quiz for your child. Play it, change it by asking, and share it.",
     shot: "gadgets",
     place: "gadgets",
     steps: [
@@ -2839,7 +2839,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     ],
     body: [
       "Gadgets can make sounds, talk out loud ({agent}’s voice in the app when it can, otherwise the phone’s own voice), listen for an answer (tap **Tap to talk**, tap a choice, or type it), and react when you shake, tilt or flip your phone (on an iPhone, tap **Allow motion** when it asks). Each one is made to work with taps too, so it plays on a computer.",
-      "Each one is made on a stronger AI model, then checked, and usually tried out in a test browser, before you see it. If something doesn’t work, tap **Change it** and say what’s wrong. A gadget runs on its own: it can’t see your account, your messages or anything else in the app, and it can’t reach the internet.",
+      "Each one is made on a stronger AI model, then checked and played in a test browser before you see it: left alone, every button tapped, then left alone again. One that talks by itself, has buttons that do nothing or breaks gets one round of fixes; if it still doesn’t work, or couldn’t be played just then, it isn’t kept and you’re told (tap **Try again**). The test can’t shake a phone, so if something isn’t right, tap **Change it** and say what’s wrong. A gadget runs on its own: it can’t see your account, your messages or anything else in the app, and it can’t reach the internet.",
       "On a call, a gadget can’t play while you’re talking: **End the call and play** ends the call first. To delete one, open it and tap **Delete gadget**, or ask in the chat and answer yes.",
       "Honest limits: you can make or change up to 25 gadgets in any 24 hours (tries that don’t work out count too), and keep up to 60. A gadget is a small page, so it can’t use your camera or your contacts. Listening and motion work best in Chrome or Safari on a phone; on a computer, use taps. With a Neddy watch, most gadgets play on the watch too (see Gadgets on your watch).",
     ],

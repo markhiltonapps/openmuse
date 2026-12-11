@@ -161,16 +161,18 @@ export interface GadgetDeps {
   everyone?: () => Promise<{ at: string }[]>;
   /** Whether this person has a watch: only then is a watch version made (one more model call a build). */
   hasWatch?: (owner: string) => Promise<boolean>;
-  /** Gadgets are paused for everyone else while they're made reliable; the admin can still make and test them. */
+  /** While gadgets are paused, only the admin can make and test them. */
   isAdmin?: (owner: string) => Promise<boolean>;
+  /** Overrides GADGETS_PAUSED (tests). */
+  paused?: boolean;
   now?: () => number;
 }
 /**
- * Paused (owner, 2026-12-11): two gadgets didn't work on his Android phone (a tic-tac-toe that didn't play, a Magic 8-Ball that
- * kept answering by itself) and the tryout couldn't tell. Nobody but the admin can make, change or see them until the real play
- * test and the tested starting points are in; then set this to false.
+ * The switch to pause gadgets for everyone but the admin. Paused on 2026-12-11 (a tic-tac-toe that didn't play, a Magic 8-Ball
+ * that kept answering by itself); back on the same day after the real play test and the tested starting points, once the owner
+ * had tried both on his Android phone. Set to true to pause again (and hide the website's gadget sections and say so in Help).
  */
-export const GADGETS_PAUSED = true;
+export const GADGETS_PAUSED = false;
 
 /** Opens a gadget in the browser worker (no network) at phone width and taps it once. */
 export function workerPlayer(config: Pick<Config, "workerUrl" | "workerToken">) {
@@ -352,7 +354,7 @@ export class Gadgets {
   }
   /** Whether this person can make and see gadgets now (see GADGETS_PAUSED). */
   async open(owner: string) {
-    if (!GADGETS_PAUSED) return true;
+    if (!(this.deps.paused ?? GADGETS_PAUSED)) return true;
     return (await this.deps.isAdmin?.(owner).catch(() => false)) ?? false;
   }
   private async view(owner: string, gadget: Gadget): Promise<GadgetView> {

@@ -676,8 +676,6 @@ test("a change that didn't go in is kept, and trying again redoes exactly that c
 });
 
 test("while gadgets are paused, only the admin can make one or see the list; the agent is told plainly", async () => {
-  const { GADGETS_PAUSED } = await import("../apps/server/src/gadgets/gadgets.ts");
-  if (!GADGETS_PAUSED) return;
   const db = await createStore();
   let calls = 0;
   const gadgets = new Gadgets(db, {
@@ -690,6 +688,7 @@ test("while gadgets are paused, only the admin can make one or see the list; the
     publicUrl: "https://api.neddy.test/",
     isAdmin: async (owner) => owner === "admin",
     hasWatch: async () => true,
+    paused: true,
   });
   assert.equal(await gadgets.open("sam"), false);
   assert.equal(await gadgets.open("admin"), true);

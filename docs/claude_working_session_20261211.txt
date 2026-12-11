@@ -55,3 +55,14 @@ Gadgets fix, part 2: tested starting points, and two kit bugs they found (still 
   in light and dark. Requests that match none (a stopwatch, a reaction game) are built from nothing, as before, with the play test.
 - Tests: starters pass the checks and the matcher picks the right one (and none for a stopwatch or a fortune cookie); the kit hides
   hidden screens; button words reach 3:1 on every accent colour. Full suite 1018/1019 (the same unrelated recap test).
+
+Gadgets back on for everyone (owner: "both work, turn gadgets back on for everyone", after trying a tic-tac-toe and a Magic 8-Ball
+on his Android phone with the play test and starters live)
+- GADGETS_PAUSED is false. The switch stays (and its test runs with a `paused: true` dep, so pausing again still works and is tested).
+- Website: the Gadgets section on the home page and How it works, its TOC tile, and "play your gadgets on it" in the watch paragraph
+  are back; How it works now says each gadget is played in a test browser first and one that still doesn't work isn't kept (it
+  used to say "usually tries it out"). Looked at the home page's section at 390x844 and 1280x800: as before the pause.
+- Help: "Paused for now" removed from Gadgets and Gadgets on your watch; the Gadgets topic now says how the play test works, that a
+  broken gadget isn't kept (Try again), and that the test can't shake a phone. No screen changed, so no pictures were retaken.
+- Checks: lint, typecheck, gadget + help tests 36/36.
+Still pending: the "Didn't work" button (new UI: needs the Design division's review rounds).
