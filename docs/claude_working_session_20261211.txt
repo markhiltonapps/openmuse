@@ -18,3 +18,25 @@ hide it")
   as admin. Full suite 1009/1010: the one failure is tests/recap.test.ts "asked by voice or chat...", which fails on a clean checkout
   too (it seeds fixed dates and counts 30 days from the real clock), unrelated; left for a separate fix.
 Pending: the fix itself (a real play test, tested starting points, a "Didn't work" button, shake and sound on Android).
+
+Gadgets fix, part 1: a real play test, and shake that ignores the gadget's own buzz and voice (still paused; nothing visible changed)
+- Shake (the 8-ball that kept answering): the kit fired "shake" when two readings 45 ms apart differed by 28 m/s² in total, so the
+  phone's own buzz and speaker, felt through the phone, read as a shake, and each answer (which buzzes and speaks) started the next.
+  Now a shake is three swings of more than 11 m/s² beyond gravity within a second, a bump one sharp jolt, and neither counts while the
+  gadget's own sound, voice or buzz plays or for a moment after (kit.ts hush/quietUntil). tests/gadget-kit.test.ts runs the kit's real
+  script in node:vm with phone-shaped readings: a hand, walking and taps aren't a shake; a knock is a bump; a real shake fires once;
+  the gadget's own buzz and voice never count; tilt still works while it buzzes. The old kit failed these (3 false shakes, no bump).
+- Play test (worker render.ts playThrough, play: true): holds the phone still 3 s, taps every visible control in turn (up to 16,
+  re-reading the screen after each, so a game is played through), then waits and holds still 4 s more. It counts what the page says and
+  plays (counters put into the page itself, after the doctype: an init script doesn't reach a setContent page, and a function's source
+  brings the build's __name helper with it). A tap counts as working if it changed the screen, spoke or played a sound (soundboards).
+- Breaking problems (checks.ts): a script error; a blank first screen; talking more than once or 4+ sounds while left alone; talking
+  or sounds on their own after play; taps that do nothing, or most controls doing nothing; a script that doesn't run. A broken gadget
+  gets one fix round told exactly what happened tap by tap; if it's still broken, or it couldn't be played at all (worker down), it is
+  NOT kept and the person is told plainly (gadgets.ts buildGadget). Before, a gadget shipped when its tryout didn't run.
+- Checked against six real pages: an 8-ball that answers itself in a loop, a tic-tac-toe whose squares take no tap, a coin flipper that
+  throws -> all refused with the reason; the two fresh rebuilds (tic-tac-toe, 8-ball) and a sound-only soundboard -> pass.
+- Tests: tests/gadgets.test.ts (play rules, refusal when still broken or never played, the fix round sees the report),
+  tests/gadget-kit.test.ts (counters). Full suite 1016/1017 (the same unrelated recap test).
+Not yet: tested starting points for common kinds; a "Didn't work" button; a check on a real Android phone (can't be done here: the
+owner's phone). Gadgets stay paused (GADGETS_PAUSED) until the owner tries them.

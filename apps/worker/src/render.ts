@@ -17,9 +17,25 @@ export interface RenderMetrics {
   errors?: string[];
   /** Visible elements on the first screen (0 is a blank page). */
   shown?: number;
+  /** A gadget's play-through (play: true): what it did by itself, and what tapping it did. */
+  played?: PlayReport;
+}
+/** How a gadget behaved when it was played like a person would (render with play: true). */
+export interface PlayReport {
+  /** Left alone for 3 s with a hand holding the phone, before anything was tapped: lines it spoke and sounds it started. */
+  idleSays: number;
+  idleSounds: number;
+  /** Controls tapped one after another (buttons, tiles), and how many of those taps changed what's on the screen. */
+  taps: number;
+  changed: number;
+  /** Left alone again for 4 s after the taps: lines spoken and sounds started by themselves. */
+  afterSays: number;
+  afterSounds: number;
+  /** What was tapped, in order, with whether it changed anything (for the fix round). */
+  steps: string[];
 }
 export interface RenderOptions {
-  /** A gadget: buttons are measured as tap targets, and its middle is tapped once to see if the script copes. */
+  /** A gadget: buttons are measured as tap targets, and it is played through (left alone, every control tapped, left alone). */
   play?: boolean;
 }
 export interface RenderedPage {
@@ -35,6 +51,7 @@ let pending = 0;
 const MAX_PENDING = 3;
 /** The most one render may take: a page that hangs is cut off and its browser closed. */
 const RENDER_MS = 25_000;
+const PLAY_MS = 55_000;
 const within = <T>(work: Promise<T>, ms: number, what: string) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_resolve, reject) => {
@@ -137,6 +154,118 @@ function measure([width, targets]: [number, string]) {
   };
 }
 
+/** What the page shows, as one string: its words, and which controls are on, off or marked (a tapped square, a lit answer). */
+const snapshot = () => {
+  const parts: string[] = [document.body.innerText];
+  for (const el of Array.from(document.body.querySelectorAll("*"))) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    parts.push(
+      `${typeof el.className === "string" ? el.className : ""}|${(el as HTMLButtonElement).disabled ? "d" : ""}|${el.getAttribute("aria-pressed") ?? ""}|${el.hasAttribute("hidden") ? "h" : ""}`,
+    );
+  }
+  return parts.join("\n");
+};
+const counts = () =>
+  (window as unknown as { __play?: { says: number; sounds: number } }).__play ?? {
+    says: 0,
+    sounds: 0,
+  };
+/** A phone held in a hand for ms: gravity and a little shake, every 45 ms (what the app sends a gadget). */
+async function handHeld(page: import("playwright").Page, ms: number) {
+  await page.evaluate(async (ms: number) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const n = () => (Math.random() - 0.5) * 0.6;
+      const e = new Event("devicemotion") as Event & Record<string, unknown>;
+      e.accelerationIncludingGravity = { x: 0.3 + n(), y: 6.9 + n(), z: 6.9 + n() };
+      e.acceleration = { x: n(), y: n(), z: n() };
+      window.dispatchEvent(e);
+      await new Promise((r) => setTimeout(r, 45));
+    }
+  }, ms);
+}
+/**
+ * Plays a gadget like a person would: leaves it alone in a hand for 3 s, taps every control it shows one after another (up to 16,
+ * new ones included as they appear), noting whether each tap changed the screen, then leaves it alone again.
+ */
+/** Taps a point and says what it did: a tap that only plays a sound or speaks (a soundboard button) did something too. */
+async function tapAndSee(page: import("playwright").Page, x: number, y: number): Promise<string> {
+  const before = await page.evaluate(snapshot);
+  const heard = await page.evaluate(counts);
+  await page.mouse.click(x, y).catch(() => undefined);
+  await page.waitForTimeout(700);
+  const after = await page.evaluate(counts);
+  if ((await page.evaluate(snapshot)) !== before) return "changed the screen";
+  if (after.says > heard.says) return "spoke";
+  if (after.sounds > heard.sounds) return "played a sound";
+  return "nothing changed";
+}
+
+async function playThrough(page: import("playwright").Page, height: number): Promise<PlayReport> {
+  await handHeld(page, 3000);
+  const idle = await page.evaluate(counts);
+  const steps: string[] = [];
+  let taps = 0;
+  let changed = 0;
+  const done = new Set<string>();
+  for (let i = 0; i < 16; i++) {
+    const controls = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("button, [role=button], .g-tile, .g-big"))
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          const s = getComputedStyle(el);
+          return (
+            r.width > 0 &&
+            r.height > 0 &&
+            s.visibility !== "hidden" &&
+            !(el as HTMLButtonElement).disabled
+          );
+        })
+        .map((el, at) => {
+          const r = el.getBoundingClientRect();
+          const label = (
+            (el as HTMLElement).innerText ||
+            el.getAttribute("aria-label") ||
+            el.className ||
+            ""
+          )
+            .toString()
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 30);
+          return { key: `${at}:${label}`, label, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }),
+    );
+    const next = controls.find((c) => !done.has(c.key) && c.y > 0 && c.y < height);
+    if (!next) break;
+    done.add(next.key);
+    taps++;
+    const result = await tapAndSee(page, next.x, next.y);
+    if (result !== "nothing changed") changed++;
+    steps.push(`${next.label || "a control"}: ${result}`);
+  }
+  if (taps === 0) {
+    // Nothing to tap: the middle of the screen, where most people would tap.
+    const result = await tapAndSee(page, 195, height / 2);
+    if (result !== "nothing changed") changed++;
+    steps.push(`the middle of the screen: ${result}`);
+  }
+  await page.waitForTimeout(1500); // whatever the last tap started (a spoken answer) finishes
+  const settled = await page.evaluate(counts);
+  await handHeld(page, 4000);
+  const end = await page.evaluate(counts);
+  return {
+    idleSays: idle.says,
+    idleSounds: idle.sounds,
+    taps,
+    changed,
+    afterSays: end.says - settled.says,
+    afterSounds: end.sounds - settled.sounds,
+    steps,
+  };
+}
+
 export async function renderPage(
   html: string,
   widths: number[],
@@ -184,10 +313,13 @@ export async function renderPage(
               /^(data|about|blob):/.test(route.request().url()) ? route.continue() : route.abort(),
             );
             const page = await context.newPage();
+            // Count what the gadget says and plays (the kit falls back to the browser's own voice and Web Audio here, with no app
+            // around it). The counters go into the page itself: setContent reuses the blank page, so an init script doesn't reach it.
+            const content = options.play ? withPlayCounters(html) : html;
             const errors: string[] = [];
             page.on("pageerror", (error) => errors.push(error.message.slice(0, 300)));
             page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
-            await page.setContent(html, { waitUntil: "load", timeout: 15_000 });
+            await page.setContent(content, { waitUntil: "load", timeout: 15_000 });
             await page.evaluate(() => document.fonts.ready);
             await page.waitForTimeout(options.play ? 400 : 150);
             // tsx's compiler wraps named functions in a helper the page doesn't have; give it a stand-in.
@@ -197,16 +329,7 @@ export async function renderPage(
               options.play ? "button, .g-big, .g-tile" : ".btn, .links a, .brand",
             ] as [number, string])) as RenderMetrics;
             if (options.play) {
-              // A first tap where most people would tap: the middle of the screen, then the first button.
-              const height = width < 600 ? 844 : 800;
-              await page.mouse.click(width / 2, height / 2).catch(() => undefined);
-              await page.waitForTimeout(500);
-              await page
-                .locator("button:visible")
-                .first()
-                .click({ timeout: 1500, trial: false })
-                .catch(() => undefined);
-              await page.waitForTimeout(600);
+              metrics.played = await playThrough(page, width < 600 ? 844 : 800);
               metrics.errors = errors;
             } else if (errors.length) metrics.errors = errors;
             const jpeg = await page.screenshot({
@@ -220,7 +343,8 @@ export async function renderPage(
           }
           return out;
         };
-        return await within(draw(), RENDER_MS, "Drawing the page");
+        // A gadget's play-through takes ~20 s on its own (left alone, tapped through, left alone again).
+        return await within(draw(), options.play ? PLAY_MS : RENDER_MS, "Drawing the page");
       } finally {
         await browser.close().catch(() => undefined);
       }
@@ -230,4 +354,33 @@ export async function renderPage(
     });
   queue = run;
   return run;
+}
+
+/** Runs inside the page, before the gadget's own scripts: counts what it says and plays. Plain page script (not a function's
+ * source), so the build's helpers never end up in the page. */
+const PLAY_COUNTERS = `(function(){
+  var w = window; w.__play = { says: 0, sounds: 0 };
+  try {
+    window.speechSynthesis.speak = function(u){
+      w.__play.says++;
+      setTimeout(function(){ if (u.onend) u.onend(new Event("end")); }, 900);
+    };
+  } catch (e) { /* No speech here: says still finish by the kit's own timeout. */ }
+  var A = window.AudioContext;
+  if (A) {
+    var osc = A.prototype.createOscillator, buf = A.prototype.createBufferSource, last = 0;
+    // One sound is many oscillators started together: count starts more than 120 ms apart.
+    var sound = function(){ var now = performance.now(); if (now - last > 120) w.__play.sounds++; last = now; };
+    A.prototype.createOscillator = function(){ sound(); return osc.call(this); };
+    A.prototype.createBufferSource = function(){ sound(); return buf.call(this); };
+  }
+})();`;
+
+/** The gadget's page with the counters running before any of its own scripts. */
+export function withPlayCounters(html: string): string {
+  const script = `<script>${PLAY_COUNTERS}</script>`;
+  // After the doctype (anything before it puts the page in quirks mode, which changes its layout).
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  const at = doctype ? doctype[0].length : 0;
+  return html.slice(0, at) + script + html.slice(at);
 }

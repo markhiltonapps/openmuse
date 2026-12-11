@@ -1061,3 +1061,10 @@ voice and chat (`get_help`). Any change people can see or ask for updates it in 
   looked like a button). Words on a screen that tell people what to say ("fix it") need something behind them: the agent must be
   able to tell what "it" is (the call's context names it) and the tool must do only what the words promise (watch_only leaves the
   phone version alone). A number a device fetches by must change whenever the thing changes, even when the source version didn't.
+- **A tryout must play the thing, and a failed tryout must stop it (owner, 2026-12-11):** gadgets shipped with one tap in the middle and
+  page errors as their only test, and shipped anyway when the test didn't run, so a tic-tac-toe that took no taps and an 8-ball that
+  answered itself forever reached the owner. The worker now plays a gadget like a person (left alone, every control tapped, left alone
+  again), counts what it says and plays, and the build refuses anything broken or unplayed. Prove a check with deliberately broken
+  examples as well as good ones (one was missed until its counters were fixed). Code injected into a page is a plain string, not a
+  function's source (tsx adds `__name`), goes after the doctype, and goes into the HTML itself when the page is set with setContent.
+  A phone's motion sensor feels its own vibration and speaker: ignore shakes while the page makes sound or buzzes.

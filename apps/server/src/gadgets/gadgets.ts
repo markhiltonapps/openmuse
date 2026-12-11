@@ -183,7 +183,7 @@ export function workerPlayer(config: Pick<Config, "workerUrl" | "workerToken">) 
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ html, widths: [390], play: true }),
-      signal: AbortSignal.timeout(40_000),
+      signal: AbortSignal.timeout(70_000), // (the play-through itself takes ~20 s; the worker allows 55)
     });
     if (!response.ok) return undefined;
     const body = (await response.json()) as { pages?: { metrics: PlayMetrics }[] };
@@ -260,6 +260,7 @@ export async function buildGadget(
     }
   };
   const unsafe = (r: { problems: GadgetProblem[] }) => r.problems.some((p) => p.safety);
+  const broken = (r: { problems: GadgetProblem[] }) => r.problems.some((p) => p.breaking);
   let best: BuildResult | undefined;
   let prompt = opening;
   for (let round = 1; round <= rounds; round++) {
@@ -274,7 +275,10 @@ export async function buildGadget(
     await progress("Checking it");
     const problems = checkGadget(parsed.parts, html);
     let played = false;
-    if (deps.play && !problems.length) {
+    let attempted = false;
+    // Played whenever it's safe to, even with small problems: a gadget is never kept without being played.
+    if (deps.play && !problems.some((p) => p.safety || p.breaking)) {
+      attempted = true;
       await progress("Trying it out");
       const pages = await deps
         .play(
@@ -290,15 +294,22 @@ export async function buildGadget(
         problems.push(...playProblems(pages));
       }
     }
+    // The player itself failed (the browser worker down or busy): not the gadget's fault.
+    if (attempted && !played)
+      problems.push({ message: "It couldn't be tried out.", breaking: true, untried: true });
     const result: BuildResult = { parts: parsed.parts, html, problems, played, rounds: round };
     if (
       !best ||
       (unsafe(best) && !unsafe(result)) ||
-      (!unsafe(result) && result.problems.length < best.problems.length) ||
+      (!unsafe(result) && broken(best) && !broken(result)) ||
+      (!unsafe(result) &&
+        broken(best) === broken(result) &&
+        result.problems.length < best.problems.length) ||
       (result.problems.length === best.problems.length && result.played && !best.played)
     )
       best = result;
     if (!result.problems.length) break;
+    if (result.problems.some((p) => p.untried)) break; // (the player is down: asking the model again can't help)
     if (round < rounds)
       prompt = fixPrompt(
         opening,
@@ -310,6 +321,14 @@ export async function buildGadget(
   if (unsafe(best))
     throw own(
       "It kept trying to reach the internet, which gadgets can’t do, so it was thrown away. Try again, maybe in different words.",
+    );
+  // A gadget that doesn't work, or was never played, is never shown (owner, 2026-12-11: a tic-tac-toe that didn't play went out
+  // because its tryout hadn't run). Say so, and keep the request for Try again.
+  if (best.problems.some((p) => p.untried))
+    throw own("It couldn’t be tried out just now, so it wasn’t kept. Try again in a minute.");
+  if (broken(best) || (deps.play && !best.played))
+    throw own(
+      "It didn’t work when I played it, even after fixing it, so it wasn’t kept. Try again, maybe in different words.",
     );
   return best;
 }

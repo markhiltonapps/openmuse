@@ -58,6 +58,11 @@ function ask(type, data, fallback, ms){
   });
 }
 var speaking = false;
+// The gadget's own sounds, voice and buzz shake the phone (the speaker and the motor are in it), and on an Android phone that
+// read as a shake: a Magic 8-Ball that buzzed and spoke each answer kept answering by itself. Shake and bump are ignored while
+// they play and a moment after.
+var quietUntil = 0;
+function hush(ms){ quietUntil = Math.max(quietUntil, Date.now() + ms); }
 function deviceSay(text, finish){
   try{ var u = new SpeechSynthesisUtterance(text); u.rate = 1.02; u.onend = u.onerror = function(){ finish(true); }; speechSynthesis.cancel(); speechSynthesis.speak(u); }
   catch(e){ finish(false); }
@@ -136,15 +141,16 @@ var G = {
     var c = audio(), s = SOUNDS[name]; if(!c || !s) return Promise.resolve();
     if(c.state !== "running") needTap();
     var seconds = s(c, c.currentTime + 0.01, options || {}) || 0.3;
+    hush(seconds * 1000 + 400);
     return new Promise(function(r){ setTimeout(r, seconds * 1000); });
   },
   /** A plain tone: frequency in Hz, length in ms, wave sine|square|triangle|sawtooth. */
-  tone: function(freq, ms, wave){ var c = audio(); if(c) tone(c, c.currentTime + 0.01, freq, ms || 200, wave || "sine", 0.3); return G.wait(ms || 200); },
+  tone: function(freq, ms, wave){ var c = audio(); if(c) tone(c, c.currentTime + 0.01, freq, ms || 200, wave || "sine", 0.3); hush((ms || 200) + 400); return G.wait(ms || 200); },
   /** Says the words in Neddy's voice (the phone's own voice when there is no Neddy). Resolves when said. One line at a time; under 300 characters. */
   say: function(text){
     text = String(text == null ? "" : text).replace(/\s+/g, " ").trim().slice(0, 300); if(!text) return Promise.resolve(false);
     speaking = true;
-    return ask("say", {text: text}, function(finish){ deviceSay(text, finish); }, 30000).then(function(v){ speaking = false; return v !== false; });
+    return ask("say", {text: text}, function(finish){ deviceSay(text, finish); }, 30000).then(function(v){ speaking = false; hush(600); return v !== false; });
   },
   get speaking(){ return speaking; },
   /** Listens for the person's answer and resolves with the words heard ("" if nothing). Neddy shows a big Answer button to tap. choices: a few likely answers, to help. */
@@ -165,7 +171,11 @@ var G = {
   /** Every motion reading: fn({ax, ay, az, gx, gy, gz}) in m/s² (g = with gravity). */
   onMotion: function(fn){ handlers.motion.push(fn); startMotion(); },
   /** Buzzes the phone (where phones can). */
-  vibrate: function(pattern){ if(!send("vibrate", {pattern: pattern || 60})) try{ navigator.vibrate(pattern || 60); }catch(e){} },
+  vibrate: function(pattern){
+    var p = pattern || 60, total = Array.isArray(p) ? p.reduce(function(a, b){ return a + (Number(b) || 0); }, 0) : Number(p) || 60;
+    hush(Math.min(5000, total) + 400);
+    if(!send("vibrate", {pattern: p})) try{ navigator.vibrate(p); }catch(e){}
+  },
   /** Keeps a small value (a high score) on this device for this gadget. */
   save: function(key, value){ var v = JSON.stringify(value === undefined ? null : value); if(v.length > 4000) return; memory[key] = v; send("save", {key: String(key).slice(0, 40), value: v}); },
   /** Reads a saved value (resolves undefined if there is none). */
@@ -182,7 +192,8 @@ var G = {
   animate: function(el, name){ if(!el) return; el.classList.remove(name); void el.offsetWidth; el.classList.add(name); }
 };
 var memory = {};
-var motionOn = false, lastShake = 0, lastBump = 0, faceDown = false, prev = null;
+var motionOn = false, lastShake = 0, lastBump = 0, faceDown = false, peaks = [];
+var G_EARTH = 9.81;
 function startMotion(){
   if(motionOn) return; motionOn = true;
   // A gadget that reacts to motion (sit on it, shake it) can make a sound before anyone has tapped it,
@@ -200,12 +211,19 @@ function reading(m){
   handlers.motion.forEach(function(f){ try{ f(m); }catch(e){ report(e); } });
   var x = Math.max(-1, Math.min(1, -(m.gx || 0) / 9.8)), y = Math.max(-1, Math.min(1, (m.gy || 0) / 9.8));
   handlers.tilt.forEach(function(f){ try{ f(x, y); }catch(e){ report(e); } });
-  var jolt = 0;
-  if(prev) jolt = Math.abs(m.gx - prev.gx) + Math.abs(m.gy - prev.gy) + Math.abs(m.gz - prev.gz);
-  prev = m;
-  var size = Math.sqrt(m.gx * m.gx + m.gy * m.gy + m.gz * m.gz);
-  if(jolt > 28 && now - lastShake > 700){ lastShake = now; handlers.shake.forEach(function(f){ try{ f(); }catch(e){ report(e); } }); }
-  if((jolt > 14 || size > 16) && now - lastBump > 900){ lastBump = now; handlers.bump.forEach(function(f){ try{ f(); }catch(e){ report(e); } }); }
+  // How hard the phone is being pushed beyond gravity (the same with the phone held any way up).
+  var size = Math.sqrt((m.gx || 0) * (m.gx || 0) + (m.gy || 0) * (m.gy || 0) + (m.gz || 0) * (m.gz || 0));
+  var push = Math.abs(size - G_EARTH);
+  if(speaking || now < quietUntil){ peaks = []; }
+  else {
+    // A shake is a real shake: three strong pushes (over ~1.1 g) within a second. One knock, a tap on the screen, a hand
+    // moving or the phone's own buzz is not.
+    if(push > 11 && (!peaks.length || now - peaks[peaks.length - 1] > 90)) peaks.push(now);
+    peaks = peaks.filter(function(t){ return now - t < 1000; });
+    if(peaks.length >= 3 && now - lastShake > 1000){ lastShake = now; peaks = []; handlers.shake.forEach(function(f){ try{ f(); }catch(e){ report(e); } }); }
+    // A bump is one hard jolt (sat on, dropped on a bed): stronger than a shake's single push.
+    else if(push > 14 && now - lastBump > 900 && now - lastShake > 1000){ lastBump = now; handlers.bump.forEach(function(f){ try{ f(); }catch(e){ report(e); } }); }
+  }
   var down = (m.gz || 0) < -7.5;
   if(down && !faceDown) handlers.flip.forEach(function(f){ try{ f(); }catch(e){ report(e); } });
   faceDown = down;

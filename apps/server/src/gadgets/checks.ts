@@ -10,6 +10,10 @@ import type { GadgetParts } from "./kit.ts";
 export interface GadgetProblem {
   message: string;
   safety?: boolean;
+  /** It doesn't work (a script error, a blank screen, taps doing nothing, acting by itself): never shown to anyone like this. */
+  breaking?: boolean;
+  /** The browser that plays it couldn't run: not the gadget's fault, and no fix round can help. */
+  untried?: boolean;
 }
 
 const NETWORK =
@@ -43,6 +47,7 @@ export function checkGadget(parts: GadgetParts, page: string): GadgetProblem[] {
   } catch (error) {
     problems.push({
       message: `The script doesn't run: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}.`,
+      breaking: true,
     });
   }
   if (NETWORK.test(parts.js))
@@ -120,6 +125,16 @@ export interface PlayMetrics {
   height: number;
   overflowX: number;
   errors?: string[];
+  /** The worker's play-through (apps/worker/src/render.ts PlayReport). */
+  played?: {
+    idleSays: number;
+    idleSounds: number;
+    taps: number;
+    changed: number;
+    afterSays: number;
+    afterSounds: number;
+    steps: string[];
+  };
   /** Visible elements on the first screen (0 means a blank page). */
   shown?: number;
   smallTargets?: string[];
@@ -132,9 +147,38 @@ export function playProblems(pages: PlayMetrics[]): GadgetProblem[] {
     const at = `at ${page.width} px wide`;
     for (const error of (page.errors ?? []).slice(0, 4))
       problems.push({
-        message: `When it was opened and tapped ${at}, the script failed: ${error.slice(0, 200)}`,
+        message: `When it was opened and played ${at}, the script failed: ${error.slice(0, 200)}`,
+        breaking: true,
       });
-    if (page.shown === 0) problems.push({ message: `The first screen is blank ${at}.` });
+    if (page.shown === 0)
+      problems.push({ message: `The first screen is blank ${at}.`, breaking: true });
+    const p = page.played;
+    if (p) {
+      const tapped = p.steps.length
+        ? ` What happened, tap by tap: ${p.steps.slice(0, 10).join("; ")}.`
+        : "";
+      // Left alone, a gadget waits for the person: talking or making sounds over and over by itself is the bug people saw.
+      if (p.idleSays > 1 || p.idleSounds > 3)
+        problems.push({
+          message: `Left alone for 3 seconds (held still, nothing tapped) it ${p.idleSays > 1 ? `spoke ${p.idleSays} times` : `started ${p.idleSounds} sounds`} by itself. A gadget must wait for a tap (or a real shake) before it talks or plays, unless the person asked for something that runs on its own, and then only after a Start button.`,
+          breaking: true,
+        });
+      if (p.afterSays > 1 || p.afterSounds > 3)
+        problems.push({
+          message: `After it was played and left alone for 4 seconds, it ${p.afterSays > 1 ? `spoke ${p.afterSays} more times` : `started ${p.afterSounds} more sounds`} by itself: something keeps triggering itself (a loop, a timer that isn't stopped, an answer that starts the next one).${tapped}`,
+          breaking: true,
+        });
+      if (p.changed === 0)
+        problems.push({
+          message: `Tapping it did nothing: ${p.taps ? `${p.taps} controls were tapped and none did anything you could see or hear` : "nothing on the first screen can be tapped, and tapping the middle changed nothing"}. Every gadget must work with taps.${tapped}`,
+          breaking: true,
+        });
+      else if (p.taps >= 3 && p.changed < p.taps / 2)
+        problems.push({
+          message: `Most of its controls did nothing when tapped (${p.changed} of ${p.taps} did something); every button must do something you can see or hear.${tapped}`,
+          breaking: true,
+        });
+    }
     if (page.overflowX > 4)
       problems.push({
         message: `It's ${Math.round(page.overflowX)} px wider than the screen ${at}; it must fit without sideways scrolling.`,

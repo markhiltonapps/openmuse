@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { createApp } from "../apps/server/src/app.ts";
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore } from "../apps/server/src/db.ts";
-import { checkGadget, playProblems } from "../apps/server/src/gadgets/checks.ts";
+import { checkGadget, type PlayMetrics, playProblems } from "../apps/server/src/gadgets/checks.ts";
 import {
   buildGadget,
   GADGET_BUILDS_PER_DAY,
@@ -149,6 +149,132 @@ test("a build fixes what the try-out found, and keeps the best version", async (
       rounds: 2,
     }),
     /thrown away/,
+  );
+});
+
+test("the play-through fails a gadget that talks by itself or does nothing when tapped (owner, 2026-12-11)", () => {
+  const page = (played: Partial<NonNullable<PlayMetrics["played"]>>) => [
+    {
+      width: 390,
+      height: 844,
+      overflowX: 0,
+      errors: [],
+      shown: 9,
+      played: {
+        idleSays: 0,
+        idleSounds: 0,
+        taps: 4,
+        changed: 4,
+        afterSays: 0,
+        afterSounds: 0,
+        steps: [],
+        ...played,
+      },
+    },
+  ];
+  const breaking = (played: Partial<NonNullable<PlayMetrics["played"]>>) =>
+    playProblems(page(played))
+      .filter((p) => p.breaking)
+      .map((p) => p.message)
+      .join(" | ");
+  assert.equal(breaking({}), "", "a gadget that answers each tap passes");
+  assert.equal(breaking({ idleSays: 1 }), "", "one hello when it opens is fine");
+  assert.match(breaking({ idleSays: 3 }), /Left alone for 3 seconds .* spoke 3 times by itself/);
+  assert.match(breaking({ idleSounds: 6 }), /started 6 sounds by itself/);
+  assert.match(
+    breaking({ afterSays: 8, steps: ["8: spoke"] }),
+    /spoke 8 more times by itself: something keeps triggering itself.*8: spoke/,
+    "the Magic 8-Ball that kept answering, with what happened tap by tap",
+  );
+  assert.match(breaking({ taps: 9, changed: 0 }), /Tapping it did nothing: 9 controls were tapped/);
+  assert.match(breaking({ taps: 0, changed: 0 }), /nothing on the first screen can be tapped/);
+  assert.match(
+    breaking({ taps: 6, changed: 2 }),
+    /Most of its controls did nothing when tapped \(2 of 6/,
+  );
+  assert.equal(
+    breaking({ taps: 16, changed: 15 }),
+    "",
+    "a finished game's squares stop answering: that's fine",
+  );
+});
+
+test("a gadget that still doesn't work when played, or couldn't be played, is never kept", async () => {
+  const looping = {
+    idleSays: 0,
+    idleSounds: 0,
+    taps: 1,
+    changed: 1,
+    afterSays: 8,
+    afterSounds: 0,
+    steps: ["8: spoke"],
+  };
+  const fine = { ...looping, afterSays: 0 };
+  const prompts: string[] = [];
+  await assert.rejects(
+    buildGadget("make a magic 8 ball", {
+      complete: async (_system, prompt) => {
+        prompts.push(prompt);
+        return reply();
+      },
+      play: async () => [
+        { width: 390, height: 844, overflowX: 0, errors: [], shown: 9, played: looping },
+      ],
+    }),
+    /didn’t work when I played it, even after fixing it, so it wasn’t kept/,
+  );
+  assert.equal(prompts.length, 2, "one fix round");
+  assert.match(
+    prompts[1],
+    /spoke 8 more times by itself/,
+    "the fix round is told what the play-through saw",
+  );
+
+  let calls = 0;
+  const fixed = await buildGadget("make a magic 8 ball", {
+    complete: async () => reply(),
+    play: async () => [
+      {
+        width: 390,
+        height: 844,
+        overflowX: 0,
+        errors: [],
+        shown: 9,
+        played: ++calls === 1 ? looping : fine,
+      },
+    ],
+  });
+  assert.equal(fixed.played, true);
+  assert.equal(fixed.rounds, 2, "the fixed version is the one kept");
+
+  for (const play of [
+    async () => undefined,
+    async () => [],
+    async () => Promise.reject(new Error("worker down")),
+  ]) {
+    let asked = 0;
+    await assert.rejects(
+      buildGadget("make a magic 8 ball", {
+        complete: async () => {
+          asked++;
+          return reply();
+        },
+        play,
+      }),
+      /couldn’t be tried out just now, so it wasn’t kept/,
+    );
+    assert.equal(asked, 1, "the model isn't asked again when the player is down");
+  }
+
+  await assert.rejects(
+    buildGadget("x", {
+      complete: async () => reply(META, HTML, "const = ;"),
+      play: async () => [
+        { width: 390, height: 844, overflowX: 0, errors: [], shown: 9, played: fine },
+      ],
+    }),
+    /came out wrong|didn’t work when I played it/,
+    "a script that doesn't run is never kept",
   );
 });
 
