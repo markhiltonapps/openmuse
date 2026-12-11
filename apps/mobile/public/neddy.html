@@ -167,7 +167,8 @@
   </div>
 </section>
 
-<section class="band" id="gadgets" data-name="Gadgets" data-pose="home/pose-paint.webp" aria-labelledby="gad-h">
+<!-- Gadgets are paused while they're made reliable (owner, 2026-12-11): remove "hidden" to bring the section back. -->
+<section class="band" id="gadgets" hidden data-name="Gadgets" data-pose="home/pose-paint.webp" aria-labelledby="gad-h">
   <div class="wrap">
     <div class="copy rise">
       <img class="head-pose" src="home/pose-paint.webp" alt="" width="529" height="600" loading="lazy">
@@ -784,7 +785,7 @@
   // He's never the same picture as the part on screen, and he steps aside at the top and at the invite.
   var guide = document.getElementById('guide'), guideText = document.getElementById('guidetext');
   var gImg = guide ? guide.querySelector('img') : null;
-  var gSecs = Array.prototype.slice.call(document.querySelectorAll('section[data-pose]'));
+  var gSecs = Array.prototype.slice.call(document.querySelectorAll('section[data-pose]:not([hidden])'));
   var gBusy = Array.prototype.slice.call(document.querySelectorAll('.phone, .notes, .demo-frame, .moments li, .tiles li, .pics li, .big-pose, .strip, .cta-row, .steps'));
   var gClose = document.getElementById('close-h'), gCloseSec = gClose ? gClose.closest('section') : null, gNow = -1, gClearAt = null;
   function nextOf(i) { return gSecs[i + 1] || gCloseSec; }

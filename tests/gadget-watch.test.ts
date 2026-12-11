@@ -219,6 +219,7 @@ async function service(opts: { watch?: boolean; watchReply?: () => string } = {}
       return forWatch ? (opts.watchReply?.() ?? WATCH) : PHONE;
     },
     ready: () => true,
+    isAdmin: async () => true, // (gadgets are paused for everyone else: GADGETS_PAUSED)
     publicUrl: "https://api.neddy.test",
     hasWatch: async () => opts.watch ?? true,
   });

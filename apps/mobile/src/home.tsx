@@ -401,26 +401,29 @@ export function HomeScreen({ desktop }: { desktop: boolean }) {
           )}
           {/* Something to check or a return date closing: with what needs you, above the day. */}
           <ReceiptBoxHome place="top" />
-          {/* Gadgets, front and centre (owner, 2026-12-09): toys and tools Neddy makes from a sentence. */}
-          <HomeCard
-            title="Gadgets"
-            icon={Sparkles}
-            {...(gadgetsHidden > 0
-              ? {
-                  more: "See all",
-                  moreLabel: "See all your gadgets",
-                  onMore: () => open({ type: "gadgets" }),
-                }
-              : {})}
-          >
-            <GadgetsRow
-              list={gadgets.list}
-              available={gadgets.available}
-              failed={gadgets.failed}
-              onHidden={setGadgetsHidden}
-              onOpen={(id) => open({ type: "gadget", id })}
-            />
-          </HomeCard>
+          {/* Gadgets, front and centre (owner, 2026-12-09): toys and tools Neddy makes from a sentence.
+              Hidden while paused (owner, 2026-12-11), and until the server has answered, so it never flashes in. */}
+          {gadgets.list !== undefined && !gadgets.paused && (
+            <HomeCard
+              title="Gadgets"
+              icon={Sparkles}
+              {...(gadgetsHidden > 0
+                ? {
+                    more: "See all",
+                    moreLabel: "See all your gadgets",
+                    onMore: () => open({ type: "gadgets" }),
+                  }
+                : {})}
+            >
+              <GadgetsRow
+                list={gadgets.list}
+                available={gadgets.available}
+                failed={gadgets.failed}
+                onHidden={setGadgetsHidden}
+                onOpen={(id) => open({ type: "gadget", id })}
+              />
+            </HomeCard>
+          )}
           <View style={{ flexDirection: "row", gap: desktop ? 16 : 12, alignItems: "stretch" }}>
             <HomeCard
               title="Today"

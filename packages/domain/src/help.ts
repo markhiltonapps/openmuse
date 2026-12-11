@@ -606,7 +606,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     group: "talk",
     title: "Gadgets on your watch",
     summary:
-      "If you have a Neddy watch, each gadget you make also gets its own small watch version when one can be made, kept on the watch so it plays even without Wi-Fi.",
+      "**Paused for now:** gadgets are switched off while we make them more reliable, on the phone and the watch. Below is how they work when they’re back. If you have a Neddy watch, each gadget you make also gets its own small watch version when one can be made, kept on the watch so it plays even without Wi-Fi.",
     shot: "watch-gadgets",
     steps: [
       "Make a gadget as usual (say “Make me a whoopee cushion”). A minute or two after it’s ready on your phone, its watch version is made, and the watch gets it the next time it’s connected.",
@@ -2828,7 +2828,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     group: "start",
     title: "Gadgets: toys and tools {agent} makes",
     summary:
-      "Say what you want and {agent} makes it in a minute or two: a Magic 8-Ball, a whoopee cushion, a math quiz for your child. Play it, change it by asking, and share it.",
+      "**Paused for now:** gadgets are switched off while we make them more reliable (some didn’t play properly on Android phones), so you can’t make, change or open one today. Below is how they work when they’re back. Say what you want and {agent} makes it in a minute or two: a Magic 8-Ball, a whoopee cushion, a math quiz for your child. Play it, change it by asking, and share it.",
     shot: "gadgets",
     place: "gadgets",
     steps: [

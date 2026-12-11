@@ -961,6 +961,7 @@ export async function createApp(
     },
     // A watch version is made only for people with a watch (one more strong-model call a build).
     hasWatch: async (owner) => (await devices.list(owner)).length > 0,
+    isAdmin: (owner) => accounts.isAdmin(owner),
   });
   agent.gadgets = gadgets;
   // Gadgets on the watch: the list when it connects and on every change, programs a part at a time, "stopped" reports, and a
@@ -3108,9 +3109,13 @@ export async function createApp(
   app.post("/api/mini-apps/:id/unshare", async (c) =>
     c.json(await agent.miniApps.unshare(c.get("owner"), c.req.param("id"))),
   );
-  app.get("/api/gadgets", async (c) =>
-    c.json({ available: gadgets.available, gadgets: await gadgets.list(c.get("owner")) }),
-  );
+  app.get("/api/gadgets", async (c) => {
+    const owner = c.get("owner");
+    // Paused (GADGETS_PAUSED): the app shows nothing, and the admin still sees them to test the fix.
+    if (!(await gadgets.open(owner)))
+      return c.json({ available: false, paused: true, gadgets: [] });
+    return c.json({ available: gadgets.available, gadgets: await gadgets.list(owner) });
+  });
   app.get("/api/gadgets/:id", async (c) => {
     const owner = c.get("owner");
     const gadget = await gadgets.get(owner, c.req.param("id"));

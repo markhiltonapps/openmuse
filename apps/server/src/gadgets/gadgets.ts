@@ -161,8 +161,16 @@ export interface GadgetDeps {
   everyone?: () => Promise<{ at: string }[]>;
   /** Whether this person has a watch: only then is a watch version made (one more model call a build). */
   hasWatch?: (owner: string) => Promise<boolean>;
+  /** Gadgets are paused for everyone else while they're made reliable; the admin can still make and test them. */
+  isAdmin?: (owner: string) => Promise<boolean>;
   now?: () => number;
 }
+/**
+ * Paused (owner, 2026-12-11): two gadgets didn't work on his Android phone (a tic-tac-toe that didn't play, a Magic 8-Ball that
+ * kept answering by itself) and the tryout couldn't tell. Nobody but the admin can make, change or see them until the real play
+ * test and the tested starting points are in; then set this to false.
+ */
+export const GADGETS_PAUSED = true;
 
 /** Opens a gadget in the browser worker (no network) at phone width and taps it once. */
 export function workerPlayer(config: Pick<Config, "workerUrl" | "workerToken">) {
@@ -323,6 +331,11 @@ export class Gadgets {
   get available() {
     return this.deps.ready();
   }
+  /** Whether this person can make and see gadgets now (see GADGETS_PAUSED). */
+  async open(owner: string) {
+    if (!GADGETS_PAUSED) return true;
+    return (await this.deps.isAdmin?.(owner).catch(() => false)) ?? false;
+  }
   private async view(owner: string, gadget: Gadget): Promise<GadgetView> {
     const { parts, asks: _asks, watch, ...rest } = gadget;
     const links = await this.db.list<OwnLink>(owner, LINKS);
@@ -417,6 +430,7 @@ export class Gadgets {
   }
   private async begin(owner: string, input: { ask: string; name?: string; of?: string }) {
     if (!this.available) return { reason: "no-model" as const };
+    if (!(await this.open(owner))) return { reason: "paused" as const };
     const ask = input.ask.trim().slice(0, MAX_ASK);
     if (ask.length < 3) return { reason: "thin" as const };
     const all = await this.all(owner);
@@ -704,6 +718,7 @@ export class Gadgets {
     if (this.backfills.has(owner)) return;
     const job = (async () => {
       if (!(await this.deps.hasWatch?.(owner).catch(() => false))) return;
+      if (!(await this.open(owner))) return; // (paused: no new watch versions either)
       const since = this.now() - DAY_MS;
       const done = (this.backfilled.get(owner) ?? []).filter((at) => at > since);
       for (const g of await this.all(owner)) {
@@ -725,6 +740,7 @@ export class Gadgets {
   }
   /** The watch's Gadgets list: the newest first, as many as the watch keeps. */
   async watchList(owner: string): Promise<WatchListItem[]> {
+    if (!(await this.open(owner))) return [];
     const all = (await this.all(owner)).filter((g) => g.parts).slice(0, WATCH_LIST_MAX);
     return all.map((g) => ({
       id: watchId(g.id),
@@ -771,6 +787,7 @@ export class Gadgets {
    * went wrong. The phone version isn't touched and it doesn't count toward the day's gadgets; a few a day.
    */
   async fixWatch(owner: string, id: string, what = "") {
+    if (!(await this.open(owner))) return { reason: "paused" as const };
     const gadget = await this.find(owner, id);
     if (!gadget.parts) return { reason: "not-ready" as const };
     if (!(await this.deps.hasWatch?.(owner).catch(() => false)))
@@ -931,6 +948,8 @@ export const gadgetInstructions =
 
 const reasons: Record<string, string> = {
   "no-model": "Gadgets aren't switched on here yet.",
+  paused:
+    "Gadgets are paused for now while they're made more reliable, so you can't make or change one today. Say so plainly and offer to help another way.",
   "what-change": "There's no change waiting to be tried again. Ask what they'd like changed.",
   thin: "Ask them what the gadget should be or do.",
   gone: "That gadget was deleted. Offer to make it again.",

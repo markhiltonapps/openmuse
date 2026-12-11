@@ -146,18 +146,23 @@ export function useGadgets() {
   const { api } = useWorkspace();
   const [list, setList] = useState<GadgetView[]>();
   const [available, setAvailable] = useState(true);
+  // Paused while they're made reliable (the server's GADGETS_PAUSED): nothing about gadgets shows.
+  const [paused, setPaused] = useState(false);
   const [failed, setFailed] = useState(false);
   const load = useCallback(
     () =>
-      api.request<{ available: boolean; gadgets: GadgetView[] }>("/api/gadgets").then(
-        (value) => {
-          setList(value.gadgets);
-          setAvailable(value.available);
-          setFailed(false);
-        },
-        // A failed look never pretends there are none.
-        () => setFailed(true),
-      ),
+      api
+        .request<{ available: boolean; paused?: boolean; gadgets: GadgetView[] }>("/api/gadgets")
+        .then(
+          (value) => {
+            setList(value.gadgets);
+            setAvailable(value.available);
+            setPaused(value.paused === true);
+            setFailed(false);
+          },
+          // A failed look never pretends there are none.
+          () => setFailed(true),
+        ),
     [api],
   );
   useEffect(() => {
@@ -174,7 +179,7 @@ export function useGadgets() {
     const timer = setInterval(() => void load(), building ? 3000 : 60_000);
     return () => clearInterval(timer);
   }, [building, load]);
-  return { list, available, failed, reload: load };
+  return { list, available, paused, failed, reload: load };
 }
 
 /** How many columns fit, and how wide each is, so the grid sits centred in its card. */
@@ -441,7 +446,7 @@ export function GadgetsRow({
 /** All their gadgets, as tiles (Home › Gadgets › See all, and "show my gadgets"). */
 export function GadgetsSheet({ onClose }: { onClose: () => void }) {
   const { draft } = useWorkspace();
-  const { list, failed, reload } = useGadgets();
+  const { list, failed, paused, reload } = useGadgets();
   const [open, setOpen] = useState<string>();
   const [said, setSaid] = useState("");
   const [width, setWidth] = useState(0);
@@ -452,7 +457,11 @@ export function GadgetsSheet({ onClose }: { onClose: () => void }) {
       <Text role="status" style={[s.small, { color: colors.muted }]}>
         {said}
       </Text>
-      {!list ? (
+      {paused ? (
+        <Text style={[s.text, { color: soft() }]}>
+          Gadgets are paused while we make them more reliable. They’ll be back soon.
+        </Text>
+      ) : !list ? (
         failed ? (
           <ErrorNotice error="Couldn’t load your gadgets. Try again in a moment." />
         ) : (

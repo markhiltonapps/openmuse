@@ -1,0 +1,20 @@
+Session notes, 2026-12-11
+
+Gadgets paused while they're made reliable (owner: "the tic tac toe game will not work after I launch it, and the magic 8ball just
+keeps showing messages one after the other ... put a lot more thought into this or scrap it"; then "Android, go ahead with the fix and
+hide it")
+- Diagnosis: rebuilt both through the real pipeline locally (Sonnet 5 via OpenRouter, $0.09) and played them in an app-like host on
+  a phone-sized touch screen: both rebuilds worked (tic-tac-toe took turns; the 8-ball stayed still untouched and answered once per
+  tap). The owner's two didn't, and they couldn't be read (no outside access to the database). The real problem: the same request
+  gives a different program each time, and the build's tryout (worker /render play: one tap in the middle, one on the first button,
+  page errors only) can't tell a good one from a broken one; and when the tryout fails to run, the gadget ships anyway (played: false).
+- Pause (GADGETS_PAUSED in apps/server/src/gadgets/gadgets.ts): only the admin can make, change or see gadgets (Gadgets.open via
+  accounts.isAdmin); everyone else's make_gadget answers "paused", /api/gadgets returns paused with no list, the watch list is empty
+  and no watch versions are built. Home hides the Gadgets card (and shows it only after the server answers, so it never flashes in);
+  the Gadgets sheet says they're paused. Website: the gadgets sections on the home page and How it works are hidden (a site-wide
+  [hidden] rule, because .how-toc a sets display:grid), the corner guide skips hidden sections, and the watch paragraph no longer
+  says it plays gadgets. Help: both gadget topics start with "Paused for now".
+- Tests: a new test that the pause refuses everyone but the admin (tool message, watch list, no builds); the existing gadget tests run
+  as admin. Full suite 1009/1010: the one failure is tests/recap.test.ts "asked by voice or chat...", which fails on a clean checkout
+  too (it seeds fixed dates and counts 30 days from the real clock), unrelated; left for a separate fix.
+Pending: the fix itself (a real play test, tested starting points, a "Didn't work" button, shake and sound on Android).

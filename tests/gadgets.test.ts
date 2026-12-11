@@ -162,6 +162,7 @@ async function service(
     plan: () => ({ model: "anthropic/strong" }),
     complete: async () => complete(),
     ready: () => true,
+    isAdmin: async () => true, // (gadgets are paused for everyone else: GADGETS_PAUSED)
     publicUrl: "https://api.neddy.test/",
     appUrl: "https://neddy.test",
     notify: async (_owner, title) => {
@@ -403,6 +404,7 @@ test("deleted while being made stays deleted; Try again uses the first request; 
       return reply();
     },
     ready: () => true,
+    isAdmin: async () => true, // (gadgets are paused for everyone else: GADGETS_PAUSED)
     publicUrl: "https://api.neddy.test",
     notify: async (_owner, title) => {
       notices.push(title);
@@ -474,4 +476,37 @@ test("a change that didn't go in is kept, and trying again redoes exactly that c
   const done = await gadgets.get("mum", id);
   assert.equal(done.version, 2);
   assert.equal(done.failedChange, undefined);
+});
+
+test("while gadgets are paused, only the admin can make one or see the list; the agent is told plainly", async () => {
+  const { GADGETS_PAUSED } = await import("../apps/server/src/gadgets/gadgets.ts");
+  if (!GADGETS_PAUSED) return;
+  const db = await createStore();
+  let calls = 0;
+  const gadgets = new Gadgets(db, {
+    plan: () => ({ model: "anthropic/strong" }),
+    complete: async () => {
+      calls++;
+      return "";
+    },
+    ready: () => true,
+    publicUrl: "https://api.neddy.test/",
+    isAdmin: async (owner) => owner === "admin",
+    hasWatch: async () => true,
+  });
+  assert.equal(await gadgets.open("sam"), false);
+  assert.equal(await gadgets.open("admin"), true);
+  const refused = await gadgets.start("sam", { ask: "a tic tac toe game" });
+  assert.ok("reason" in refused && refused.reason === "paused");
+  assert.deepEqual(await gadgets.watchList("sam"), [], "the watch shows none either");
+  const [make] = gadgetToolSpecs(gadgets, "sam");
+  const run = make?.execute as unknown as (
+    input: unknown,
+  ) => Promise<{ started: boolean; message: string }>;
+  const said = await run({ ask: "a tic tac toe game" });
+  assert.equal(said.started, false);
+  assert.match(said.message, /paused/);
+  gadgets.ensureWatch("sam");
+  await gadgets.settled();
+  assert.equal(calls, 0, "nothing was built for anyone but the admin");
 });

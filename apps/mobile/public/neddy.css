@@ -1,3 +1,8 @@
+/* Anything marked hidden stays hidden, whatever display a class gives it (a paused section, its tile). */
+[hidden] {
+  display: none !important;
+}
+
 /* Neddy's site: the app's own look (glass, smoke, gloss, dock) over a filmed sunset beach. Shared by neddy.html, pricing.html and compare.html. */
 /* Layout: one filmed sunset beach behind the whole page; everything floats over it in glass, and each phone is a window onto the same water. */
 :root {
