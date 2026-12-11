@@ -40,3 +40,18 @@ Gadgets fix, part 1: a real play test, and shake that ignores the gadget's own b
   tests/gadget-kit.test.ts (counters). Full suite 1016/1017 (the same unrelated recap test).
 Not yet: tested starting points for common kinds; a "Didn't work" button; a check on a real Android phone (can't be done here: the
 owner's phone). Gadgets stay paused (GADGETS_PAUSED) until the owner tries them.
+
+Gadgets fix, part 2: tested starting points, and two kit bugs they found (still paused)
+- Kit bug 1 (likely what broke the owner's tic-tac-toe): .g-screen sets display:flex, which beat the hidden attribute, so in any
+  gadget with more than one screen (a Start screen, then the game; a quiz's end screen) every screen stayed on, stacked full-screen,
+  and the last one caught every tap. The prompt tells the model to build screens exactly that way. Fixed with [hidden]{display:none
+  !important} in the kit. Found when the quiz starter failed the new play test.
+- Kit bug 2: the words on a button were white unless the accent's brightness passed 0.4, so white sat on orange at 2.3:1. Now
+  whichever reads better (dark on orange, coral and pink). The "Tap for sound" pill no longer wraps onto two lines.
+- Starting points (apps/server/src/gadgets/starters.ts): a Magic 8-Ball, a two-player board game (tic-tac-toe), a quiz (ten sums with
+  a start and end screen), a whoopee cushion soundboard and a dice roller. Plain code picks one from the request's words; the build is
+  told to make what the person asked FROM it, keeping what makes it work (one answer at a time, real buttons, a tap for every shake,
+  screens hidden properly). Changes to an existing gadget don't get one. Each passed the play test and was looked at on a 390 px phone
+  in light and dark. Requests that match none (a stopwatch, a reaction game) are built from nothing, as before, with the play test.
+- Tests: starters pass the checks and the matcher picks the right one (and none for a stopwatch or a fortune cookie); the kit hides
+  hidden screens; button words reach 3:1 on every accent colour. Full suite 1018/1019 (the same unrelated recap test).

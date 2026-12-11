@@ -14,8 +14,8 @@ import {
   changePrompt,
   fixPrompt,
   gadgetSystemPrompt,
+  newGadgetPrompt,
   parseGadgetReply,
-  requestPrompt,
 } from "./prompt.ts";
 import { buildWatch, watchColour, watchId, watchParts, watchPrompt, watchTitle } from "./watch.ts";
 
@@ -538,7 +538,7 @@ export class Gadgets {
       const opening =
         change && gadget.parts
           ? changePrompt(gadget.parts, change, gadget.asks)
-          : requestPrompt(gadget.asks.join("\n"));
+          : newGadgetPrompt(gadget.asks.join("\n"));
       const work = buildGadget(opening, {
         complete: (system, prompt) =>
           this.deps.complete({

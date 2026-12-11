@@ -15,8 +15,9 @@ import {
   gadgetDocument,
   gadgetToolSpecs,
 } from "../apps/server/src/gadgets/gadgets.ts";
-import { assembleGadget, KIT_JS } from "../apps/server/src/gadgets/kit.ts";
-import { parseGadgetReply } from "../apps/server/src/gadgets/prompt.ts";
+import { accentInk, assembleGadget, KIT_CSS, KIT_JS } from "../apps/server/src/gadgets/kit.ts";
+import { newGadgetPrompt, parseGadgetReply, partsText } from "../apps/server/src/gadgets/prompt.ts";
+import { STARTERS, starterFor } from "../apps/server/src/gadgets/starters.ts";
 
 const META = {
   title: "Magic 8-Ball",
@@ -276,6 +277,76 @@ test("a gadget that still doesn't work when played, or couldn't be played, is ne
     /came out wrong|didn’t work when I played it/,
     "a script that doesn't run is never kept",
   );
+});
+
+test("the tested starting points pass the checks, and a request gets the one that fits (owner, 2026-12-11)", () => {
+  for (const starter of STARTERS) {
+    const parsed = parseGadgetReply(partsText(starter.parts));
+    assert.ok("parts" in parsed, `${starter.kind} reads back`);
+    if (!("parts" in parsed)) continue;
+    assert.deepEqual(
+      checkGadget(parsed.parts, assembleGadget(parsed.parts)),
+      [],
+      `${starter.kind} passes the checks`,
+    );
+  }
+  const kind = (ask: string) => starterFor(ask)?.kind ?? "none";
+  assert.equal(kind("a magic 8 ball that answers out loud"), "magic 8-ball");
+  assert.equal(kind("Magic Eight-Ball"), "magic 8-ball");
+  assert.equal(kind("tic tac toe for me and my son"), "two-player board game");
+  assert.equal(kind("a maths quiz for my 6-year-old"), "quiz");
+  assert.equal(kind("a times table game"), "quiz");
+  assert.equal(
+    kind("a whoopee cushion that farts when I sit on it"),
+    "whoopee cushion or soundboard",
+  );
+  assert.equal(kind("roll two dice"), "dice, coin or random picker");
+  assert.equal(kind("flip a coin, heads or tails"), "dice, coin or random picker");
+  assert.equal(kind("a snarky stopwatch"), "none");
+  assert.equal(kind("a reaction game"), "none");
+  assert.equal(kind("a fortune cookie"), "none", "a fortune cookie isn't an 8-ball");
+  const prompt = newGadgetPrompt("tic tac toe");
+  assert.match(prompt, /A TESTED STARTING POINT\. This two-player board game is known to work/);
+  assert.ok(prompt.trimEnd().endsWith("Make the gadget now."), "the request still ends the prompt");
+  assert.equal(prompt.match(/Make the gadget now/g)?.length, 1);
+  assert.doesNotMatch(newGadgetPrompt("a snarky stopwatch"), /STARTING POINT/);
+});
+
+test("the kit really hides hidden screens, and button text reads on every accent colour", () => {
+  // .g-screen sets display:flex, which beat the hidden attribute: every screen of a quiz stayed on, stacked, and the last one
+  // caught every tap (a start screen then a game never worked).
+  assert.match(KIT_CSS, /\[hidden\]\{display:none!important\}/);
+  const lum = (hex: string) => {
+    const lin = (c: number) =>
+      c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4;
+    const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)) as [
+      number,
+      number,
+      number,
+    ];
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  };
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m) as [number, number];
+    return (x + 0.05) / (y + 0.05);
+  };
+  for (const colour of [
+    "#FF5A5F",
+    "#FF5A8A",
+    "#FF8A3D",
+    "#E8A317",
+    "#2FA866",
+    "#19A39A",
+    "#2F8FE0",
+    "#5B4BD6",
+    "#9B4BD6",
+    "#4A5A75",
+  ])
+    assert.ok(
+      contrast(colour, accentInk(colour)) >= 3,
+      `${colour}: ${contrast(colour, accentInk(colour)).toFixed(1)}:1`,
+    );
+  assert.equal(accentInk("#FF8A3D"), "#1B1430", "dark words on orange (white was 2.3:1)");
 });
 
 async function service(

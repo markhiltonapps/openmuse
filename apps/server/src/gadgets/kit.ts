@@ -16,6 +16,7 @@ export const KIT_CSS = `
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg)}
 body{font:18px/1.4 ui-rounded,"SF Pro Rounded","Nunito","Segoe UI Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100dvh;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+[hidden]{display:none!important}
 .g-screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:max(20px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom));text-align:center}
 .g-title{font-size:clamp(26px,8vw,40px);font-weight:800;letter-spacing:-.01em;margin:0;line-height:1.1}
 .g-say{font-size:clamp(20px,6vw,28px);font-weight:700;margin:0;min-height:1.4em}
@@ -131,7 +132,7 @@ function needTap(){
   if(tapped || soundAsk || !document.body) return;
   soundAsk = document.createElement("button");
   soundAsk.type = "button"; soundAsk.className = "g-big"; soundAsk.textContent = "Tap for sound";
-  soundAsk.style.cssText = "position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9998";
+  soundAsk.style.cssText = "position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9998;white-space:nowrap";
   soundAsk.addEventListener("click", function(){ audio(); });
   document.body.appendChild(soundAsk);
 }
@@ -324,7 +325,9 @@ export function accentInk(hex: string) {
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   };
   const [r, g, b] = rgb(hex) as [number, number, number];
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.4 ? "#1B1430" : "#FFFFFF";
+  // Whichever reads better on it (a brightness cut-off of 0.4 put white on orange at 2.3:1). #1B1430's luminance is 0.0095.
+  const light = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return 1.05 / (light + 0.05) >= (light + 0.05) / 0.0595 ? "#FFFFFF" : "#1B1430";
 }
 
 /** The whole page: the kit's style, the gadget's style, its markup, the kit, then its script. */
